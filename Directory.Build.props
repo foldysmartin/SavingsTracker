@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
+    <Nullable>enable</Nullable>
+    <WarnOn>1182;3218;3390;3511;3388;3389;3395;3551;3559;3560;3570;3579</WarnOn>
+  </PropertyGroup>
+</Project>

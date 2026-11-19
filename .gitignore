@@ -1,0 +1,16 @@
+# .NET build output
+bin/
+obj/
+
+# Node
+node_modules/
+
+# Scratch
+temp/
+.vscode/
+
+# Tailwind standalone CLI cache
+.tools/
+
+# Generated Tailwind output
+src/SavingsTracker.Web/wwwroot/css/app.css

@@ -1,0 +1,29 @@
+{
+  "name": "SavingsTracker",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "features": {
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+  "mounts": [
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
+    "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind",
+    "source=${localEnv:HOME}/.git-credentials,target=/home/vscode/.git-credentials,type=bind",
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind"
+  ],
+  "forwardPorts": [5000],
+  "remoteEnv": {
+    "LUNAROUTE_API_KEY": "${localEnv:LUNAROUTE_API_KEY}",
+    "ANTHROPIC_BASE_URL": "${localEnv:ANTHROPIC_BASE_URL}",
+    "ANTHROPIC_AUTH_TOKEN": "${localEnv:ANTHROPIC_AUTH_TOKEN}",
+    "ANTHROPIC_MODEL": "${localEnv:ANTHROPIC_MODEL}",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "${localEnv:ANTHROPIC_DEFAULT_HAIKU_MODEL}",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "${localEnv:CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY}",
+    "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "${localEnv:CLAUDE_CODE_GATEWAY_HINT_HEADERS}",
+    "ANTHROPIC_CUSTOM_HEADERS": "${localEnv:ANTHROPIC_CUSTOM_HEADERS}"
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "./.devcontainer/post-create.sh"
+}

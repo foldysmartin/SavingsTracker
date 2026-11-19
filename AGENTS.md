@@ -1,0 +1,54 @@
+# AGENTS.md
+
+Conventions for anyone — human or agent — working in this repository.
+
+## Where decisions live
+
+`docs/adr/` is the source of truth. This file summarizes those records and defers to them;
+where a summary here and an ADR disagree, the ADR wins. Changing a decision means adding a
+new ADR that supersedes the old one — see [`docs/adr/README.md`](docs/adr/README.md).
+
+## Stack
+
+- **Web:** Blazor Web App with static server rendering (`src/SavingsTracker.Web`), styled with
+  Tailwind CSS v4 via the standalone CLI.
+- **Library:** F# on `net10.0` (`src/SavingsTracker.Temp`), with a paired `.fsi` contract.
+- **Behavior tests:** TickSpec Gherkin features run through xUnit
+  (`tests/SavingsTracker.Tests`).
+- **Structural tests:** xUnit architecture facts (`tests/SavingsTracker.ArchitectureTests`).
+
+## Build and test
+
+```
+dotnet build SavingsTracker.slnx
+dotnet test SavingsTracker.slnx
+dotnet run --project src/SavingsTracker.Web    # http://localhost:5000
+```
+
+The build generates the Tailwind stylesheet automatically. There is no npm, npx, or Node
+step, and no host tooling to install beyond the .NET SDK and network access on the first
+build.
+
+## Commit messages
+
+One imperative subject line, for example:
+
+```
+Add signature layout checks
+```
+
+No `Tests:` line and no required body. Commits are only created when explicitly requested.
+
+## Conventions
+
+- **Whole-word public names.** Public identifiers spell the concept out: `gameDirectory`,
+  not `gameDir`; `placeholder`, not `ph`.
+- **`temp/` is scratch.** It is gitignored and never committed. Use it for probes,
+  generated output, and throwaway notes.
+- **Project-native wording.** Comments, documentation, and commit messages describe what
+  the project does in its own terms — no references to other codebases or to how the code
+  was written.
+- **Warnings are errors.** Fix the warning; do not suppress it. Weakening the policy
+  requires an ADR update (ADR 0001).
+- **Public F# surface lives in `.fsi`.** See ADR 0002; the architecture tests enforce it.
+- **Behavior goes in a `.feature` file.** See ADR 0004.

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TailwindVersion>4.3.5</TailwindVersion>
+    <TailwindToolsDir>$(MSBuildThisFileDirectory)../../.tools/tailwindcss/</TailwindToolsDir>
+    <TailwindBinary>$(TailwindToolsDir)tailwindcss-linux-x64</TailwindBinary>
+    <TailwindInput>$(MSBuildProjectDirectory)/tailwind.input.css</TailwindInput>
+    <TailwindOutput>$(MSBuildProjectDirectory)/wwwroot/css/app.css</TailwindOutput>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../SavingsTracker.Temp/SavingsTracker.Temp.fsproj" />
+  </ItemGroup>
+
+  <Target Name="EnsureTailwindCli" BeforeTargets="BuildTailwind">
+    <MakeDir Directories="$(TailwindToolsDir)" />
+    <DownloadFile Condition="!Exists('$(TailwindBinary)')"
+                  SourceUrl="https://github.com/tailwindlabs/tailwindcss/releases/download/v$(TailwindVersion)/tailwindcss-linux-x64"
+                  DestinationFolder="$(TailwindToolsDir)"
+                  DestinationFileName="tailwindcss-linux-x64" />
+    <Exec Command="chmod +x &quot;$(TailwindBinary)&quot;" />
+  </Target>
+
+  <Target Name="BuildTailwind" BeforeTargets="BeforeBuild">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/wwwroot/css" />
+    <Exec Command="&quot;$(TailwindBinary)&quot; -i &quot;$(TailwindInput)&quot; -o &quot;$(TailwindOutput)&quot; --minify" />
+  </Target>
+
+</Project>
