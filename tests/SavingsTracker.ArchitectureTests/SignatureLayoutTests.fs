@@ -4,7 +4,7 @@ open System.IO
 open System.Xml.Linq
 open global.Xunit
 
-module private Paths =
+module internal Paths =
     let directoryOf (path: string) =
         match Path.GetDirectoryName path with
         | null -> failwithf "Could not resolve the directory of %s" path
@@ -15,7 +15,12 @@ module private Paths =
         | null -> failwithf "Could not apply the %s extension to %s" extension path
         | changed -> changed
 
-module private Repository =
+    let fileNameWithoutExtension (path: string) =
+        match Path.GetFileNameWithoutExtension path with
+        | null -> failwithf "Could not resolve the file name of %s" path
+        | name -> name
+
+module internal Repository =
     let rec private findRoot (directory: DirectoryInfo) =
         if File.Exists(Path.Combine(directory.FullName, "SavingsTracker.slnx")) then
             directory.FullName
@@ -28,14 +33,16 @@ module private Repository =
     /// up from the base directory always reaches the repository root regardless of cwd.
     let root = findRoot (DirectoryInfo System.AppContext.BaseDirectory)
 
-type private FSharpProject =
+type internal FSharpProject =
     {
         Path: string
+        Name: string
         OutputType: string
         CompileItems: string list
+        ResourceItems: string list
     }
 
-module private Discovery =
+module internal Discovery =
     let private loadProject (projectPath: string) =
         let document = XDocument.Load projectPath
         let outputType =
@@ -44,14 +51,20 @@ module private Discovery =
             |> Option.map (fun element -> element.Value.Trim())
             |> Option.defaultValue "Library"
         let projectDirectory = Paths.directoryOf projectPath
-        let compileItems =
-            document.Descendants(XName.Get "Compile")
+        let includes (elementName: string) =
+            document.Descendants(XName.Get elementName)
             |> Seq.choose (fun element ->
                 match element.Attribute(XName.Get "Include") with
                 | null -> None
                 | attribute -> Some(Path.GetFullPath(Path.Combine(projectDirectory, attribute.Value))))
             |> List.ofSeq
-        { Path = projectPath; OutputType = outputType; CompileItems = compileItems }
+        {
+            Path = projectPath
+            Name = Paths.fileNameWithoutExtension projectPath
+            OutputType = outputType
+            CompileItems = includes "Compile"
+            ResourceItems = includes "EmbeddedResource"
+        }
 
     let libraryProjects () =
         let sourceDirectory = Path.Combine(Repository.root, "src")
