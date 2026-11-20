@@ -3,7 +3,7 @@ namespace SavingsTracker.Persistence
 /// Where the SQLite database lives.
 type ConnectionString = ConnectionString of string
 
-/// A result row: field name to value, in result order.
+/// A result row: field name to value, in result order. A SQL NULL value is DBNull.
 type Row = (string * obj) list
 
 /// An open SQLite database. Statements run through it enlist in the pending transaction

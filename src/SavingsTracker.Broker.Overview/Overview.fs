@@ -1,5 +1,7 @@
 namespace SavingsTracker.Broker
 
+open System
+open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 
@@ -22,7 +24,16 @@ type Broker =
 type OverviewError = CurrencyMismatch of MoneyError
 
 module Overview =
-    let schemaScript: string = failwith "not implemented"
+    let schemaScript: string =
+        let assembly = Assembly.GetExecutingAssembly()
+
+        use stream =
+            assembly.GetManifestResourceStream("SavingsTracker.Broker.Overview.Schema.sql")
+            |> Option.ofObj
+            |> Option.defaultWith (fun () -> failwith "The Overview schema resource is missing.")
+
+        use reader = new IO.StreamReader(stream)
+        reader.ReadToEnd()
 
     let update
         (database: Database)

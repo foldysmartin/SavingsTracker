@@ -7,6 +7,12 @@ type Currency =
     | EUR
     | GBP
 
+module Currency =
+    /// Parses a three-letter currency code.
+    val parse: text: string -> Result<Currency, string>
+    /// Returns the three-letter code for the currency.
+    val code: currency: Currency -> string
+
 /// Identifies the broker whose data is stored.
 type BrokerId = Broker of string
 
