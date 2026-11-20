@@ -1,6 +1,11 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/SavingsTracker.Temp/SavingsTracker.Temp.fsproj" />
+    <Project Path="src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
+    <Project Path="src/SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
+    <Project Path="src/SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
+    <Project Path="src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <Project Path="src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
+    <Project Path="src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
     <Project Path="src/SavingsTracker.Web/SavingsTracker.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">

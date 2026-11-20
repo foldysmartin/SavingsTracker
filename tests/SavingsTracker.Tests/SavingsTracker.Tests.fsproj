@@ -4,10 +4,6 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Steps.fs" />
-    <EmbeddedResource Include="Temp/Features/Temp.feature">
-      <LogicalName>SavingsTracker.Tests.Temp.Features.Temp.feature</LogicalName>
-    </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -17,6 +13,11 @@
     <PackageReference Include="TickSpec.Xunit" Version="2.0.5" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/SavingsTracker.Temp/SavingsTracker.Temp.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
   </ItemGroup>
 </Project>

@@ -12,7 +12,8 @@ new ADR that supersedes the old one — see [`docs/adr/README.md`](docs/adr/READ
 
 - **Web:** Blazor Web App with static server rendering (`src/SavingsTracker.Web`), styled with
   Tailwind CSS v4 via the standalone CLI.
-- **Library:** F# on `net10.0` (`src/SavingsTracker.Temp`), with a paired `.fsi` contract.
+- **Libraries:** F# on `net10.0` under `src/` (import, brokers, persistence, shared
+  primitives), each with a paired `.fsi` contract.
 - **Behavior tests:** TickSpec Gherkin features run through xUnit
   (`tests/SavingsTracker.Tests`).
 - **Structural tests:** xUnit architecture facts (`tests/SavingsTracker.ArchitectureTests`).

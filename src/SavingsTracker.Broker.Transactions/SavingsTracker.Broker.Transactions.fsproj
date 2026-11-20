@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Transactions.fsi" />
+    <Compile Include="Transactions.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Schema.sql" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
+  </ItemGroup>
+</Project>

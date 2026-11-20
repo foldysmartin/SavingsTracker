@@ -6,7 +6,7 @@ will be built on.
 
 - `src/SavingsTracker.Web` — Blazor Web App using static server rendering, styled with Tailwind
   CSS v4.
-- `src/SavingsTracker.Temp` — F# library; today its only public member is `placeholder`.
+- `src/SavingsTracker.Avanza.Import` — F# library for the AVANZA transaction import.
 - `tests/SavingsTracker.Tests` — TickSpec behavior tests.
 - `tests/SavingsTracker.ArchitectureTests` — structural checks over the F# source projects.
 

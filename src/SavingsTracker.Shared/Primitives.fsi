@@ -1,0 +1,58 @@
+namespace SavingsTracker.Shared
+
+/// The currencies the tracker understands. Amounts are never converted between them.
+type Currency =
+    | SEK
+    | USD
+    | EUR
+    | GBP
+
+/// Identifies the broker whose data is stored.
+type BrokerId = Broker of string
+
+/// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
+type Isin = private Isin of string
+
+module Isin =
+    /// Parses a 12-character ISIN; returns Error describing the problem otherwise.
+    val parse: text: string -> Result<Isin, string>
+    /// Returns the underlying 12-character text.
+    val value: isin: Isin -> string
+
+/// A non-negative count of shares.
+type Quantity = private Quantity of int
+
+module Quantity =
+    /// Parses a decimal string that must be a non-negative integer.
+    val parse: text: string -> Result<Quantity, string>
+    /// Returns the underlying share count.
+    val value: quantity: Quantity -> int
+
+/// An amount in a specific currency, held to two decimal places.
+type Money = private Money of value: decimal * currency: Currency
+
+/// The ways money arithmetic can fail.
+type MoneyError = CurrencyMismatch of left: Currency * right: Currency
+
+module Money =
+    /// Parses a decimal string of at most 2 decimal places into money in the given currency.
+    val parse: currency: Currency -> text: string -> Result<Money, string>
+    /// Adds two amounts; Error CurrencyMismatch when the currencies differ.
+    val add: left: Money -> right: Money -> Result<Money, MoneyError>
+    /// Subtracts the second amount from the first; Error CurrencyMismatch on differing currencies.
+    val subtract: left: Money -> right: Money -> Result<Money, MoneyError>
+    /// Returns the amount as a decimal in its currency.
+    val value: money: Money -> decimal
+    /// Returns the currency the amount is held in.
+    val currency: money: Money -> Currency
+
+/// A security's unit price, held to six decimal places and carrying no currency of its own.
+type Price = private Price of decimal
+
+module Price =
+    /// Parses a decimal string of at most 6 decimal places.
+    val parse: text: string -> Result<Price, string>
+    /// Volume-weighted average of (price, quantity) pairs, rounded half away from zero to 6 dp.
+    val weightedAverage: pairs: (Price * Quantity) list -> Price
+    /// Returns the price as a decimal.
+    val value: price: Price -> decimal

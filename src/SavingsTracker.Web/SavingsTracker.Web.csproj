@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../SavingsTracker.Temp/SavingsTracker.Temp.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
   </ItemGroup>
 
   <Target Name="EnsureTailwindCli" BeforeTargets="BuildTailwind">
