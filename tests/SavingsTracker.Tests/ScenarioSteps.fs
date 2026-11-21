@@ -1,0 +1,177 @@
+namespace SavingsTracker.Tests
+
+open System
+open System.Globalization
+open global.Xunit
+open TickSpec
+open SavingsTracker.Shared
+open SavingsTracker.Persistence
+open SavingsTracker.Broker
+open SavingsTracker.Avanza.Import
+
+/// The step definitions for every feature. TickSpec resolves steps across the whole assembly,
+/// so a step text may be declared only once; the scenario state lives here and each scenario
+/// gets a fresh instance.
+type ScenarioSteps() =
+    let database = new DatabaseFixture()
+    let mutable csv: string = ""
+    let mutable importOutcome: Result<int, ImportError list> option = None
+    let mutable applyOutcome: Result<int, TransactionError> option = None
+
+    let storedTransactions () =
+        let _, transactions = Transactions.read database.Database (Broker "AVANZA")
+        transactions
+
+    let brokerVersion () =
+        let current, _ = Transactions.read database.Database (Broker "AVANZA")
+        current
+
+    let parseErrors () =
+        match importOutcome with
+        | Some(Error errors) ->
+            errors
+            |> List.collect (function
+                | ParseFailed failures -> failures
+                | _ -> [])
+        | Some(Ok inserted) -> failwithf "Expected a parse failure but the import inserted %d" inserted
+        | None -> failwith "No import ran. Add a 'When I import the file' step."
+
+    let mutable nextDay = 1
+
+    let sampleBuy () =
+        let day = nextDay
+        nextDay <- nextDay + 1
+
+        match (Isin.parse "IE00B77D4428", Money.parse SEK "100", Price.parse "10", Quantity.parse "1") with
+        | Ok isin, Ok cost, Ok price, Ok quantity ->
+            Buy(isin, DateOnly(2025, 7, day), price, cost, None, quantity)
+        | _ -> failwith "The sample transaction could not be built."
+
+    let applyMany count =
+        let transactions = [ for _ in 1 .. count -> sampleBuy () ]
+        applyOutcome <- Some(Transactions.apply (fun _ -> ()) database.Database (Broker "AVANZA") transactions)
+
+    // Shared setup
+
+    [<Given("a fresh database")>]
+    member _.GivenAFreshDatabase() = database.Open ()
+
+    // Import feature
+
+    [<Given("the CSV")>]
+    member _.GivenTheCsv(text: string) = csv <- text
+
+    [<When("I import the file")>]
+    member _.WhenIImportTheFile() =
+        let pending = database.BeginNext ()
+
+        match Import.parse (Connection(database.Database, pending)) csv with
+        | Ok inserted ->
+            pending.commit ()
+            importOutcome <- Some(Ok inserted)
+        | Error errors ->
+            pending.rollback ()
+            importOutcome <- Some(Error errors)
+
+    [<Then("the import reports (\\d+) inserted")>]
+    member _.ThenTheImportReports(count: int) =
+        match importOutcome with
+        | Some(Ok inserted) -> Assert.Equal(count, inserted)
+        | Some(Error errors) -> failwithf "Expected a successful import but got %A" errors
+        | None -> failwith "No import ran. Add a 'When I import the file' step."
+
+    [<Then("no transactions are stored")>]
+    member _.ThenNoTransactionsAreStored() = Assert.Empty(storedTransactions ())
+
+    [<Then("the import fails with a parse error on line (\\d+)")>]
+    member _.ThenTheImportFailsOnLine(line: int) =
+        let failures = parseErrors ()
+        Assert.NotEmpty failures
+        Assert.Contains(failures, fun failure -> failure.Line = line)
+
+    [<Then("the reason names \"([^\"]+)\"")>]
+    member _.ThenTheReasonNames(text: string) =
+        let failures = parseErrors ()
+        Assert.NotEmpty failures
+        Assert.Contains(failures, fun failure -> failure.Reason.Contains text)
+
+    [<Then("the import fails with (\\d+) parse errors")>]
+    member _.ThenTheImportFailsWith(count: int) = Assert.Equal(count, parseErrors () |> List.length)
+
+    [<Then("the parse errors are on lines ([\\d and]+)")>]
+    member _.ThenTheParseErrorsAreOn(lines: string) =
+        let expected =
+            lines.Split([| " and " |], StringSplitOptions.None)
+            |> Array.map (fun line -> Int32.Parse(line.Trim(), CultureInfo.InvariantCulture))
+            |> List.ofArray
+
+        let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
+        Assert.Equal<int list>(List.sort expected, actual)
+
+    [<Then("there is one buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenThereIsOneBuyOf(isin: string, date: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let stored = storedTransactions ()
+        Assert.Single stored |> ignore
+
+        match stored with
+        | [ Buy(rowIsin, rowDate, _, _, _, _) ] ->
+            Assert.Equal(isin, Isin.value rowIsin)
+            Assert.Equal(expectedDate, rowDate)
+        | other -> failwithf "Expected one buy but stored %A" other
+
+    [<Then("it has quantity (\\d+), price ([\\d.]+), cost ([\\d.]+) and fee ([\\d.]+)")>]
+    member _.ThenItHas(quantity: int, price: string, cost: string, fee: string) =
+        let decimalOf (text: string) =
+            Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match storedTransactions () with
+        | [ Buy(_, _, rowPrice, rowCost, rowFee, rowQuantity) ] ->
+            Assert.Equal(quantity, Quantity.value rowQuantity)
+            Assert.Equal(decimalOf price, Price.value rowPrice)
+            Assert.Equal(decimalOf cost, Money.value rowCost)
+            Assert.Equal(Some(decimalOf fee), rowFee |> Option.map Money.value)
+        | other -> failwithf "Expected one buy but stored %A" other
+
+    // Versioning feature
+
+    [<When("I apply (\\d+) transactions")>]
+    member _.WhenIApply(count: int) =
+        applyMany count
+        database.Commit ()
+
+    [<When("I apply (\\d+) more transactions")>]
+    member _.WhenIApplyMore(count: int) =
+        applyMany count
+        database.Commit ()
+
+    [<When("I apply (\\d+) transaction and roll back")>]
+    member _.WhenIApplyAndRollBack(count: int) =
+        applyMany count
+        database.Rollback ()
+
+    [<When("I apply (\\d+) transaction without committing")>]
+    member _.WhenIApplyWithoutCommitting(count: int) =
+        applyMany count
+
+    [<When("I apply (\\d+) transaction and commit")>]
+    member _.WhenIApplyAndCommit(count: int) =
+        applyMany count
+        database.Commit ()
+
+    [<Then("apply reports (\\d+) written")>]
+    member _.ThenApplyReports(count: int) =
+        match applyOutcome with
+        | Some(Ok written) -> Assert.Equal(count, written)
+        | Some(Error error) -> failwithf "Expected a successful apply but got %A" error
+        | None -> failwith "No apply ran. Add a 'When I apply ...' step."
+
+    [<Then("the broker version is (\\d+)")>]
+    member _.ThenTheBrokerVersionIs(expected: int) = Assert.Equal(expected, brokerVersion ())
+
+    [<Then("the stored transaction list is empty")>]
+    member _.ThenTheStoredListIsEmpty() = Assert.Empty(storedTransactions ())
+
+    [<Then("the stored transaction list has (\\d+) transaction")>]
+    member _.ThenTheStoredListHas(count: int) =
+        Assert.Equal(count, storedTransactions () |> List.length)

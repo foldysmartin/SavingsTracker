@@ -291,7 +291,8 @@ module Transactions =
                 | :? Microsoft.Data.Sqlite.SqliteException as error when error.SqliteErrorCode = 19 ->
                     write version written (transaction :: rejected) rest
 
-        let finalVersion, written, rejected = write (observed + 1) [] [] transactions
+        let nextVersion, written, rejected = write (observed + 1) [] [] transactions
+        let finalVersion = nextVersion - 1
 
         if not (List.isEmpty rejected) then
             Error(Duplicates rejected)

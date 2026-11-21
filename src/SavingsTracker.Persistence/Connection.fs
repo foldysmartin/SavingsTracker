@@ -10,12 +10,11 @@ type Row = (string * obj) list
 type Database =
     abstract execute: sql: string * parameters: (string * obj) list -> int
     abstract query: sql: string * parameters: (string * obj) list -> Row list
-    
 
-and Transaction =
+type Transaction =
+    abstract beginTransaction: unit -> Transaction
     abstract commit: unit -> unit
     abstract rollback: unit -> unit
-    abstract beginTransaction: unit -> Transaction
 
 type Connection = Connection of Database * Transaction
 
@@ -46,13 +45,13 @@ module private Sqlite =
                         current.Rollback()
                         current.Dispose()
                         pending.Value <- None
-                    | _ -> invalidOp "This transaction is not the pending one." 
-                
-                member this.beginTransaction() = beginTransaction connection pending }
+                    | _ -> invalidOp "This transaction is not the pending one."
+
+                member _.beginTransaction() = beginTransaction connection pending }
 
     let databaseOf (connection: SqliteConnection) (pending: SqliteTransaction option ref) : Database =
         { new Database with
-            member this.execute(sql, parameters) =
+            member _.execute(sql, parameters) =
                 use command = connection.CreateCommand()
                 command.CommandText <- sql
 
@@ -63,30 +62,31 @@ module private Sqlite =
                 bindParameters command parameters
                 command.ExecuteNonQuery()
 
-            member this.query(sql, parameters) =
-                use command = connection.CreateCommand()
-                command.CommandText <- sql
+            member _.query(sql, parameters) =
+                    use command = connection.CreateCommand()
+                    command.CommandText <- sql
 
-                match pending.Value with
-                | Some transaction -> command.Transaction <- transaction
-                | None -> ()
+                    match pending.Value with
+                    | Some transaction -> command.Transaction <- transaction
+                    | None -> ()
 
-                bindParameters command parameters
-                use reader = command.ExecuteReader()
+                    bindParameters command parameters
+                    use reader = command.ExecuteReader()
 
-                [
-                    while reader.Read() do
-                        [
-                            for index in 0 .. reader.FieldCount - 1 ->
-                                let value: obj =
-                                    if reader.IsDBNull index then
-                                        (DBNull.Value :> obj)
-                                    else
-                                        reader.GetValue index
+                    [
+                        while reader.Read() do
+                            [
+                                for index in 0 .. reader.FieldCount - 1 ->
+                                    let value: obj =
+                                        if reader.IsDBNull index then
+                                            (DBNull.Value :> obj)
+                                        else
+                                            reader.GetValue index
 
-                                reader.GetName index, value
-                        ]
-                ]
+                                    reader.GetName index, value
+                            ]
+                    ]
+
 }
 
 module Persistence =

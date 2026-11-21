@@ -4,9 +4,13 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Import/ImportSteps.fs" />
+    <Compile Include="DatabaseSteps.fs" />
+    <Compile Include="ScenarioSteps.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
       <LogicalName>SavingsTracker.Tests.Import.Features.Import.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Transactions/Features/Versioning.feature">
+      <LogicalName>SavingsTracker.Tests.Transactions.Features.Versioning.feature</LogicalName>
     </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
