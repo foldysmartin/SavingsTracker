@@ -114,8 +114,8 @@ Feature: AVANZA transaction import
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
-      2026-03-06;Insättning;;;1500;SEK;;;
-      2026-03-06;Insättning;;;2000;SEK;;;
+      2026-03-06;Insättning;;;1500;SEK;;
+      2026-03-06;Insättning;;;2000;SEK;;
       """
     When I import the file
     Then the import reports 1 inserted
@@ -179,6 +179,53 @@ Feature: AVANZA transaction import
     When I import the file
     Then there is one buy of ISIN IE00B77D4428 on 2025-07-15
     And it has quantity 2, price 1.000000 and cost 2.00
+
+  Scenario: A dividend and a lending interest on one day stay separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Utdelning;10;2,50;25,00;SEK;;IE00B77D4428
+      2025-08-29;Utlåningsränta;;;-0,40;SEK;;
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And there is one dividend and one lending interest stored
+
+  Scenario: Lending interest on different days stays separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Utlåningsränta;;;-0,40;SEK;;
+      2025-09-30;Utlåningsränta;;;-0,28;SEK;;
+      """
+    When I import the file
+    Then the import reports 2 inserted
+
+  Scenario: A row with too few fields is an error
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25
+      """
+    When I import the file
+    Then the import fails with a parse error on line 2
+    And the reason names "fewer fields"
+    And no transactions are stored
+
+  Scenario: A sell row is stored with positive quantity and proceeds
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-04-17;Sälj;-14;34,70;4428,84;SEK;11,06;US29446M1027
+      """
+    When I import the file
+    Then there is one sell of ISIN US29446M1027 on 2026-04-17
+    And it has quantity 14, price 34.70, proceeds 4428.84 and fee 11.06
+
 
 
 

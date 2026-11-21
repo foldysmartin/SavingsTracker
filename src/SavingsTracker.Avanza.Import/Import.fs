@@ -62,6 +62,8 @@ module private Csv =
         {
             Header: Map<string, int>
             Rows: Row list
+            /// The lines whose fields did not number as many as the header names.
+            ShortLines: int list
         }
 
     /// Splits the export into a header map and the data rows it can address.
@@ -71,7 +73,7 @@ module private Csv =
             |> List.filter (fun (_, line) -> not (String.IsNullOrWhiteSpace line))
 
         match lines with
-        | [] -> Ok { Header = Map.empty; Rows = [] }
+        | [] -> Ok { Header = Map.empty; Rows = []; ShortLines = [] }
         | (_, headerLine) :: dataLines ->
             let header =
                 split headerLine
@@ -90,25 +92,31 @@ module private Csv =
                     }
                 ]
             else
-                dataLines
-                |> List.choose (fun (line, fields) ->
-                    let values = split fields
+                let rows, shortLines =
+                    dataLines
+                    |> List.fold
+                        (fun (rows, shortLines) (line, fields) ->
+                            let values = split fields
 
-                    if values.Length < header.Count then
-                        None
-                    else
-                        Some {
-                            Line = line
-                            Date = field header values "Datum"
-                            Kind = field header values "Typ av transaktion"
-                            Quantity = field header values "Antal"
-                            Price = field header values "Kurs"
-                            Amount = field header values "Belopp"
-                            Currency = field header values "Transaktionsvaluta"
-                            Fee = field header values "Courtage"
-                            Isin = field header values "ISIN"
-                        })
-                |> fun rows -> Ok { Header = header; Rows = rows }
+                            if values.Length < header.Count then
+                                rows, line :: shortLines
+                            else
+                                let row = {
+                                    Line = line
+                                    Date = field header values "Datum"
+                                    Kind = field header values "Typ av transaktion"
+                                    Quantity = field header values "Antal"
+                                    Price = field header values "Kurs"
+                                    Amount = field header values "Belopp"
+                                    Currency = field header values "Transaktionsvaluta"
+                                    Fee = field header values "Courtage"
+                                    Isin = field header values "ISIN"
+                                }
+
+                                row :: rows, shortLines)
+                        ([], [])
+
+                Ok { Header = header; Rows = List.rev rows; ShortLines = List.rev shortLines }
 
 module private Convert =
     let private magnitude (text: string) : Result<decimal, string> =
@@ -182,7 +190,8 @@ module private Parse =
     let private kindOf (row: Row) =
         match row.Kind with
         | "Köp" -> Ok BuyKind
-        | "Sälj" | "Inlösen" -> Ok SellKind
+        | "Sälj" -> Ok SellKind
+        | "Inlösen" -> Ok SellKind
         | "Utdelning" | "Utländsk källskatt" | "ADR-avgift" -> Ok DividendKind
         | "Insättning" -> Ok DepositKind
         | "Utlåningsränta" -> Ok LendingInterestKind
@@ -342,7 +351,21 @@ module Import =
         let transactions =
             Csv.read text
             |> Result.mapError (fun errors -> [ ParseFailed errors ])
-            |> Result.bind (fun parsed -> Parse.rows parsed.Rows)
+            |> Result.bind (fun parsed ->
+                let shortErrors =
+                    parsed.ShortLines
+                    |> List.map (fun line ->
+                        ParseFailed [
+                            {
+                                Line = line
+                                Reason = "row has fewer fields than the header"
+                            }
+                        ])
+
+                if not (List.isEmpty shortErrors) then
+                    Error shortErrors
+                else
+                    Parse.rows parsed.Rows)
             |> Result.bind Merge.rows
 
         match transactions with

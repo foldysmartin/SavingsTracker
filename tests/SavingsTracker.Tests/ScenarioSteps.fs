@@ -121,6 +121,45 @@ type ScenarioSteps() =
             Assert.Equal(expectedAmount, Money.value rowAmount)
         | other -> failwithf "Expected one deposit but stored %A" other
 
+    [<Then("there is one dividend and one lending interest stored")>]
+    member _.ThenOneDividendAndOneLendingInterest() =
+        let stored = storedTransactions ()
+
+        Assert.Contains(stored, function
+            | Dividend _ -> true
+            | _ -> false)
+
+        Assert.Contains(stored, function
+            | LendingInterest _ -> true
+            | _ -> false)
+
+        Assert.Equal(2, List.length stored)
+
+    [<Then("there is one sell of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenThereIsOneSellOf(isin: string, date: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let stored = storedTransactions ()
+        Assert.Single stored |> ignore
+
+        match stored with
+        | [ Sell(rowIsin, rowDate, _, _, _, _) ] ->
+            Assert.Equal(isin, Isin.value rowIsin)
+            Assert.Equal(expectedDate, rowDate)
+        | other -> failwithf "Expected one sell but stored %A" other
+
+    [<Then("it has quantity (\\d+), price ([\\d.]+), proceeds ([\\d.]+) and fee ([\\d.]+)")>]
+    member _.ThenItHasSellFigures(quantity: int, price: string, proceeds: string, fee: string) =
+        let decimalOf (text: string) =
+            Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match storedTransactions () with
+        | [ Sell(_, _, rowPrice, rowProceeds, rowFee, rowQuantity) ] ->
+            Assert.Equal(quantity, Quantity.value rowQuantity)
+            Assert.Equal(decimalOf price, Price.value rowPrice)
+            Assert.Equal(decimalOf proceeds, Money.value rowProceeds)
+            Assert.Equal(Some(decimalOf fee), rowFee |> Option.map Money.value)
+        | other -> failwithf "Expected one sell but stored %A" other
+
     [<Then("there is one buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneBuyOf(isin: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
