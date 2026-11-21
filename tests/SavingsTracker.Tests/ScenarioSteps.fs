@@ -108,6 +108,19 @@ type ScenarioSteps() =
         let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
         Assert.Equal<int list>(List.sort expected, actual)
 
+    [<Then("there is one deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenThereIsOneDepositOf(amount: string, date: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let expectedAmount = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
+        let stored = storedTransactions ()
+        Assert.Single stored |> ignore
+
+        match stored with
+        | [ Deposit(rowDate, rowAmount) ] ->
+            Assert.Equal(expectedDate, rowDate)
+            Assert.Equal(expectedAmount, Money.value rowAmount)
+        | other -> failwithf "Expected one deposit but stored %A" other
+
     [<Then("there is one buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneBuyOf(isin: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)

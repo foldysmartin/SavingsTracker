@@ -49,7 +49,7 @@ module private Csv =
         |> List.mapi (fun index line -> index + 1, line)
 
     let private stripBom (text: string) =
-        if text.Length > 0 && text.[0] = '\uFEFF' then text.Substring 1 else text
+        if text.Length > 0 && text.[0] = '﻿' then text.Substring 1 else text
 
     let private split (line: string) = line.Split ';'
 
@@ -143,6 +143,13 @@ module private Convert =
         else
             magnitude value |> Result.bind (Money.parse currency << string)
 
+    /// A blank courtage is no fee at all, so the option stays meaningful downstream.
+    let optionalMoney (value: string) (currency: Currency) : Result<Money option, string> =
+        if String.IsNullOrWhiteSpace value then
+            Ok None
+        else
+            magnitude value |> Result.bind (Money.parse currency << string) |> Result.map Some
+
     let currency (row: Row) : Result<Currency, string> = Currency.parse row.Currency
 
     let date (row: Row) : Result<DateOnly, string> =
@@ -150,113 +157,200 @@ module private Convert =
         | true, value -> Ok value
         | false, _ -> Error(sprintf "not a date (yyyy-MM-dd): %s" row.Date)
 
-module private Parse =
-    let private zero (currency: Currency) : Money =
-        match Money.parse currency "0" with
-        | Ok money -> money
-        | Error reason -> invalidOp reason
+/// The domain kind a row contributes to, which is also the group it belongs to.
+type private Kind =
+    | BuyKind
+    | SellKind
+    | DividendKind
+    | DepositKind
+    | LendingInterestKind
 
-    /// Reads a row's values, collecting the reasons it cannot be turned into a transaction.
-    let private values (row: Row) =
+/// A row after conversion, before rows sharing a trading event are merged.
+type private ParsedRow =
+    {
+        Line: int
+        Date: DateOnly
+        Kind: Kind
+        Isin: Isin option
+        Quantity: Quantity
+        Price: Price
+        Amount: Money
+        Fee: Money option
+    }
+
+module private Parse =
+    let private kindOf (row: Row) =
+        match row.Kind with
+        | "Köp" -> Ok BuyKind
+        | "Sälj" | "Inlösen" -> Ok SellKind
+        | "Utdelning" | "Utländsk källskatt" | "ADR-avgift" -> Ok DividendKind
+        | "Insättning" -> Ok DepositKind
+        | "Utlåningsränta" -> Ok LendingInterestKind
+        | other -> Error(sprintf "unknown transaction type: %s" other)
+
+    let private build (row: Row) : Result<ParsedRow, ParseError> =
+        let fail reason = Error { Line = row.Line; Reason = reason }
+
         let problems (result: Result<'a, string>) =
             match result with
             | Ok value -> Ok value
             | Error reason -> Error { Line = row.Line; Reason = reason }
 
-        let isin =
-            if String.IsNullOrWhiteSpace row.Isin then
-                Ok None
-            else
-                Isin.parse row.Isin |> Result.map Some |> problems
-
-        let date = problems (Convert.date row)
-        let currency = problems (Convert.currency row)
-        let quantity = problems (Convert.quantity row)
-        let price = problems (Convert.price row)
-
-        let amount =
-            match Convert.currency row with
-            | Ok code -> Convert.money row.Amount code |> problems
-            | Error reason -> Error { Line = row.Line; Reason = reason }
-
-        let fee =
-            match Convert.currency row with
-            | Ok code -> Convert.money row.Fee code |> problems
-            | Error reason -> Error { Line = row.Line; Reason = reason }
-
-        isin, date, currency, quantity, price, amount, fee
-
-    let private build (row: Row) : Result<Transaction, ParseError> =
-        let fail reason = Error { Line = row.Line; Reason = reason }
-        let isin, date, currency, quantity, price, amount, fee = values row
-
-        match currency with
+        match problems (kindOf row) with
         | Error parseError -> Error parseError
-        | Ok code ->
-            match date with
-            | Error parseError -> Error parseError
-            | Ok occurred ->
-                match row.Kind with
-                | "Köp" ->
-                    match (isin, quantity, price, amount, fee) with
-                    | Error e, _, _, _, _
-                    | _, Error e, _, _, _
-                    | _, _, Error e, _, _
-                    | _, _, _, Error e, _
-                    | _, _, _, _, Error e -> Error e
-                    | Ok(Some isin), Ok shares, Ok unitPrice, Ok cost, Ok courtage ->
-                        Ok(Buy(isin, occurred, unitPrice, cost, Some courtage, shares))
-                    | Ok None, _, _, _, _ -> fail "ISIN is required for a buy"
-                | "Sälj" | "Inlösen" ->
-                    match (isin, quantity, price, amount, fee) with
-                    | Error e, _, _, _, _
-                    | _, Error e, _, _, _
-                    | _, _, Error e, _, _
-                    | _, _, _, Error e, _
-                    | _, _, _, _, Error e -> Error e
-                    | Ok(Some isin), Ok shares, Ok unitPrice, Ok proceeds, Ok courtage ->
-                        Ok(Sell(isin, occurred, unitPrice, proceeds, Some courtage, shares))
-                    | Ok None, _, _, _, _ -> fail "ISIN is required for a sell"
-                | "Utdelning" | "Utländsk källskatt" | "ADR-avgift" ->
-                    match (isin, quantity, amount) with
-                    | Error e, _, _
-                    | _, Error e, _
-                    | _, _, Error e -> Error e
-                    | Ok(Some isin), Ok shares, Ok paid ->
-                        Ok(Dividend(isin, occurred, shares, paid, zero code, zero code))
-                    | Ok None, _, _ -> fail "ISIN is required for a dividend"
-                | "Insättning" ->
-                    match amount with
-                    | Error parseError -> Error parseError
-                    | Ok deposit -> Ok(Deposit(occurred, deposit))
-                | "Utlåningsränta" ->
-                    match amount with
-                    | Error parseError -> Error parseError
-                    | Ok interest -> Ok(LendingInterest(occurred, interest))
-                | other -> fail (sprintf "unknown transaction type: %s" other)
+        | Ok kind ->
+            let isin =
+                if String.IsNullOrWhiteSpace row.Isin then
+                    Ok None
+                else
+                    Isin.parse row.Isin |> Result.map Some |> problems
 
-    let rows (rows: Row list) : Result<Transaction list, ImportError list> =
+            let needsIsin =
+                match kind with
+                | BuyKind
+                | SellKind
+                | DividendKind -> true
+                | DepositKind
+                | LendingInterestKind -> false
+
+            match (problems (Convert.date row), problems (Convert.currency row)) with
+            | Error parseError, _
+            | _, Error parseError -> Error parseError
+            | Ok occurred, Ok code ->
+                match isin with
+                | Error parseError -> Error parseError
+                | Ok None when needsIsin -> fail (sprintf "ISIN is required for %s" row.Kind)
+                | Ok isin ->
+                    match
+                        ( problems (Convert.quantity row),
+                          problems (Convert.price row),
+                          problems (Convert.money row.Amount code),
+                          problems (Convert.optionalMoney row.Fee code) )
+                    with
+                    | Error parseError, _, _, _
+                    | _, Error parseError, _, _
+                    | _, _, Error parseError, _
+                    | _, _, _, Error parseError -> Error parseError
+                    | Ok shares, Ok unitPrice, Ok amount, Ok fee ->
+                        Ok {
+                            Line = row.Line
+                            Date = occurred
+                            Kind = kind
+                            Isin = isin
+                            Quantity = shares
+                            Price = unitPrice
+                            Amount = amount
+                            Fee = fee
+                        }
+
+    let rows (rows: Row list) : Result<ParsedRow list, ImportError list> =
         let results = rows |> List.map build
+        let errors = results |> List.choose (function Error error -> Some error | Ok _ -> None)
+
+        if List.isEmpty errors then
+            Ok(results |> List.choose (function Ok row -> Some row | Error _ -> None))
+        else
+            Error [ ParseFailed errors ]
+
+module private Merge =
+    let private kindName (kind: Kind) =
+        match kind with
+        | BuyKind -> "Buy"
+        | SellKind -> "Sell"
+        | DividendKind -> "Dividend"
+        | DepositKind -> "Deposit"
+        | LendingInterestKind -> "LendingInterest"
+
+    /// Rows sharing a trading event are merged: same date, same kind and same security.
+    let private groupKey (row: ParsedRow) =
+        let isin =
+            match row.Isin with
+            | Some value -> Isin.value value
+            | None -> ""
+
+        row.Date, kindName row.Kind, isin
+
+    let private zero (currency: Currency) : Money =
+        match Money.parse currency "0" with
+        | Ok money -> money
+        | Error reason -> invalidOp reason
+
+    /// Sums money magnitudes, taking the currency from the first amount so an empty list still
+    /// yields a usable zero.
+    let private addAll (currency: Currency) (amounts: Money list) : Result<Money, MoneyError> =
+        amounts
+        |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
+
+    let private mergeGroup (rows: ParsedRow list) : Result<Transaction, ImportError> =
+        let head = List.head rows
+        let currency = Money.currency head.Amount
+        let quantities = rows |> List.map (fun row -> Quantity.value row.Quantity) |> List.sum
+        let quantityOf count = Quantity.parse (string count) |> Result.defaultWith (fun _ -> invalidOp "quantity could not be rebuilt")
+        let fees = rows |> List.choose (fun row -> row.Fee)
+        let prices = rows |> List.map (fun row -> row.Price, row.Quantity)
+
+        let withTotal (amounts: Money list) =
+            addAll currency amounts |> Result.mapError CurrencyMismatch
+
+        match head.Kind with
+        | BuyKind ->
+            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
+            | Ok cost, Ok totalFee ->
+                let fee = if List.isEmpty fees then None else Some totalFee
+                Ok(Buy(head.Isin.Value, head.Date, Price.weightedAverage prices, cost, fee, quantityOf quantities))
+            | Error error, _
+            | _, Error error -> Error error
+        | SellKind ->
+            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
+            | Ok proceeds, Ok totalFee ->
+                let fee = if List.isEmpty fees then None else Some totalFee
+                Ok(Sell(head.Isin.Value, head.Date, Price.weightedAverage prices, proceeds, fee, quantityOf quantities))
+            | Error error, _
+            | _, Error error -> Error error
+        | DividendKind ->
+            // Quantity and amount come from the dividend rows only; tax and ADR fees are carried
+            // by their own rows and never add shares.
+            match withTotal (rows |> List.map (fun row -> row.Amount)) with
+            | Error error -> Error error
+            | Ok amount -> Ok(Dividend(head.Isin.Value, head.Date, quantityOf quantities, amount, zero currency, zero currency))
+        | DepositKind ->
+            withTotal (rows |> List.map (fun row -> row.Amount)) |> Result.map (fun amount -> Deposit(head.Date, amount))
+        | LendingInterestKind ->
+            withTotal (rows |> List.map (fun row -> row.Amount))
+            |> Result.map (fun amount -> LendingInterest(head.Date, amount))
+
+    /// Groups the rows and merges each group, in a stable order.
+    let rows (rows: ParsedRow list) : Result<Transaction list, ImportError list> =
+        let groups =
+            rows
+            |> List.groupBy groupKey
+            |> List.sortBy fst
+            |> List.map snd
+
+        let results = groups |> List.map mergeGroup
         let errors = results |> List.choose (function Error error -> Some error | Ok _ -> None)
 
         if List.isEmpty errors then
             Ok(results |> List.choose (function Ok transaction -> Some transaction | Error _ -> None))
         else
-            Error [ ParseFailed errors ]
+            Error errors
 
 module Import =
     let parse (connection: Connection) (text: string) : Result<int, ImportError list> =
         let (Connection(database, _transaction)) = connection
 
-        match Csv.read text with
-        | Error errors -> Error [ ParseFailed errors ]
-        | Ok parsed ->
-            match Parse.rows parsed.Rows with
-            | Error errors -> Error errors
-            | Ok transactions ->
-                match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") transactions with
-                | Ok inserted -> Ok inserted
-                | Error(TransactionError.Duplicates duplicates) ->
-                    Error [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
-                | Error(TransactionError.VersionConflict(expected, actual)) -> Error [ VersionConflict(expected, actual) ]
-                | Error(TransactionError.CurrencyMismatch mismatch) -> Error [ CurrencyMismatch mismatch ]
+        let transactions =
+            Csv.read text
+            |> Result.mapError (fun errors -> [ ParseFailed errors ])
+            |> Result.bind (fun parsed -> Parse.rows parsed.Rows)
+            |> Result.bind Merge.rows
+
+        match transactions with
+        | Error errors -> Error errors
+        | Ok transactions ->
+            match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") transactions with
+            | Ok inserted -> Ok inserted
+            | Error(TransactionError.Duplicates duplicates) ->
+                Error [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
+            | Error(TransactionError.VersionConflict(expected, actual)) -> Error [ VersionConflict(expected, actual) ]
+            | Error(TransactionError.CurrencyMismatch mismatch) -> Error [ CurrencyMismatch mismatch ]

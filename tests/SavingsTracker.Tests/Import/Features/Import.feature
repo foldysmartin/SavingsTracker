@@ -96,3 +96,51 @@ Feature: AVANZA transaction import
     Then the import fails with 2 parse errors
     And the parse errors are on lines 2 and 3
 
+  Scenario: Two buys of one security on one day merge
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      2025-07-15;Köp;3;45,25;-1300,00;SEK;9,98;IE00B77D4428
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one buy of ISIN IE00B77D4428 on 2025-07-15
+    And it has quantity 11, price 45.25, cost 4922.46 and fee 19.96
+
+  Scenario: Two deposits on one day merge
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-06;Insättning;;;1500;SEK;;;
+      2026-03-06;Insättning;;;2000;SEK;;;
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one deposit of 3500 on 2026-03-06
+
+  Scenario: Buys on different days stay separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      2025-07-16;Köp;3;45,25;-1300,00;SEK;9,98;IE00B77D4428
+      """
+    When I import the file
+    Then the import reports 2 inserted
+
+  Scenario: Buys of different securities on one day stay separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      2025-07-15;Köp;3;100,00;-300,00;SEK;9,98;IE00B1FZS913
+      """
+    When I import the file
+    Then the import reports 2 inserted
+
+
