@@ -143,4 +143,42 @@ Feature: AVANZA transaction import
     When I import the file
     Then the import reports 2 inserted
 
+  Scenario: The merged price is the volume-weighted average
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;2;10,00;-20,00;SEK;;IE00B77D4428
+      2025-07-15;Köp;2;20,00;-40,00;SEK;;IE00B77D4428
+      2025-07-15;Köp;1;60,00;-60,00;SEK;;IE00B77D4428
+      """
+    When I import the file
+    Then there is one buy of ISIN IE00B77D4428 on 2025-07-15
+    And it has quantity 5, price 24.000000 and cost 120.00
+
+  Scenario: The merged price rounds half away from zero to six places
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;1;1,0000005;-1,00;SEK;;IE00B77D4428
+      2025-07-15;Köp;1;1,0000005;-1,00;SEK;;IE00B77D4428
+      """
+    When I import the file
+    Then there is one buy of ISIN IE00B77D4428 on 2025-07-15
+    And it has quantity 2, price 1.000001 and cost 2.00
+
+  Scenario: The merged price rounds down below the midpoint
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;1;1,0000004;-1,00;SEK;;IE00B77D4428
+      2025-07-15;Köp;1;1,0000004;-1,00;SEK;;IE00B77D4428
+      """
+    When I import the file
+    Then there is one buy of ISIN IE00B77D4428 on 2025-07-15
+    And it has quantity 2, price 1.000000 and cost 2.00
+
+
 

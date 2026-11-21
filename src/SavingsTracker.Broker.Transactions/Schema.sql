@@ -10,7 +10,7 @@ create table if not exists tx_transaction (
     kind        text    not null,
     isin        text    not null default '',
     quantity    integer,
-    unit_price  integer,
+    unit_price  text,
     amount      integer,
     currency    text    not null,
     fee         integer,

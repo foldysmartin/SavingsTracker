@@ -46,10 +46,12 @@ module private Units =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    let priceToMinor (price: Price) = int (Price.value price * 1_000_000m)
+    /// Prices are stored as text so no precision is lost between the source and a stored row.
+    let priceText (price: Price) =
+        (Price.value price).ToString(CultureInfo.InvariantCulture)
 
-    let priceOfMinor (minor: int) =
-        match Price.parse (string (decimal minor / 1_000_000m)) with
+    let price (text: string) =
+        match Price.parse text with
         | Ok price -> price
         | Error reason -> invalidOp reason
 
@@ -81,7 +83,7 @@ type private StoredRow =
         Isin: string
         Date: DateOnly
         Quantity: int option
-        UnitPrice: int option
+        UnitPrice: string option
         Amount: int
         Currency: Currency
         Fee: int option
@@ -97,7 +99,7 @@ module private StoredRow =
                 Isin = Isin.value isin
                 Date = date
                 Quantity = Some(Quantity.value quantity)
-                UnitPrice = Some(Units.priceToMinor price)
+                UnitPrice = Some(Units.priceText price)
                 Amount = Units.moneyToMinor amount
                 Currency = Money.currency amount
                 Fee = fee |> Option.map Units.moneyToMinor
@@ -152,7 +154,7 @@ module private StoredRow =
 
     let toTransaction (row: StoredRow) : Transaction =
         let amount = Units.moneyOfMinor row.Amount row.Currency
-        let price = row.UnitPrice |> Option.map Units.priceOfMinor |> Option.defaultValue (Units.priceOfMinor 0)
+        let price = row.UnitPrice |> Option.map Units.price |> Option.defaultValue (Units.price "0")
         let fee = row.Fee |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
         let tax = row.Tax |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
         let adrFee = row.AdrFee |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
@@ -189,6 +191,12 @@ module private Row =
             match Convert.ToString(value, CultureInfo.InvariantCulture) with
             | null -> failwithf "The %s column could not be read as text" name
             | text -> text
+
+    let optionalText name row =
+        match find name row with
+        | Some(_, :? DBNull)
+        | None -> None
+        | Some(_, _) -> Some(text name row)
 
     let optionalInteger name row =
         match find name row with
@@ -248,6 +256,11 @@ module Transactions =
         | Some number -> value number
         | None -> (DBNull.Value :> obj)
 
+    let private optionalText (input: string option) : obj =
+        match input with
+        | Some text -> value text
+        | None -> (DBNull.Value :> obj)
+
     let private insert (database: Database) (brokerId: BrokerId) version (row: StoredRow) =
         database.execute (
             """insert into tx_transaction
@@ -259,7 +272,7 @@ module Transactions =
                 "@kind", value row.Kind
                 "@isin", value row.Isin
                 "@quantity", optional row.Quantity
-                "@price", optional row.UnitPrice
+                "@price", optionalText row.UnitPrice
                 "@amount", value row.Amount
                 "@currency", value (Units.currencyText row.Currency)
                 "@fee", optional row.Fee
@@ -317,7 +330,7 @@ module Transactions =
                     Isin = Row.text "isin" row
                     Date = Units.date (Row.text "occurred_on" row)
                     Quantity = Row.optionalInteger "quantity" row
-                    UnitPrice = Row.optionalInteger "unit_price" row
+                    UnitPrice = Row.optionalText "unit_price" row
                     Amount = Row.integer "amount" row
                     Currency = Units.currency (Row.text "currency" row)
                     Fee = Row.optionalInteger "fee" row

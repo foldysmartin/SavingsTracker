@@ -56,7 +56,8 @@ module Money =
 type Price = private Price of decimal
 
 module Price =
-    /// Parses a decimal string of at most 6 decimal places.
+    /// Parses a decimal string of at most 8 decimal places. More places than a stored price are
+    /// accepted so a weighted average is rounded once, not at both ends.
     val parse: text: string -> Result<Price, string>
     /// Volume-weighted average of (price, quantity) pairs, rounded half away from zero to 6 dp.
     val weightedAverage: pairs: (Price * Quantity) list -> Price

@@ -133,6 +133,18 @@ type ScenarioSteps() =
             Assert.Equal(expectedDate, rowDate)
         | other -> failwithf "Expected one buy but stored %A" other
 
+    [<Then("it has quantity (\\d+), price ([\\d.]+) and cost ([\\d.]+)")>]
+    member _.ThenItHasQuantityPriceCost(quantity: int, price: string, cost: string) =
+        let decimalOf (text: string) =
+            Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match storedTransactions () with
+        | [ Buy(_, _, rowPrice, rowCost, _, rowQuantity) ] ->
+            Assert.Equal(quantity, Quantity.value rowQuantity)
+            Assert.Equal(decimalOf price, Price.value rowPrice)
+            Assert.Equal(decimalOf cost, Money.value rowCost)
+        | other -> failwithf "Expected one buy but stored %A" other
+
     [<Then("it has quantity (\\d+), price ([\\d.]+), cost ([\\d.]+) and fee ([\\d.]+)")>]
     member _.ThenItHas(quantity: int, price: string, cost: string, fee: string) =
         let decimalOf (text: string) =

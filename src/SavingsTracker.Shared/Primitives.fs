@@ -118,8 +118,9 @@ module Money =
 type Price = Price of decimal
 
 module Price =
+    /// Parses a price, keeping the source precision so a weighted average is not rounded twice.
     let parse (text: string) : Result<Price, string> =
-        Decimal.parse 6 text |> Result.map Price
+        Decimal.parse 8 text |> Result.map Price
 
     let weightedAverage (pairs: (Price * Quantity) list) : Price =
         let weighted, shares =
