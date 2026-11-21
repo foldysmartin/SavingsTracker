@@ -188,15 +188,32 @@ type ScenarioSteps() =
             Assert.Equal(decimalOf adrFee, Money.value rowAdrFee)
         | other -> failwithf "Expected one dividend but stored %A" other
 
+    [<Then("there is one lending interest stored")>]
+    member _.ThenOneLendingInterest() =
+        let count =
+            storedTransactions ()
+            |> List.filter (function
+                | LendingInterest _ -> true
+                | _ -> false)
+            |> List.length
+
+        Assert.Equal(1, count)
+
     [<Then("there is one deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneDepositOf(amount: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
         let expectedAmount = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let stored = storedTransactions ()
-        Assert.Single stored |> ignore
 
-        match stored with
-        | [ Deposit(rowDate, rowAmount) ] ->
+        let deposits =
+            storedTransactions ()
+            |> List.choose (function
+                | Deposit(rowDate, rowAmount) -> Some(rowDate, rowAmount)
+                | _ -> None)
+
+        Assert.Single deposits |> ignore
+
+        match deposits with
+        | [ (rowDate, rowAmount) ] ->
             Assert.Equal(expectedDate, rowDate)
             Assert.Equal(expectedAmount, Money.value rowAmount)
         | other -> failwithf "Expected one deposit but stored %A" other

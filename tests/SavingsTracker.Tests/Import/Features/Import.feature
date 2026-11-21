@@ -281,6 +281,30 @@ Feature: AVANZA transaction import
     Then the import reports 1 inserted
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
+  Scenario: Deposits on different days stay separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-02-27;Insättning;;;2000;SEK;;
+      2026-03-06;Insättning;;;1500;SEK;;
+      """
+    When I import the file
+    Then the import reports 2 inserted
+
+  Scenario: A deposit and a lending interest on one day stay separate
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Insättning;;;40000;SEK;;
+      2025-08-29;Utlåningsränta;;;-0,40;SEK;;
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And there is one deposit of 40000 on 2025-08-29
+    And there is one lending interest stored
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV
