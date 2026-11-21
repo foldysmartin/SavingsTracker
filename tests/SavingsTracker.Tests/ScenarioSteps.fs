@@ -108,6 +108,36 @@ type ScenarioSteps() =
         let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
         Assert.Equal<int list>(List.sort expected, actual)
 
+    [<Then("the dividend on (\\d{4}-\\d{2}-\\d{2}) has an adr fee of ([\\d.]+)")>]
+    member _.ThenTheDividendHasAdrFee(date: string, adrFee: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let expectedFee = Decimal.Parse(adrFee, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match
+            storedTransactions ()
+            |> List.tryFind (function
+                | Dividend(_, rowDate, _, _, _, _) -> rowDate = expectedDate
+                | _ -> false)
+        with
+        | Some(Dividend(_, _, _, _, _, rowAdrFee)) -> Assert.Equal(expectedFee, Money.value rowAdrFee)
+        | _ -> failwithf "No dividend on %s was stored" date
+
+    [<Then("the import fails with an unattachable adr fee for ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenUnattachableAdr(isin: string, date: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+
+        let matches =
+            match importOutcome with
+            | Some(Error errors) ->
+                errors
+                |> List.exists (function
+                    | UnattachableAdr(rowIsin, rowDate) ->
+                        Isin.value rowIsin = isin && rowDate = expectedDate
+                    | _ -> false)
+            | _ -> false
+
+        Assert.True(matches, sprintf "Expected an unattachable ADR fee for %s on %s, got %A" isin date importOutcome)
+
     [<Then("there is one dividend of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneDividendOf(isin: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)

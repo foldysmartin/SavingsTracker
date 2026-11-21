@@ -206,6 +206,44 @@ Feature: AVANZA transaction import
     And there is one dividend of ISIN US20030N1019 on 2025-10-29
     And it has quantity 6, amount 19.47, tax 0.00 and adr fee 0.97
 
+  Scenario: An ADR fee on a later day folds into the earlier dividend
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-11-13;Utdelning;3;0,818066;24,58;SEK;;US1104481072
+      2026-11-16;ADR-avgift;3;0,01;-0,30;SEK;;US1104481072
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one dividend of ISIN US1104481072 on 2026-11-13
+    And it has quantity 3, amount 24.58, tax 0.00 and adr fee 0.30
+
+  Scenario: A later ADR fee attaches to the most recent earlier dividend
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-05-13;Utdelning;3;0,834024;23,29;SEK;;US1104481072
+      2026-08-20;Utdelning;3;0,829981;23,57;SEK;;US1104481072
+      2026-08-21;ADR-avgift;3;0,01;-0,28;SEK;;US1104481072
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the dividend on 2026-08-20 has an adr fee of 0.28
+
+  Scenario: An ADR fee is not attached to a later dividend
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-11-16;ADR-avgift;3;0,01;-0,30;SEK;;US1104481072
+      2026-11-20;Utdelning;3;0,818066;24,58;SEK;;US1104481072
+      """
+    When I import the file
+    Then the import fails with an unattachable adr fee for ISIN US1104481072 on 2026-11-16
+    And no transactions are stored
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV

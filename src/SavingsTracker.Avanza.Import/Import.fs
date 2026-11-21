@@ -351,21 +351,67 @@ module private Merge =
             withTotal (rows |> List.map (fun row -> row.Amount))
             |> Result.map (fun amount -> LendingInterest(head.Date, amount))
 
+    /// An ADR fee row with no dividend of its own date is attached, in memory, to the dividend
+    /// row of the same security dated most recently before it in this file. A same-date fee
+    /// needs no attachment because grouping already folds it into that dividend. A fee with no
+    /// earlier dividend fails the import, because an operator has to resolve it.
+    let private attachAdrFees (rows: ParsedRow list) : Result<ParsedRow list, ImportError> =
+        let isDividend (row: ParsedRow) =
+            row.Kind = DividendKind && row.Source = "Utdelning"
+
+        let isFee (row: ParsedRow) = row.Kind = DividendKind && row.Source = "ADR-avgift"
+
+        let hasSameDateDividend (fee: ParsedRow) =
+            rows
+            |> List.exists (fun row -> isDividend row && row.Isin = fee.Isin && row.Date = fee.Date)
+
+        let rec collect remaining =
+            match List.tryFindIndex (fun row -> isFee row && not (hasSameDateDividend row)) remaining with
+            | None -> Ok remaining
+            | Some index ->
+                let fee = remaining.[index]
+                let rest = List.removeAt index remaining
+
+                let target =
+                    rest
+                    |> List.indexed
+                    |> List.filter (fun (_, row) ->
+                        isDividend row
+                        && row.Isin = fee.Isin
+                        && row.Date < fee.Date)
+                    |> List.sortByDescending (fun (_, row) -> row.Date)
+                    |> List.tryHead
+
+                match target with
+                | None -> Error(UnattachableAdr(fee.Isin.Value, fee.Date))
+                | Some(targetIndex, dividend) ->
+                    // The fee becomes an ADR-fee row of the dividend's own date, so the existing
+                    // grouping folds it into that dividend's adrFee.
+                    let moved = { fee with Date = dividend.Date }
+                    collect (rest |> List.updateAt targetIndex dividend |> List.append [ moved ])
+
+        collect rows
+
+    /// Groups the rows and merges each group, in a stable order.
+
     /// Groups the rows and merges each group, in a stable order.
     let rows (rows: ParsedRow list) : Result<Transaction list, ImportError list> =
-        let groups =
-            rows
-            |> List.groupBy groupKey
-            |> List.sortBy fst
-            |> List.map snd
+        match attachAdrFees rows with
+        | Error error -> Error [ error ]
+        | Ok rows ->
+            let groups =
+                rows
+                |> List.groupBy groupKey
+                |> List.sortBy fst
+                |> List.map snd
 
-        let results = groups |> List.map mergeGroup
-        let errors = results |> List.choose (function Error error -> Some error | Ok _ -> None)
+            let results = groups |> List.map mergeGroup
+            let errors = results |> List.choose (function Error error -> Some error | Ok _ -> None)
 
-        if List.isEmpty errors then
-            Ok(results |> List.choose (function Ok transaction -> Some transaction | Error _ -> None))
-        else
-            Error errors
+            if List.isEmpty errors then
+                Ok(results |> List.choose (function Ok transaction -> Some transaction | Error _ -> None))
+            else
+                Error errors
 
 module Import =
     let parse (connection: Connection) (text: string) : Result<int, ImportError list> =
