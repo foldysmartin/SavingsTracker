@@ -78,6 +78,18 @@ type ScenarioSteps() =
     [<When("I import the file again")>]
     member this.WhenIImportAgain() = this.WhenIImportTheFile()
 
+    [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
+    member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
+        let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
+        let overview = Overview.read database.Database (Broker "AVANZA")
+
+        match
+            overview.Securities
+            |> List.tryFind (fun security -> Isin.value security.Isin = isin)
+        with
+        | Some security -> Assert.Equal(expected, Money.value security.Dividends)
+        | None -> failwithf "The overview has no security %s. Stored: %A" isin overview.Securities
+
     [<Then("the security (\\S+) has owned (\\d+), cost ([\\d.]+) and sold ([\\d.]+)")>]
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)

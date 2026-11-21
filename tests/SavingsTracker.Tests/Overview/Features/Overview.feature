@@ -61,6 +61,30 @@ Feature: Broker overview
     Then the import reports 2 inserted
     And the security IE00B77D4428 has owned 0, cost 100.00 and sold 200.00
 
+  Scenario: Dividends are reported net of tax and ADR fee
+    Given a fresh database
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utdelning;6;0,33;19,47;SEK;;US20030N1019
+      2025-10-29;Utländsk källskatt;6;;-2,92;SEK;;US20030N1019
+      2025-10-30;ADR-avgift;6;0,0053;-0,30;SEK;;US20030N1019
+      """
+    Then the import reports 1 inserted
+    And the security US20030N1019 has dividends 16.25
+    And the overview cash is 16.25
+
+  Scenario: A tax-only dividend still reports its net amount
+    Given a fresh database
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utländsk källskatt;6;;-2,92;SEK;;US20030N1019
+      """
+    Then the import reports 1 inserted
+    And the security US20030N1019 has dividends -2.92
+    And the security US20030N1019 has owned 0, cost 0.00 and sold 0.00
+
   Scenario: Two buys of one security accumulate
     Given a fresh database
     When I import the CSV
