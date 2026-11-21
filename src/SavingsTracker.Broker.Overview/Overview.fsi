@@ -37,7 +37,9 @@ module Overview =
     val schemaScript: string
     /// Applies the cash and per-security effects of the given transactions. Does not commit.
     val update:
-        database: Database -> brokerId: BrokerId -> transactions: Transaction list ->
+        database: Database ->
+        brokerId: BrokerId ->
+        transactions: SavingsTracker.Broker.Transaction list ->
             Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included.
     val read: database: Database -> brokerId: BrokerId -> Broker

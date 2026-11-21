@@ -78,6 +78,12 @@ type ScenarioSteps() =
     [<When("I import the file again")>]
     member this.WhenIImportAgain() = this.WhenIImportTheFile()
 
+    [<Then("the overview cash is ([-\\d.]+)")>]
+    member _.ThenTheOverviewCashIs(amount: string) =
+        let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
+        let overview = Overview.read database.Database (Broker "AVANZA")
+        Assert.Equal(expected, Money.value overview.Cash)
+
     [<Then("there are (\\d+) stored transactions")>]
     member _.ThenThereAreStoredTransactions(count: int) =
         Assert.Equal(count, storedTransactions () |> List.length)

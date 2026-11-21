@@ -5,6 +5,7 @@ open System.Globalization
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
+open SavingsTracker.InMemoryBus
 
 /// The pending database transaction the import commits or rolls back.
 type private PendingTransaction = SavingsTracker.Persistence.Transaction
@@ -523,14 +524,16 @@ module Import =
     /// fresh transaction. The caller's handle is rolled back first, so nothing of the rejected
     /// attempt survives.
     let private applyWithRetry (database: Database) (pending: PendingTransaction) (transactions: Transaction list) =
-        match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") transactions with
+        let outbound = InMemoryBus.create database (fun connection brokerId written -> Overview.update connection brokerId written)
+
+        match Transactions.apply outbound database (Broker "AVANZA") transactions with
         | Ok inserted -> Ok(inserted, pending)
         | Error(TransactionError.Duplicates duplicates) ->
             pending.rollback ()
             let next = pending.beginTransaction ()
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") remaining with
+            match Transactions.apply outbound database (Broker "AVANZA") remaining with
             | Ok inserted -> Ok(inserted, next)
             | Error(TransactionError.Duplicates _) -> Error [ Storage "duplicates remained after one retry" ]
             | Error error -> Error(errorOf error)

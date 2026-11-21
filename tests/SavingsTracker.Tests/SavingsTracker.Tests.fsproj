@@ -12,6 +12,9 @@
     <EmbeddedResource Include="Transactions/Features/Versioning.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.Versioning.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Overview/Features/Overview.feature">
+      <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
+    </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
   <ItemGroup>

@@ -26,3 +26,11 @@ module FeatureTests =
         [<Theory; MemberData(nameof VersioningFeature.Scenarios)>]
         member _.``Versioning feature scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type OverviewFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Overview.Features.Overview.feature"
+
+        [<Theory; MemberData(nameof OverviewFeature.Scenarios)>]
+        member _.``Overview feature scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

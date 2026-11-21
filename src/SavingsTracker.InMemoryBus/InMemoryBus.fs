@@ -1,5 +1,6 @@
 namespace SavingsTracker.InMemoryBus
 
+open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
@@ -7,8 +8,10 @@ open SavingsTracker.Broker
 module InMemoryBus =
     let create
         (database: Database)
-        (update: Database -> BrokerId -> Transaction list -> Result<unit, OverviewError>)
+        (update: Database -> BrokerId -> SavingsTracker.Broker.Transaction list -> Result<unit, OverviewError>)
         : TransactionOutbound =
-        ignore database
-        ignore update
-        failwith "not implemented"
+        fun (brokerId, transactions) ->
+            match update database brokerId transactions with
+            | Ok() -> ()
+            | Error(OverviewError.CurrencyMismatch mismatch) ->
+                raise (InvalidOperationException(sprintf "Currency mismatch: %A" mismatch))
