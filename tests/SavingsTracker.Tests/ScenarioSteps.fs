@@ -108,6 +108,31 @@ type ScenarioSteps() =
         let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
         Assert.Equal<int list>(List.sort expected, actual)
 
+    [<Then("the import fails with a redemption disagreement on (\\S+)")>]
+    member _.ThenRedemptionDisagreement(field: string) =
+        let matches =
+            match importOutcome with
+            | Some(Error errors) ->
+                errors
+                |> List.exists (function
+                    | RedemptionDisagreement(_, _, name) -> name = field
+                    | _ -> false)
+            | _ -> false
+
+        Assert.True(matches, sprintf "Expected a redemption disagreement on %s, got %A" field importOutcome)
+
+    [<Then("the sell has quantity (\\d+), price ([\\d.]+) and proceeds ([\\d.]+)")>]
+    member _.ThenTheSellHas(quantity: int, price: string, proceeds: string) =
+        let decimalOf (text: string) =
+            Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match storedTransactions () with
+        | [ Sell(_, _, rowPrice, rowProceeds, _, rowQuantity) ] ->
+            Assert.Equal(quantity, Quantity.value rowQuantity)
+            Assert.Equal(decimalOf price, Price.value rowPrice)
+            Assert.Equal(decimalOf proceeds, Money.value rowProceeds)
+        | other -> failwithf "Expected one sell but stored %A" other
+
     [<Then("the dividend on (\\d{4}-\\d{2}-\\d{2}) has an adr fee of ([\\d.]+)")>]
     member _.ThenTheDividendHasAdrFee(date: string, adrFee: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)

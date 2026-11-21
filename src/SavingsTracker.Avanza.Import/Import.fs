@@ -186,7 +186,16 @@ type private ParsedRow =
         Price: Price
         Amount: Money
         Fee: Money option
+        /// Which fields the row actually carried, because a redemption row is often half filled
+        /// and its partner carries the other half.
+        Present: Set<Field>
     }
+
+and Field =
+    | QuantityField
+    | PriceField
+    | AmountField
+    | FeeField
 
 module private Parse =
     let private kindOf (row: Row) =
@@ -253,6 +262,18 @@ module private Parse =
                             Price = unitPrice
                             Amount = amount
                             Fee = fee
+                            Present =
+                                [
+                                    if not (String.IsNullOrWhiteSpace row.Quantity) then
+                                        QuantityField
+                                    if not (String.IsNullOrWhiteSpace row.Price) then
+                                        PriceField
+                                    if not (String.IsNullOrWhiteSpace row.Amount) then
+                                        AmountField
+                                    if not (String.IsNullOrWhiteSpace row.Fee) then
+                                        FeeField
+                                ]
+                                |> Set.ofList
                         }
 
     let rows (rows: Row list) : Result<ParsedRow list, ImportError list> =
@@ -273,14 +294,21 @@ module private Merge =
         | DepositKind -> "Deposit"
         | LendingInterestKind -> "LendingInterest"
 
-    /// Rows sharing a trading event are merged: same date, same kind and same security.
+    /// Rows sharing a trading event are merged: same date, same kind and same security. A sale
+    /// and a redemption both store as a sell but are separate events, so the export's own type
+    /// separates them.
     let private groupKey (row: ParsedRow) =
         let isin =
             match row.Isin with
             | Some value -> Isin.value value
             | None -> ""
 
-        row.Date, kindName row.Kind, isin
+        let source =
+            match row.Kind with
+            | SellKind -> row.Source
+            | _ -> ""
+
+        row.Date, kindName row.Kind, isin, source
 
     let private zero (currency: Currency) : Money =
         match Money.parse currency "0" with
@@ -312,6 +340,75 @@ module private Merge =
                 Ok(Buy(head.Isin.Value, head.Date, Price.weightedAverage prices, cost, fee, quantityOf quantities))
             | Error error, _
             | _, Error error -> Error error
+        | SellKind when head.Source = "Inlösen" ->
+            // A redemption arrives as two half-filled rows: one carries the shares, the other
+            // the proceeds. Each field is taken from the row that carries it, and two rows
+            // carrying different values for one field is a disagreement an operator must settle.
+            let isin = head.Isin.Value
+
+            let disagreeing (field: Field, value: ParsedRow -> string) =
+                let values =
+                    rows
+                    |> List.filter (fun row -> Set.contains field row.Present)
+                    |> List.map value
+                    |> List.distinct
+
+                List.length values > 1
+
+            let fields : (Field * (ParsedRow -> string)) list =
+                [
+                    QuantityField, (fun row -> Quantity.value row.Quantity |> string)
+                    PriceField, (fun row -> Price.value row.Price |> string)
+                    AmountField, (fun row -> Money.value row.Amount |> string)
+                    FeeField, (fun row -> row.Fee |> Option.map Money.value |> Option.defaultValue 0m |> string)
+                ]
+
+            match fields |> List.tryFind disagreeing with
+            | Some(field, _) ->
+                let name =
+                    match field with
+                    | QuantityField -> "Antal"
+                    | PriceField -> "Kurs"
+                    | AmountField -> "Belopp"
+                    | FeeField -> "Courtage"
+
+                Error(RedemptionDisagreement(isin, head.Date, name))
+            | None ->
+                let quantity =
+                    rows
+                    |> List.filter (fun row -> Set.contains QuantityField row.Present)
+                    |> List.sumBy (fun row -> Quantity.value row.Quantity)
+                    |> quantityOf
+
+                let unitPrice =
+                    rows
+                    |> List.filter (fun row -> Set.contains PriceField row.Present)
+                    |> List.tryHead
+                    |> Option.map (fun row -> row.Price)
+                    |> Option.defaultValue head.Price
+
+                let proceeds =
+                    rows
+                    |> List.filter (fun row -> Set.contains AmountField row.Present)
+                    |> List.map (fun row -> row.Amount)
+                    |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
+
+                let totalFee =
+                    rows
+                    |> List.choose (fun row -> if Set.contains FeeField row.Present then row.Fee else None)
+                    |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
+
+                match proceeds, totalFee with
+                | Ok totalProceeds, Ok feeTotal ->
+                    let fee =
+                        if rows |> List.exists (fun row -> Set.contains FeeField row.Present) then
+                            Some feeTotal
+                        else
+                            None
+
+                    Ok(Sell(isin, head.Date, unitPrice, totalProceeds, fee, quantity))
+                | Error error, _
+                | _, Error error -> Error(CurrencyMismatch error)
         | SellKind ->
             match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
             | Ok proceeds, Ok totalFee ->
@@ -402,7 +499,7 @@ module private Merge =
             let groups =
                 rows
                 |> List.groupBy groupKey
-                |> List.sortBy fst
+                |> List.sortBy (fun (key, _) -> key)
                 |> List.map snd
 
             let results = groups |> List.map mergeGroup

@@ -244,6 +244,43 @@ Feature: AVANZA transaction import
     Then the import fails with an unattachable adr fee for ISIN US1104481072 on 2026-11-16
     And no transactions are stored
 
+  Scenario: The two rows of a redemption merge into one sell
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one sell of ISIN US87901J1051 on 2026-03-24
+    And the sell has quantity 10, price 22.00 and proceeds 2044.01
+
+  Scenario: Redemption rows that disagree on price fail the import
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22,5;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Kurs
+    And no transactions are stored
+
+  Scenario: Redemption rows that fill in different fields merge
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;5,00;US87901J1051
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 2044.01
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV
