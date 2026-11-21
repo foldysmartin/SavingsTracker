@@ -99,6 +99,43 @@ module Overview =
         )
         |> List.tryHead
 
+    /// The share and money effect a transaction has on its security, if it has one at all.
+    let private securityEffect (transaction: SavingsTracker.Broker.Transaction) =
+        match transaction with
+        | Buy(isin, _, _, cost, _, quantity) -> Some(isin, Quantity.value quantity, Money.value cost, 0m, 0m)
+        | Sell(isin, _, _, proceeds, _, quantity) ->
+            Some(isin, -Quantity.value quantity, 0m, Money.value proceeds, 0m)
+        | Dividend(isin, _, _, amount, tax, adrFee) ->
+            Some(isin, 0, 0m, 0m, Money.value amount - Money.value tax - Money.value adrFee)
+        | Deposit _
+        | LendingInterest _ -> None
+
+    let private updateSecurities (database: Database) (name: string) (transactions: SavingsTracker.Broker.Transaction list) =
+        transactions
+        |> List.iter (fun transaction ->
+            match securityEffect transaction with
+            | None -> ()
+            | Some(isin, owned, cost, sold, dividends) ->
+                database.execute (
+                    """insert into ov_security (broker_id, isin, owned, total_cost, total_sold, dividends, currency)
+                       values (@id, @isin, @owned, @cost, @sold, @dividends, @currency)
+                       on conflict (broker_id, isin) do update set
+                           owned = owned + @owned,
+                           total_cost = total_cost + @cost,
+                           total_sold = total_sold + @sold,
+                           dividends = dividends + @dividends""",
+                    [
+                        "@id", boxed name
+                        "@isin", boxed (Isin.value isin)
+                        "@owned", boxed owned
+                        "@cost", boxed (int (cost * 100m))
+                        "@sold", boxed (int (sold * 100m))
+                        "@dividends", boxed (int (dividends * 100m))
+                        "@currency", boxed (Currency.code (currencyOf transaction))
+                    ]
+                )
+                |> ignore)
+
     let update
         (database: Database)
         (brokerId: BrokerId)
@@ -149,6 +186,8 @@ module Overview =
                 ]
             )
             |> ignore
+
+            updateSecurities database name transactions
 
             Ok()
 
