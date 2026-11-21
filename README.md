@@ -1,12 +1,17 @@
 # SavingsTracker
 
-SavingsTracker is a Blazor Web App backed by an F# library. The current tree is a skeleton: it
-establishes the build, styling, testing, and documentation conventions the real application
-will be built on.
+SavingsTracker keeps track of a savings portfolio. It imports a broker's transaction export,
+stores the transactions in SQLite, and shows the resulting position — cash and per-security
+holdings — on its home page.
 
 - `src/SavingsTracker.Web` — Blazor Web App using static server rendering, styled with Tailwind
-  CSS v4.
-- `src/SavingsTracker.Avanza.Import` — F# library for the AVANZA transaction import.
+  CSS v4. Serves the overview and the import form on `/` and accepts uploads on `POST /import`.
+- `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
+- `src/SavingsTracker.Persistence` — the SQLite connection handle.
+- `src/SavingsTracker.Broker.Transactions` — stores transactions and stamps broker versions.
+- `src/SavingsTracker.Broker.Overview` — maintains and reads the position.
+- `src/SavingsTracker.InMemoryBus` — routes accepted transactions to the overview.
+- `src/SavingsTracker.Avanza.Import` — parses and imports the broker's CSV export.
 - `tests/SavingsTracker.Tests` — TickSpec behavior tests.
 - `tests/SavingsTracker.ArchitectureTests` — structural checks over the F# source projects.
 
@@ -40,8 +45,14 @@ The build generates `src/SavingsTracker.Web/wwwroot/css/app.css` from
 dotnet run --project src/SavingsTracker.Web
 ```
 
-The app serves on <http://localhost:5000>. The home page shows a six-cell grid that is one
-column wide by default and two columns from the `md` breakpoint up.
+The app serves on <http://localhost:5000>. The home page shows the current cash, a table of
+holdings per ISIN (fully exited positions stay listed, greyed out), and a form that imports a
+broker transaction export. The outcome of the last import — how many transactions were stored,
+or the errors with line numbers — is shown above the table. Re-importing the same file stores
+nothing new.
+
+The database lives at the path named by `Storage:DatabasePath`, by default
+`data/savingstracker.db` under the content root; the directory is created if absent.
 
 ## Watch
 

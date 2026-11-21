@@ -14,3 +14,5 @@ supersedes an existing one — never by quietly editing an accepted record.
 | [0005](0005-tailwind-standalone-cli-in-msbuild.md) | Tailwind standalone CLI in MSBuild | Accepted |
 | [0006](0006-parse-dont-validate.md) | Parse, don't validate | Accepted |
 | [0007](0007-xml-documentation.md) | XML documentation | Accepted |
+| [0008](0008-module-per-project-with-owned-schema.md) | Module per project with owned schema | Accepted |
+| [0009](0009-sqlite-shared-file-schema-prefixes.md) | SQLite shared file with schema prefixes | Accepted |

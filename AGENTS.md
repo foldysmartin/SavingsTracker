@@ -13,7 +13,10 @@ new ADR that supersedes the old one — see [`docs/adr/README.md`](docs/adr/READ
 - **Web:** Blazor Web App with static server rendering (`src/SavingsTracker.Web`), styled with
   Tailwind CSS v4 via the standalone CLI.
 - **Libraries:** F# on `net10.0` under `src/` (import, brokers, persistence, shared
-  primitives), each with a paired `.fsi` contract.
+  primitives), each with a paired `.fsi` contract and one owned concern
+  ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
+- **Database:** one SQLite file for the app, `:memory:` for tests; each module owns tables
+  with its own prefix ([ADR 0009](docs/adr/0009-sqlite-shared-file-schema-prefixes.md)).
 - **Behavior tests:** TickSpec Gherkin features run through xUnit
   (`tests/SavingsTracker.Tests`).
 - **Structural tests:** xUnit architecture facts (`tests/SavingsTracker.ArchitectureTests`).
@@ -53,3 +56,4 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
   requires an ADR update (ADR 0001).
 - **Public F# surface lives in `.fsi`.** See ADR 0002; the architecture tests enforce it.
 - **Behavior goes in a `.feature` file.** See ADR 0004.
+- **One schema prefix per module.** See ADRs 0008 and 0009; the architecture tests enforce it.
