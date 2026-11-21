@@ -168,6 +168,31 @@ Feature: AVANZA transaction import
     Then there is one buy of ISIN IE00B77D4428 on 2025-07-15
     And it has quantity 2, price 1.000001 and cost 2.00
 
+  Scenario: Tax folds into its dividend without adding shares
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utdelning;6;0,33;19,47;SEK;;US20030N1019
+      2025-10-29;Utländsk källskatt;6;;-2,92;SEK;;US20030N1019
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one dividend of ISIN US20030N1019 on 2025-10-29
+    And it has quantity 6, amount 19.47, tax 2.92 and adr fee 0.00
+
+  Scenario: A tax-only group is a dividend with no shares and no amount
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utländsk källskatt;6;;-2,92;SEK;;US20030N1019
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one dividend of ISIN US20030N1019 on 2025-10-29
+    And it has quantity 0, amount 0.00, tax 2.92 and adr fee 0.00
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV

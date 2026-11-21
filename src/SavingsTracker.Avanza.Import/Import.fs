@@ -180,6 +180,8 @@ type private ParsedRow =
         Date: DateOnly
         Kind: Kind
         Isin: Isin option
+        /// The export's own type name, which stays meaningful inside a merged dividend group.
+        Source: string
         Quantity: Quantity
         Price: Price
         Amount: Money
@@ -246,6 +248,7 @@ module private Parse =
                             Date = occurred
                             Kind = kind
                             Isin = isin
+                            Source = row.Kind
                             Quantity = shares
                             Price = unitPrice
                             Amount = amount
@@ -317,11 +320,31 @@ module private Merge =
             | Error error, _
             | _, Error error -> Error error
         | DividendKind ->
-            // Quantity and amount come from the dividend rows only; tax and ADR fees are carried
-            // by their own rows and never add shares.
-            match withTotal (rows |> List.map (fun row -> row.Amount)) with
-            | Error error -> Error error
-            | Ok amount -> Ok(Dividend(head.Isin.Value, head.Date, quantityOf quantities, amount, zero currency, zero currency))
+            // A dividend group mixes paid dividends, withheld tax and ADR fees. Shares and the
+            // paid amount come from the dividend rows only; the other two fold into their own
+            // fields instead of adding shares or money.
+            let paid =
+                rows |> List.filter (fun row -> row.Source = "Utdelning")
+
+            let taxed =
+                rows |> List.filter (fun row -> row.Source = "Utländsk källskatt")
+
+            let adrFeed =
+                rows |> List.filter (fun row -> row.Source = "ADR-avgift")
+
+            let shares =
+                paid |> List.sumBy (fun row -> Quantity.value row.Quantity) |> quantityOf
+
+            match
+                withTotal (paid |> List.map (fun row -> row.Amount)),
+                withTotal (taxed |> List.map (fun row -> row.Amount)),
+                withTotal (adrFeed |> List.map (fun row -> row.Amount))
+            with
+            | Ok amount, Ok tax, Ok adrFee ->
+                Ok(Dividend(head.Isin.Value, head.Date, shares, amount, tax, adrFee))
+            | Error error, _, _
+            | _, Error error, _
+            | _, _, Error error -> Error error
         | DepositKind ->
             withTotal (rows |> List.map (fun row -> row.Amount)) |> Result.map (fun amount -> Deposit(head.Date, amount))
         | LendingInterestKind ->

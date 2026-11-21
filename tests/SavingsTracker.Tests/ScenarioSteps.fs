@@ -108,6 +108,31 @@ type ScenarioSteps() =
         let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
         Assert.Equal<int list>(List.sort expected, actual)
 
+    [<Then("there is one dividend of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenThereIsOneDividendOf(isin: string, date: string) =
+        let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let stored = storedTransactions ()
+        Assert.Single stored |> ignore
+
+        match stored with
+        | [ Dividend(rowIsin, rowDate, _, _, _, _) ] ->
+            Assert.Equal(isin, Isin.value rowIsin)
+            Assert.Equal(expectedDate, rowDate)
+        | other -> failwithf "Expected one dividend but stored %A" other
+
+    [<Then("it has quantity (\\d+), amount ([\\d.]+), tax ([\\d.]+) and adr fee ([\\d.]+)")>]
+    member _.ThenItHasDividendFigures(quantity: int, amount: string, tax: string, adrFee: string) =
+        let decimalOf (text: string) =
+            Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
+
+        match storedTransactions () with
+        | [ Dividend(_, _, rowQuantity, rowAmount, rowTax, rowAdrFee) ] ->
+            Assert.Equal(quantity, Quantity.value rowQuantity)
+            Assert.Equal(decimalOf amount, Money.value rowAmount)
+            Assert.Equal(decimalOf tax, Money.value rowTax)
+            Assert.Equal(decimalOf adrFee, Money.value rowAdrFee)
+        | other -> failwithf "Expected one dividend but stored %A" other
+
     [<Then("there is one deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneDepositOf(amount: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
