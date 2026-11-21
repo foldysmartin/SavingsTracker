@@ -305,6 +305,21 @@ Feature: AVANZA transaction import
     And there is one deposit of 40000 on 2025-08-29
     And there is one lending interest stored
 
+  Scenario: Importing the same file twice inserts nothing the second time
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      2025-08-29;Insättning;;;40000;SEK;;
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    When I import the file again
+    Then the import reports 0 inserted
+    And the broker version is 2
+    And there are 2 stored transactions
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV

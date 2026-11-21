@@ -6,6 +6,9 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
 
+/// The pending database transaction the import commits or rolls back.
+type private PendingTransaction = SavingsTracker.Persistence.Transaction
+
 type ParseError = { Line: int; Reason: string }
 
 type ImportError =
@@ -490,8 +493,6 @@ module private Merge =
         collect rows
 
     /// Groups the rows and merges each group, in a stable order.
-
-    /// Groups the rows and merges each group, in a stable order.
     let rows (rows: ParsedRow list) : Result<Transaction list, ImportError list> =
         match attachAdrFees rows with
         | Error error -> Error [ error ]
@@ -511,8 +512,32 @@ module private Merge =
                 Error errors
 
 module Import =
+    let private errorOf (error: TransactionError) : ImportError list =
+        match error with
+        | TransactionError.Duplicates duplicates ->
+            [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
+        | TransactionError.VersionConflict(expected, actual) -> [ VersionConflict(expected, actual) ]
+        | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
+
+    /// Applies the transactions, dropping any the unique index rejected and retrying once on a
+    /// fresh transaction. The caller's handle is rolled back first, so nothing of the rejected
+    /// attempt survives.
+    let private applyWithRetry (database: Database) (pending: PendingTransaction) (transactions: Transaction list) =
+        match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") transactions with
+        | Ok inserted -> Ok(inserted, pending)
+        | Error(TransactionError.Duplicates duplicates) ->
+            pending.rollback ()
+            let next = pending.beginTransaction ()
+            let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
+
+            match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") remaining with
+            | Ok inserted -> Ok(inserted, next)
+            | Error(TransactionError.Duplicates _) -> Error [ Storage "duplicates remained after one retry" ]
+            | Error error -> Error(errorOf error)
+        | Error error -> Error(errorOf error)
+
     let parse (connection: Connection) (text: string) : Result<int, ImportError list> =
-        let (Connection(database, _transaction)) = connection
+        let (Connection(database, pending)) = connection
 
         let transactions =
             Csv.read text
@@ -535,11 +560,14 @@ module Import =
             |> Result.bind Merge.rows
 
         match transactions with
-        | Error errors -> Error errors
+        | Error errors ->
+            pending.rollback ()
+            Error errors
         | Ok transactions ->
-            match Transactions.apply (fun _ -> ()) database (Broker "AVANZA") transactions with
-            | Ok inserted -> Ok inserted
-            | Error(TransactionError.Duplicates duplicates) ->
-                Error [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
-            | Error(TransactionError.VersionConflict(expected, actual)) -> Error [ VersionConflict(expected, actual) ]
-            | Error(TransactionError.CurrencyMismatch mismatch) -> Error [ CurrencyMismatch mismatch ]
+            match applyWithRetry database pending transactions with
+            | Ok(inserted, current) ->
+                current.commit ()
+                Ok inserted
+            | Error errors ->
+                pending.rollback ()
+                Error errors

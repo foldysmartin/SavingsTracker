@@ -62,16 +62,20 @@ type ScenarioSteps() =
     member _.GivenTheCsv(text: string) = csv <- text
 
     [<When("I import the file")>]
-    member _.WhenIImportTheFile() =
+    member this.WhenIImportTheFile() =
         let pending = database.BeginNext ()
 
-        match Import.parse (Connection(database.Database, pending)) csv with
-        | Ok inserted ->
-            pending.commit ()
-            importOutcome <- Some(Ok inserted)
-        | Error errors ->
-            pending.rollback ()
-            importOutcome <- Some(Error errors)
+        // Import.parse owns the commit or rollback of the transaction it is handed, so the
+        // fixture needs a fresh one for whatever runs next.
+        importOutcome <- Some(Import.parse (Connection(database.Database, pending)) csv)
+        database.Refresh ()
+
+    [<When("I import the file again")>]
+    member this.WhenIImportAgain() = this.WhenIImportTheFile()
+
+    [<Then("there are (\\d+) stored transactions")>]
+    member _.ThenThereAreStoredTransactions(count: int) =
+        Assert.Equal(count, storedTransactions () |> List.length)
 
     [<Then("the import reports (\\d+) inserted")>]
     member _.ThenTheImportReports(count: int) =

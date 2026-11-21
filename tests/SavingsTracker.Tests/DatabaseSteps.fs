@@ -30,7 +30,8 @@ type DatabaseFixture() =
         | Some value -> value
         | None -> failwith "The scenario has no transaction. Add a 'Given a fresh database' step."
 
-    /// The transaction the next unit of work runs in.
+    /// The transaction the next unit of work runs in. A step that spends it must go through
+    /// Commit or Rollback, which leave a fresh one pending.
     member this.BeginNext() = this.CurrentTransaction
 
     member this.Commit() =
@@ -40,9 +41,15 @@ type DatabaseFixture() =
             current <- Some(open_.beginTransaction ())
         | None -> ()
 
+    /// Discards the pending unit of work. The handle is spent afterwards, so the next step calls
+    /// BeginNext for a fresh one.
     member this.Rollback() =
         match current with
-        | Some open_ ->
-            open_.rollback ()
-            current <- Some(open_.beginTransaction ())
+        | Some open_ -> open_.rollback ()
+        | None -> ()
+
+    /// Begins a fresh transaction after something else committed or rolled back the pending one.
+    member this.Refresh() =
+        match current with
+        | Some open_ -> current <- Some(open_.beginTransaction ())
         | None -> ()
