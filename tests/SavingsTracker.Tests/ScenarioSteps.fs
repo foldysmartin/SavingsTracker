@@ -70,6 +70,11 @@ type ScenarioSteps() =
         importOutcome <- Some(Import.parse (Connection(database.Database, pending)) csv)
         database.Refresh ()
 
+    [<When("I import the CSV")>]
+    member this.WhenIImportTheCsv(text: string) =
+        csv <- text
+        this.WhenIImportTheFile()
+
     [<When("I import the file again")>]
     member this.WhenIImportAgain() = this.WhenIImportTheFile()
 

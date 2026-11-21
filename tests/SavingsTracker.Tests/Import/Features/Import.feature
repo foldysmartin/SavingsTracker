@@ -320,6 +320,24 @@ Feature: AVANZA transaction import
     And the broker version is 2
     And there are 2 stored transactions
 
+  Scenario: An overlapping file inserts only the new groups
+    Given a fresh database
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;;IE00B77D4428
+      2025-08-29;Insättning;;;40000;SEK;;
+      """
+    Then the import reports 2 inserted
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Insättning;;;40000;SEK;;
+      2025-09-30;Utlåningsränta;;;-0,28;SEK;;
+      """
+    Then the import reports 1 inserted
+    And there are 3 stored transactions
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV
