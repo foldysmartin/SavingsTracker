@@ -193,6 +193,19 @@ Feature: AVANZA transaction import
     And there is one dividend of ISIN US20030N1019 on 2025-10-29
     And it has quantity 0, amount 0.00, tax 2.92 and adr fee 0.00
 
+  Scenario: An ADR fee on the dividend's own day folds into it
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utdelning;6;0,33;19,47;SEK;;US20030N1019
+      2025-10-29;ADR-avgift;6;0,0053;-0,97;SEK;;US20030N1019
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And there is one dividend of ISIN US20030N1019 on 2025-10-29
+    And it has quantity 6, amount 19.47, tax 0.00 and adr fee 0.97
+
   Scenario: The merged price rounds down below the midpoint
     Given a fresh database
     And the CSV
