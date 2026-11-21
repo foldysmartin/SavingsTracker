@@ -48,6 +48,8 @@ type ScenarioSteps() =
         | _ -> failwith "The sample transaction could not be built."
 
     let applyMany count =
+        // A unit of work: begin, apply, and leave the caller to commit or roll back.
+        database.BeginWork () |> ignore
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
         applyOutcome <- Some(Transactions.apply (fun _ -> ()) database.Database (Broker "AVANZA") transactions)
 
@@ -63,12 +65,12 @@ type ScenarioSteps() =
 
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
-        let pending = database.BeginNext ()
+        // Import.parse begins its own transaction on the connection's root handle.
+        let pending = database.CurrentTransaction
 
         // Import.parse owns the commit or rollback of the transaction it is handed, so the
         // fixture needs a fresh one for whatever runs next.
         importOutcome <- Some(Import.parse (Connection(database.Database, pending)) csv)
-        database.Refresh ()
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =

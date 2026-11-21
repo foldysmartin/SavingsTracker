@@ -202,6 +202,21 @@ and Field =
     | FeeField
 
 module private Parse =
+    /// A redemption's two rows split the columns between them, so a blank currency is filled
+    /// from the other row of the same redemption before anything is converted.
+    let private withPartnerCurrency (rows: Row list) =
+        let currencyFor (row: Row) =
+            if not (String.IsNullOrWhiteSpace row.Currency) then
+                row.Currency
+            else
+                rows
+                |> List.filter (fun other -> other.Kind = row.Kind && other.Date = row.Date && other.Isin = row.Isin)
+                |> List.map (fun other -> other.Currency)
+                |> List.tryFind (fun candidate -> not (String.IsNullOrWhiteSpace candidate))
+                |> Option.defaultValue row.Currency
+
+        rows |> List.map (fun row -> { row with Currency = currencyFor row })
+
     let private kindOf (row: Row) =
         match row.Kind with
         | "Köp" -> Ok BuyKind
@@ -281,7 +296,7 @@ module private Parse =
                         }
 
     let rows (rows: Row list) : Result<ParsedRow list, ImportError list> =
-        let results = rows |> List.map build
+        let results = rows |> withPartnerCurrency |> List.map build
         let errors = results |> List.choose (function Error error -> Some error | Ok _ -> None)
 
         if List.isEmpty errors then
@@ -521,9 +536,13 @@ module Import =
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
-    /// fresh transaction. The caller's handle is rolled back first, so nothing of the rejected
-    /// attempt survives.
-    let private applyWithRetry (database: Database) (pending: PendingTransaction) (transactions: Transaction list) =
+    /// fresh transaction. The transaction is rolled back before the retry, so nothing of the
+    /// rejected attempt survives.
+    let rec private applyWithRetry
+        (database: Database)
+        (pending: PendingTransaction)
+        (transactions: Transaction list)
+        : Result<int * PendingTransaction, ImportError list> =
         let outbound = InMemoryBus.create database (fun connection brokerId written -> Overview.update connection brokerId written)
 
         match Transactions.apply outbound database (Broker "AVANZA") transactions with
@@ -539,6 +558,8 @@ module Import =
             | Error error -> Error(errorOf error)
         | Error error -> Error(errorOf error)
 
+    /// Parses, merges and stores the CSV text. The connection's database handle is used for
+    /// every statement; the import begins, commits or rolls back its own transaction.
     let parse (connection: Connection) (text: string) : Result<int, ImportError list> =
         let (Connection(database, pending)) = connection
 
@@ -564,13 +585,14 @@ module Import =
 
         match transactions with
         | Error errors ->
-            pending.rollback ()
             Error errors
         | Ok transactions ->
-            match applyWithRetry database pending transactions with
+            let begun = pending.beginTransaction ()
+
+            match applyWithRetry database begun transactions with
             | Ok(inserted, current) ->
                 current.commit ()
                 Ok inserted
             | Error errors ->
-                pending.rollback ()
+                begun.rollback ()
                 Error errors

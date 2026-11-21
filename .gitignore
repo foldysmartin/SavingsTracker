@@ -14,3 +14,6 @@ temp/
 
 # Generated Tailwind output
 src/SavingsTracker.Web/wwwroot/css/app.css
+
+# Local database
+src/SavingsTracker.Web/data/
