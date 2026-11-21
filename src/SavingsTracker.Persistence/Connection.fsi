@@ -16,6 +16,8 @@ type Database =
 
 /// A pending database transaction. Only the import module begins one.
 type Transaction =
+    /// Begins a transaction; fails if one is already pending.
+    abstract beginTransaction: unit -> Transaction
     /// Commits the transaction's statements.
     abstract commit: unit -> unit
     /// Discards the transaction's statements.

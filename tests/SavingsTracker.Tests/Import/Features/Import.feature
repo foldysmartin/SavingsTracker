@@ -22,3 +22,77 @@ Feature: AVANZA transaction import
     When I import the file
     Then the import reports 0 inserted
     And no transactions are stored
+
+  Scenario: An unknown transaction type names its line
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      2025-07-16;Swap;1;10,00;-10,00;SEK;;IE00B77D4428
+      """
+    When I import the file
+    Then the import fails with a parse error on line 3
+    And the reason names "Swap"
+    And no transactions are stored
+
+  Scenario: An unparseable number names its column
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8x;45,25;-3622,46;SEK;9,98;IE00B77D4428
+      """
+    When I import the file
+    Then the import fails with a parse error on line 2
+    And the reason names "not a number"
+    And no transactions are stored
+
+  Scenario: A malformed ISIN names its column
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77
+      """
+    When I import the file
+    Then the import fails with a parse error on line 2
+    And the reason names "ISIN"
+    And no transactions are stored
+
+  Scenario: An unsupported currency names the value
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;NOK;9,98;IE00B77D4428
+      """
+    When I import the file
+    Then the import fails with a parse error on line 2
+    And the reason names "NOK"
+    And no transactions are stored
+
+  Scenario: A missing required header names the column
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;IE00B77D4428
+      """
+    When I import the file
+    Then the import fails with a parse error on line 1
+    And the reason names "Courtage"
+    And no transactions are stored
+
+  Scenario: Every failing row is reported
+    Given a fresh database
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-16;Swap;1;10,00;-10,00;SEK;;IE00B77D4428
+      2025-07-17;Köp;nope;10,00;-10,00;SEK;;IE00B77D4428
+      """
+    When I import the file
+    Then the import fails with 2 parse errors
+    And the parse errors are on lines 2 and 3
+

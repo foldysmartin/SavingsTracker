@@ -9,11 +9,9 @@ open SavingsTracker.Persistence
 open SavingsTracker.Broker
 open SavingsTracker.Avanza.Import
 
-type private PendingTransaction = SavingsTracker.Persistence.Transaction
-
 type ImportSteps() =
     let mutable database: Database option = None
-    let mutable transaction: PendingTransaction option = None
+    let mutable lastTransaction: SavingsTracker.Persistence.Transaction option = None
     let mutable csv: string = ""
     let mutable outcome: Result<int, ImportError list> option = None
     let mutable stored: Transaction list = []
@@ -27,22 +25,38 @@ type ImportSteps() =
         let _, transactions = Transactions.read (openDatabase ()) (BrokerId.Broker "AVANZA")
         stored <- transactions
 
+    let parseErrors () =
+        match outcome with
+        | Some(Error errors) ->
+            errors
+            |> List.collect (function
+                | ParseFailed failures -> failures
+                | _ -> [])
+        | Some(Ok inserted) -> failwithf "Expected a parse failure but the import inserted %d" inserted
+        | None -> failwith "No import ran. Add a 'When I import the file' step."
+
     [<Given("a fresh database")>]
     member _.GivenAFreshDatabase() =
         match Persistence.openConnection (ConnectionString ":memory:") with
         | Connection(openedDatabase, openedTransaction) ->
+            // The schema is created and committed before the scenario's import begins, so a
+            // failed import rolls back only its own work. The in-memory database outlives the
+            // first transaction because SQLite keeps it while the connection is open.
             openedDatabase.execute (Transactions.schemaScript, []) |> ignore
             openedDatabase.execute (Overview.schemaScript, []) |> ignore
+            openedTransaction.commit ()
             database <- Some openedDatabase
-            transaction <- Some openedTransaction
+            lastTransaction <- Some openedTransaction
 
     [<Given("the CSV")>]
     member _.GivenTheCsv(text: string) = csv <- text
 
     [<When("I import the file")>]
     member _.WhenIImportTheFile() =
-        match (database, transaction) with
-        | Some openedDatabase, Some openedTransaction ->
+        match (database, lastTransaction) with
+        | Some openedDatabase, Some previous ->
+            let openedTransaction = previous.beginTransaction ()
+
             match Import.parse (Connection(openedDatabase, openedTransaction)) csv with
             | Ok inserted ->
                 openedTransaction.commit ()
@@ -50,6 +64,7 @@ type ImportSteps() =
             | Error errors ->
                 openedTransaction.rollback ()
                 outcome <- Some(Error errors)
+            lastTransaction <- Some openedTransaction
         | _ -> failwith "The scenario has no database. Add a 'Given a fresh database' step."
 
         refresh ()
@@ -63,6 +78,31 @@ type ImportSteps() =
 
     [<Then("no transactions are stored")>]
     member _.ThenNoTransactionsAreStored() = Assert.Empty stored
+
+    [<Then("the import fails with a parse error on line (\\d+)")>]
+    member _.ThenTheImportFailsOnLine(line: int) =
+        let failures = parseErrors ()
+        Assert.NotEmpty failures
+        Assert.Contains(failures, fun failure -> failure.Line = line)
+
+    [<Then("the reason names \"([^\"]+)\"")>]
+    member _.ThenTheReasonNames(text: string) =
+        let failures = parseErrors ()
+        Assert.NotEmpty failures
+        Assert.Contains(failures, fun failure -> failure.Reason.Contains text)
+
+    [<Then("the import fails with (\\d+) parse errors")>]
+    member _.ThenTheImportFailsWith(count: int) = Assert.Equal(count, parseErrors () |> List.length)
+
+    [<Then("the parse errors are on lines ([\\d and]+)")>]
+    member _.ThenTheParseErrorsAreOn(lines: string) =
+        let expected =
+            lines.Split([| " and " |], StringSplitOptions.None)
+            |> Array.map (fun line -> Int32.Parse(line.Trim(), CultureInfo.InvariantCulture))
+            |> List.ofArray
+
+        let actual = parseErrors () |> List.map (fun failure -> failure.Line) |> List.sort
+        Assert.Equal<int list>(List.sort expected, actual)
 
     [<Then("there is one buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneBuyOf(isin: string, date: string) =
