@@ -216,7 +216,7 @@ module Transactions =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    let private brokerName (BrokerId.Broker name) = name
+    let private brokerName (brokerId: BrokerId) = BrokerId.value brokerId
 
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.

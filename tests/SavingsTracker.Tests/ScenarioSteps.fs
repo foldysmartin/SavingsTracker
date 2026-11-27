@@ -14,16 +14,18 @@ open SavingsTracker.Avanza.Import
 /// gets a fresh instance.
 type ScenarioSteps() =
     let database = new DatabaseFixture()
+    let testBroker =
+        BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
 
     let storedTransactions () =
-        let _, transactions = Transactions.read database.Database (Broker "AVANZA")
+        let _, transactions = Transactions.read database.Database testBroker
         transactions
 
     let brokerVersion () =
-        let current, _ = Transactions.read database.Database (Broker "AVANZA")
+        let current, _ = Transactions.read database.Database testBroker
         current
 
     let parseErrors () =
@@ -51,7 +53,7 @@ type ScenarioSteps() =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
         database.BeginWork () |> ignore
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
-        applyOutcome <- Some(Transactions.apply (fun _ -> ()) database.Database (Broker "AVANZA") transactions)
+        applyOutcome <- Some(Transactions.apply (fun _ -> ()) database.Database testBroker transactions)
 
     // Shared setup
 
@@ -83,7 +85,7 @@ type ScenarioSteps() =
     [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
     member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
         let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database (Broker "AVANZA")
+        let overview = Overview.read database.Database testBroker
 
         match
             overview.Securities
@@ -96,7 +98,7 @@ type ScenarioSteps() =
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)
         let expectedSold = Decimal.Parse(sold, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database (Broker "AVANZA")
+        let overview = Overview.read database.Database testBroker
 
         match
             overview.Securities
@@ -111,7 +113,7 @@ type ScenarioSteps() =
     [<Then("the overview cash is ([-\\d.]+)")>]
     member _.ThenTheOverviewCashIs(amount: string) =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database (Broker "AVANZA")
+        let overview = Overview.read database.Database testBroker
         Assert.Equal(expected, Money.value overview.Cash)
 
     [<Then("there are (\\d+) stored transactions")>]

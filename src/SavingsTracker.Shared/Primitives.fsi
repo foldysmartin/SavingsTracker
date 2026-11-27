@@ -14,7 +14,13 @@ module Currency =
     val code: currency: Currency -> string
 
 /// Identifies the broker whose data is stored.
-type BrokerId = Broker of string
+type BrokerId = private Broker of string
+
+module BrokerId =
+    /// Parses a broker id: trims, collapses whitespace to one space, and title-cases each word.
+    val parse: text: string -> Result<BrokerId, string>
+    /// Returns the normalized text.
+    val value: brokerId: BrokerId -> string
 
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string

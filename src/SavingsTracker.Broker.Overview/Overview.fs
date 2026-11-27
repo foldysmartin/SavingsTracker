@@ -41,7 +41,7 @@ module Overview =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    let private brokerName (BrokerId.Broker name) = name
+    let private brokerName (brokerId: BrokerId) = BrokerId.value brokerId
 
     /// Boxes a SQL parameter, using DBNull for a null value so the result is never a null obj.
     let private boxed (input: 'a) : obj =

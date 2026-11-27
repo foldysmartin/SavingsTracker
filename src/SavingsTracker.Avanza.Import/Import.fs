@@ -528,6 +528,10 @@ module private Merge =
                 Error errors
 
 module Import =
+    // Temporary: the broker becomes a parameter once Import.parse receives it.
+    let private configuredBroker =
+        BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> invalidOp reason)
+
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
         | TransactionError.Duplicates duplicates ->
@@ -545,14 +549,14 @@ module Import =
         : Result<int * PendingTransaction, ImportError list> =
         let outbound = InMemoryBus.create database (fun connection brokerId written -> Overview.update connection brokerId written)
 
-        match Transactions.apply outbound database (Broker "AVANZA") transactions with
+        match Transactions.apply outbound database configuredBroker transactions with
         | Ok inserted -> Ok(inserted, pending)
         | Error(TransactionError.Duplicates duplicates) ->
             pending.rollback ()
             let next = pending.beginTransaction ()
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match Transactions.apply outbound database (Broker "AVANZA") remaining with
+            match Transactions.apply outbound database configuredBroker remaining with
             | Ok inserted -> Ok(inserted, next)
             | Error(TransactionError.Duplicates _) -> Error [ Storage "duplicates remained after one retry" ]
             | Error error -> Error(errorOf error)
