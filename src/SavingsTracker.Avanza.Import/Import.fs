@@ -7,9 +7,6 @@ open SavingsTracker.Persistence
 open SavingsTracker.Broker
 open SavingsTracker.Messaging
 
-/// The pending database transaction the import commits or rolls back.
-type private PendingTransaction = SavingsTracker.Persistence.Transaction
-
 type ParseError = { Line: int; Reason: string }
 
 type ImportError =
@@ -537,40 +534,46 @@ module Import =
         | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
-    /// fresh transaction. The transaction is rolled back before the retry, so nothing of the
-    /// rejected attempt survives.
-    let rec private applyWithRetry
+    /// fresh unit of work. The failed unit is rolled back before the retry, so nothing of the
+    /// rejected attempt survives. Returns the unit the caller commits or rolls back.
+    let private applyWithRetry
         (bus: MessageBus)
-        (database: Database)
-        (pending: PendingTransaction)
+        (connection: Connection)
         (brokerId: BrokerId)
         (transactions: Transaction list)
-        : Result<int * PendingTransaction, ImportError list> =
-        let send message = bus.send database message
+        : Result<int * UnitOfWork, ImportError list> =
+        let work = connection.beginTransaction ()
+        let send message = bus.send work.Database message
 
-        match Transactions.apply send database brokerId transactions with
-        | Ok inserted -> Ok(inserted, pending)
+        match Transactions.apply send work.Database brokerId transactions with
+        | Ok inserted -> Ok(inserted, work)
         | Error(TransactionError.Duplicates duplicates) ->
-            pending.rollback ()
-            let next = pending.beginTransaction ()
+            work.rollback ()
+            let retry = connection.beginTransaction ()
+            let sendRetry message = bus.send retry.Database message
+
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match Transactions.apply send database brokerId remaining with
-            | Ok inserted -> Ok(inserted, next)
-            | Error(TransactionError.Duplicates _) -> Error [ Storage "duplicates remained after one retry" ]
-            | Error error -> Error(errorOf error)
-        | Error error -> Error(errorOf error)
+            match Transactions.apply sendRetry retry.Database brokerId remaining with
+            | Ok inserted -> Ok(inserted, retry)
+            | Error(TransactionError.Duplicates _) ->
+                retry.rollback ()
+                Error [ Storage "duplicates remained after one retry" ]
+            | Error error ->
+                retry.rollback ()
+                Error(errorOf error)
+        | Error error ->
+            work.rollback ()
+            Error(errorOf error)
 
-    /// Parses, merges and stores the CSV text. The connection's database handle is used for
-    /// every statement; the import begins, commits or rolls back its own transaction.
+    /// Parses, merges and stores the CSV text for the broker. The import opens its own units of
+    /// work and commits the one it finishes on, or rolls it back when anything failed.
     let parse
         (bus: MessageBus)
         (connection: Connection)
         (brokerId: BrokerId)
         (text: string)
         : Result<int, ImportError list> =
-        let (Connection(database, pending)) = connection
-
         let transactions =
             Csv.read text
             |> Result.mapError (fun errors -> [ ParseFailed errors ])
@@ -594,12 +597,8 @@ module Import =
         match transactions with
         | Error errors -> Error errors
         | Ok transactions ->
-            let begun = pending.beginTransaction ()
-
-            match applyWithRetry bus database begun brokerId transactions with
-            | Ok(inserted, current) ->
-                current.commit ()
+            match applyWithRetry bus connection brokerId transactions with
+            | Ok(inserted, work) ->
+                work.commit ()
                 Ok inserted
-            | Error errors ->
-                begun.rollback ()
-                Error errors
+            | Error errors -> Error errors

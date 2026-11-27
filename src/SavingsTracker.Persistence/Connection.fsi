@@ -6,27 +6,35 @@ type ConnectionString = ConnectionString of string
 /// A result row: field name to value, in result order. A SQL NULL value is DBNull.
 type Row = (string * obj) list
 
-/// An open SQLite database. Statements run through it enlist in the pending transaction
-/// when one is open.
-type Database =
-    /// Executes a non-query statement and returns the affected row count.
-    abstract execute: sql: string * parameters: (string * obj) list -> int
+/// The read surface: statements only.
+type Query =
     /// Executes a query and returns the result rows.
     abstract query: sql: string * parameters: (string * obj) list -> Row list
 
-/// A pending database transaction. Only the import module begins one.
-type Transaction =
-    /// Begins a transaction; fails if one is already pending.
-    abstract beginTransaction: unit -> Transaction
-    /// Commits the transaction's statements.
+/// An open SQLite database that can also write. Enlists in the unit of work that owns it.
+type Database =
+    inherit Query
+    /// Executes a non-query statement and returns the affected row count.
+    abstract execute: sql: string * parameters: (string * obj) list -> int
+
+/// One open database transaction, on its own connection.
+type UnitOfWork =
+    /// The handle whose statements run inside this transaction.
+    abstract Database: Database
+    /// Commits the statements. Single use.
     abstract commit: unit -> unit
-    /// Discards the transaction's statements.
+    /// Discards the statements. Single use.
     abstract rollback: unit -> unit
 
-/// An open database together with the transaction its statements run inside.
-type Connection = Connection of Database * Transaction
+/// An open connection string. Units of work opened from it are independent.
+type Connection =
+    /// Opens a new unit of work on a fresh connection.
+    abstract beginTransaction: unit -> UnitOfWork
+
+module Connection =
+    /// A read-only handle on its own connection. Treat it as a read replica.
+    val readDatabase: connection: Connection -> Query
 
 module Persistence =
-    /// Opens a connection to the database the connection string names, with a transaction
-    /// pending.
+    /// Opens a connection to the database the connection string names.
     val openConnection: connectionString: ConnectionString -> Connection

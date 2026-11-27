@@ -5,7 +5,9 @@
 @inject ImportOutcomeStore Outcomes
 
 @{
-    var overview = SavingsTracker.Broker.Overview.read(AppDatabase.Connection.Item1, SavingsTracker.Shared.BrokerIdModule.parse("AVANZA").ResultValue);
+    var overview = SavingsTracker.Broker.Overview.read(
+        SavingsTracker.Persistence.ConnectionModule.readDatabase(AppDatabase.Connection),
+        SavingsTracker.Shared.BrokerIdModule.parse("AVANZA").ResultValue);
     var outcome = Outcomes.Take();
     var report = outcome is null ? null : ImportReport.From(outcome.Value);
 

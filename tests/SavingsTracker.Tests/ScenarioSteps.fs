@@ -31,11 +31,11 @@ type ScenarioSteps() =
     let mutable applyOutcome: Result<int, TransactionError> option = None
 
     let storedTransactions () =
-        let _, transactions = Transactions.read database.Database testBroker
+        let _, transactions = database.ReadTransactions testBroker
         transactions
 
     let brokerVersion () =
-        let current, _ = Transactions.read database.Database testBroker
+        let current, _ = database.ReadTransactions testBroker
         current
 
     let parseErrors () =
@@ -61,16 +61,16 @@ type ScenarioSteps() =
 
     let applyMany count =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
-        database.BeginWork () |> ignore
+        let work = database.BeginWork ()
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
         applyOutcome <-
-            Some(Transactions.apply (fun _ -> Ok()) database.Database testBroker transactions)
+            Some(Transactions.apply (fun _ -> Ok()) work.Database testBroker transactions)
 
     // Shared setup
 
     [<Given("a fresh database")>]
-    member _.GivenAFreshDatabase() = database.Open ()
+    member _.GivenAFreshDatabase() = ()
 
     // Import feature
 
@@ -79,12 +79,8 @@ type ScenarioSteps() =
 
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
-        // Import.parse begins its own transaction on the connection's root handle.
-        let pending = database.CurrentTransaction
-
-        // Import.parse owns the commit or rollback of the transaction it is handed, so the
-        // fixture needs a fresh one for whatever runs next.
-        importOutcome <- Some(Import.parse bus (Connection(database.Database, pending)) testBroker csv)
+        // Import.parse opens, commits and rolls back its own units of work on the connection.
+        importOutcome <- Some(Import.parse bus database.Connection testBroker csv)
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
@@ -97,7 +93,7 @@ type ScenarioSteps() =
     [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
     member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
         let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database testBroker
+        let overview = Overview.read database.ReadDatabase testBroker
 
         match
             overview.Securities
@@ -110,7 +106,7 @@ type ScenarioSteps() =
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)
         let expectedSold = Decimal.Parse(sold, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database testBroker
+        let overview = Overview.read database.ReadDatabase testBroker
 
         match
             overview.Securities
@@ -125,7 +121,7 @@ type ScenarioSteps() =
     [<Then("the overview cash is ([-\\d.]+)")>]
     member _.ThenTheOverviewCashIs(amount: string) =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.Database testBroker
+        let overview = Overview.read database.ReadDatabase testBroker
         Assert.Equal(expected, Money.value overview.Cash)
 
     [<Then("there are (\\d+) stored transactions")>]

@@ -41,5 +41,6 @@ module Overview =
         brokerId: BrokerId ->
         transactions: SavingsTracker.Broker.Transaction list ->
             Result<unit, OverviewError>
-    /// Reads the current overview; securities with Owned = 0 are included.
-    val read: database: Database -> brokerId: BrokerId -> Broker
+    /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
+    /// handle, including one from Connection.readDatabase, serves it.
+    val read: database: Query -> brokerId: BrokerId -> Broker

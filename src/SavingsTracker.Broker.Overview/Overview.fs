@@ -92,7 +92,7 @@ module Overview =
         | Deposit(_, amount) -> Money.currency amount
         | LendingInterest(_, amount) -> Money.currency amount
 
-    let private cashRow (database: Database) (name: string) =
+    let private cashRow (database: Query) (name: string) =
         database.query (
             "select amount, currency from ov_cash where broker_id = @id",
             [ "@id", boxed name ]
@@ -191,7 +191,7 @@ module Overview =
 
             Ok()
 
-    let read (database: Database) (brokerId: BrokerId) : Broker =
+    let read (database: Query) (brokerId: BrokerId) : Broker =
         let name = brokerName brokerId
 
         let cash =

@@ -21,14 +21,12 @@ if (!string.IsNullOrEmpty(databaseDirectory))
 }
 
 var connection = Persistence.openConnection(ConnectionString.NewConnectionString(databasePath));
-var database = connection.Item1;
-var pending = connection.Item2;
 
 var noParameters = FSharpList<Tuple<string, object>>.Empty;
-var schemaTransaction = pending.beginTransaction();
-database.execute(SavingsTracker.Broker.Transactions.schemaScript, noParameters);
-database.execute(SavingsTracker.Broker.Overview.schemaScript, noParameters);
-schemaTransaction.commit();
+var schemaWork = connection.beginTransaction();
+schemaWork.Database.execute(SavingsTracker.Broker.Transactions.schemaScript, noParameters);
+schemaWork.Database.execute(SavingsTracker.Broker.Overview.schemaScript, noParameters);
+schemaWork.commit();
 
 var brokerId = SavingsTracker.Shared.BrokerIdModule.parse("AVANZA").ResultValue;
 
