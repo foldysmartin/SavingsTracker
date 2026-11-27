@@ -225,31 +225,31 @@ module Transactions =
         | null -> (DBNull.Value :> obj)
         | boxed -> boxed
 
+    /// The version a broker is at is the highest version stamped on one of its rows; zero
+    /// when it has none, because versions are stamped contiguously from one.
     let private readVersion (database: Database) (brokerId: BrokerId) =
         database.query (
-            "select version from tx_broker where broker_id = @id",
+            "select coalesce(max(version), 0) as version from tx_transaction where broker_id = @id",
             [ "@id", value (brokerName brokerId) ]
         )
         |> List.tryHead
         |> Option.map (Row.integer "version")
         |> Option.defaultValue 0
 
-    let private advanceVersion (database: Database) (brokerId: BrokerId) expected next =
-        database.execute (
-            "update tx_broker set version = @next where broker_id = @id and version = @expected",
+    /// Classifies a unique-index failure. When the row's natural key is already stored the
+    /// insert failed as a duplicate; otherwise it collided on (broker_id, version), meaning
+    /// another writer advanced the broker past the version this apply started from.
+    let private existsWithNaturalKey (database: Database) (brokerId: BrokerId) (row: StoredRow) =
+        database.query (
+            "select id from tx_transaction where broker_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
             [
-                "@next", value next
                 "@id", value (brokerName brokerId)
-                "@expected", value expected
+                "@date", value (Units.dateText row.Date)
+                "@kind", value row.Kind
+                "@isin", value row.Isin
             ]
         )
-
-    let private initialiseVersion (database: Database) (brokerId: BrokerId) =
-        database.execute (
-            "insert into tx_broker (broker_id, version) values (@id, 0)",
-            [ "@id", value (brokerName brokerId) ]
-        )
-        |> ignore
+        |> function [] -> false | _ -> true
 
     let private optional (input: int option) : obj =
         match input with
@@ -290,32 +290,32 @@ module Transactions =
         : Result<int, TransactionError> =
         let observed = readVersion database brokerId
 
-        if observed = 0 then
-            initialiseVersion database brokerId
-
         let rec write version written rejected remaining =
             match remaining with
-            | [] -> version, List.rev written, List.rev rejected
+            | [] -> Ok(List.rev written, List.rev rejected)
             | transaction :: rest ->
                 try
                     insert database brokerId version (StoredRow.ofTransaction transaction) |> ignore
                     write (version + 1) (transaction :: written) rejected rest
                 with
                 | :? Microsoft.Data.Sqlite.SqliteException as error when error.SqliteErrorCode = 19 ->
-                    write version written (transaction :: rejected) rest
+                    if existsWithNaturalKey database brokerId (StoredRow.ofTransaction transaction) then
+                        write version written (transaction :: rejected) rest
+                    else
+                        // The (broker_id, version) pair is already held, so another writer
+                        // advanced the broker between this apply's read and its insert.
+                        Error(VersionConflict(observed, readVersion database brokerId))
 
-        let nextVersion, written, rejected = write (observed + 1) [] [] transactions
-        let finalVersion = nextVersion - 1
+        match write (observed + 1) [] [] transactions with
+        | Ok(written, rejected) ->
+            if List.isEmpty rejected then
+                if not (List.isEmpty written) then
+                    outbound (brokerId, written)
 
-        if not (List.isEmpty rejected) then
-            Error(Duplicates rejected)
-        elif advanceVersion database brokerId observed finalVersion = 0 then
-            Error(VersionConflict(observed, readVersion database brokerId))
-        else
-            if not (List.isEmpty written) then
-                outbound (brokerId, written)
-
-            Ok(List.length written)
+                Ok(List.length written)
+            else
+                Error(Duplicates rejected)
+        | Error conflict -> Error conflict
 
     let read (database: Database) (brokerId: BrokerId) : int * Transaction list =
         let rows =

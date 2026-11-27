@@ -1,8 +1,3 @@
-create table if not exists tx_broker (
-    broker_id text primary key,
-    version   integer not null
-);
-
 create table if not exists tx_transaction (
     id          integer primary key,
     broker_id   text    not null,
@@ -21,3 +16,11 @@ create table if not exists tx_transaction (
 
 create unique index if not exists ux_tx_natural
     on tx_transaction (broker_id, occurred_on, kind, isin);
+
+-- A broker's version is the highest version among its rows, so no two rows of a
+-- broker may share one.
+create unique index if not exists ux_tx_version
+    on tx_transaction (broker_id, version);
+
+-- The version is derived from the rows, so no counter table exists in this schema.
+drop table if exists tx_broker;
