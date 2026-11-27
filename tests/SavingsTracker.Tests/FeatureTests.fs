@@ -34,3 +34,19 @@ module FeatureTests =
         [<Theory; MemberData(nameof OverviewFeature.Scenarios)>]
         member _.``Overview feature scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type InterestAndTaxFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Transactions.Features.InterestAndTax.feature"
+
+        [<Theory; MemberData(nameof InterestAndTaxFeature.Scenarios)>]
+        member _.``Interest and tax scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
+    type CashKindsFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Overview.Features.CashKinds.feature"
+
+        [<Theory; MemberData(nameof CashKindsFeature.Scenarios)>]
+        member _.``Cash-only kind scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

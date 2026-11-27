@@ -31,6 +31,8 @@ type Transaction =
         adrFee: Money
     | Deposit of date: DateOnly * amount: Money
     | LendingInterest of date: DateOnly * amount: Money
+    | InterestPayment of date: DateOnly * amount: Money
+    | CapitalGainsTax of date: DateOnly * amount: Money
 
 type TransactionError =
     | Duplicates of Transaction list
@@ -109,6 +111,22 @@ module private StoredRow =
                 AdrFee = None
             }
 
+        // Cash-only kinds share the Deposit row shape: the amount and currency carry the value and
+        // every security column stays empty.
+        let cashOnly kind date amount =
+            {
+                Kind = kind
+                Isin = ""
+                Date = date
+                Quantity = None
+                UnitPrice = None
+                Amount = Units.moneyToMinor amount
+                Currency = Money.currency amount
+                Fee = None
+                Tax = None
+                AdrFee = None
+            }
+
         match transaction with
         | Buy(isin, date, price, cost, fee, quantity) ->
             sellLike "Buy" isin date price cost fee quantity
@@ -127,32 +145,10 @@ module private StoredRow =
                 Tax = Some(Units.moneyToMinor tax)
                 AdrFee = Some(Units.moneyToMinor adrFee)
             }
-        | Deposit(date, amount) ->
-            {
-                Kind = "Deposit"
-                Isin = ""
-                Date = date
-                Quantity = None
-                UnitPrice = None
-                Amount = Units.moneyToMinor amount
-                Currency = Money.currency amount
-                Fee = None
-                Tax = None
-                AdrFee = None
-            }
-        | LendingInterest(date, amount) ->
-            {
-                Kind = "LendingInterest"
-                Isin = ""
-                Date = date
-                Quantity = None
-                UnitPrice = None
-                Amount = Units.moneyToMinor amount
-                Currency = Money.currency amount
-                Fee = None
-                Tax = None
-                AdrFee = None
-            }
+        | Deposit(date, amount) -> cashOnly "Deposit" date amount
+        | LendingInterest(date, amount) -> cashOnly "LendingInterest" date amount
+        | InterestPayment(date, amount) -> cashOnly "InterestPayment" date amount
+        | CapitalGainsTax(date, amount) -> cashOnly "CapitalGainsTax" date amount
 
     let toTransaction (row: StoredRow) : Transaction =
         let amount = Units.moneyOfMinor row.Amount row.Currency
@@ -170,6 +166,8 @@ module private StoredRow =
             Dividend(Units.isin row.Isin, row.Date, shares, amount, Option.defaultValue zero tax, Option.defaultValue zero adrFee)
         | "Deposit" -> Deposit(row.Date, amount)
         | "LendingInterest" -> LendingInterest(row.Date, amount)
+        | "InterestPayment" -> InterestPayment(row.Date, amount)
+        | "CapitalGainsTax" -> CapitalGainsTax(row.Date, amount)
         | other -> invalidOp (sprintf "Unknown stored transaction kind: %s" other)
 
 module private Row =

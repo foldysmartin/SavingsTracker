@@ -83,6 +83,8 @@ module Overview =
             Money.value amount - Money.value tax - Money.value adrFee
         | Deposit(_, amount) -> Money.value amount
         | LendingInterest(_, amount) -> -Money.value amount
+        | InterestPayment(_, amount) -> Money.value amount
+        | CapitalGainsTax(_, amount) -> -Money.value amount
 
     let private currencyOf (transaction: SavingsTracker.Broker.Transaction) =
         match transaction with
@@ -91,6 +93,8 @@ module Overview =
         | Dividend(_, _, _, amount, _, _) -> Money.currency amount
         | Deposit(_, amount) -> Money.currency amount
         | LendingInterest(_, amount) -> Money.currency amount
+        | InterestPayment(_, amount) -> Money.currency amount
+        | CapitalGainsTax(_, amount) -> Money.currency amount
 
     let private cashRow (database: Query) (name: string) =
         database.query (
@@ -108,7 +112,9 @@ module Overview =
         | Dividend(isin, _, _, amount, tax, adrFee) ->
             Some(isin, 0, 0m, 0m, Money.value amount - Money.value tax - Money.value adrFee)
         | Deposit _
-        | LendingInterest _ -> None
+        | LendingInterest _
+        | InterestPayment _
+        | CapitalGainsTax _ -> None
 
     let private updateSecurities (database: Database) (name: string) (transactions: SavingsTracker.Broker.Transaction list) =
         transactions

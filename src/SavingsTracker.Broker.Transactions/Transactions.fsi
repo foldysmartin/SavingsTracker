@@ -31,6 +31,10 @@ type Transaction =
         adrFee: Money
     | Deposit of date: DateOnly * amount: Money
     | LendingInterest of date: DateOnly * amount: Money
+    /// Interest the broker paid into the account. Cash only: it never affects a security.
+    | InterestPayment of date: DateOnly * amount: Money
+    /// Tax charged on realised gains. Cash only: it reduces cash and never affects a security.
+    | CapitalGainsTax of date: DateOnly * amount: Money
 
 /// The ways storing transactions can fail.
 type TransactionError =

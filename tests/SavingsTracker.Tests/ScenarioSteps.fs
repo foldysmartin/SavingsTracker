@@ -25,6 +25,15 @@ type ScenarioSteps() =
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
 
+    // The transactions a scenario has described but not yet written, in the order it described them.
+    let mutable planned: Transaction list = []
+
+    let money (text: string) =
+        Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
+
+    let dateOf (text: string) =
+        DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+
     let storedTransactions () =
         let _, transactions = database.ReadTransactions brokerId
         transactions
@@ -121,6 +130,11 @@ type ScenarioSteps() =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
         let overview = Overview.read database.ReadDatabase brokerId
         Assert.Equal(expected, Money.value overview.Cash)
+
+    [<Then("the overview has no securities")>]
+    member _.ThenTheOverviewHasNoSecurities() =
+        let overview = Overview.read database.ReadDatabase brokerId
+        Assert.Empty overview.Securities
 
     [<Then("there are (\\d+) stored transactions")>]
     member _.ThenThereAreStoredTransactions(count: int) =
@@ -346,6 +360,45 @@ type ScenarioSteps() =
             Assert.Equal(decimalOf cost, Money.value rowCost)
             Assert.Equal(Some(decimalOf fee), rowFee |> Option.map Money.value)
         | other -> failwithf "Expected one buy but stored %A" other
+
+    // Interest and capital gains tax feature
+
+    [<Given("a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADepositOf(amount: string, date: string) =
+        planned <- planned @ [ Deposit(dateOf date, money amount) ]
+
+    [<Given("an interest payment of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenAnInterestPayment(amount: string, date: string) =
+        planned <- planned @ [ InterestPayment(dateOf date, money amount) ]
+
+    [<Given("a capital gains tax of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenACapitalGainsTax(amount: string, date: string) =
+        planned <- planned @ [ CapitalGainsTax(dateOf date, money amount) ]
+
+    [<When("I apply them and commit")>]
+    member _.WhenIApplyThemAndCommit() =
+        // A unit of work: begin, apply the planned transactions through the shared bus so the
+        // overview handler runs inside it, then keep both by committing.
+        let work = database.BeginWork ()
+        let send message = bus.send work.Database message
+        applyOutcome <- Some(Transactions.apply send work.Database brokerId planned)
+        database.Commit ()
+
+    [<Then("the stored transaction is an interest payment of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenStoredIsInterestPayment(amount: string, date: string) =
+        match storedTransactions () with
+        | [ InterestPayment(rowDate, rowAmount) ] ->
+            Assert.Equal(dateOf date, rowDate)
+            Assert.Equal(money amount, rowAmount)
+        | other -> failwithf "Expected one interest payment but stored %A" other
+
+    [<Then("the stored transaction is a capital gains tax of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.ThenStoredIsCapitalGainsTax(amount: string, date: string) =
+        match storedTransactions () with
+        | [ CapitalGainsTax(rowDate, rowAmount) ] ->
+            Assert.Equal(dateOf date, rowDate)
+            Assert.Equal(money amount, rowAmount)
+        | other -> failwithf "Expected one capital gains tax but stored %A" other
 
     // Versioning feature
 
