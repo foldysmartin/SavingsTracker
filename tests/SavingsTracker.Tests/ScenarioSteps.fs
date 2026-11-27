@@ -7,35 +7,30 @@ open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
-open SavingsTracker.Messaging
 open SavingsTracker.Avanza.Import
-open SavingsTracker.InMemoryBus
 
 /// The step definitions for every feature. TickSpec resolves steps across the whole assembly,
 /// so a step text may be declared only once; the scenario state lives here and each scenario
 /// gets a fresh instance.
 type ScenarioSteps() =
     let database = new DatabaseFixture()
-    let testBroker =
+    let bus = database.Bus
+
+    // Every scenario gets a broker of its own, so parallel scenarios sharing one database and one
+    // bus never see each other's rows.
+    let mutable brokerId =
         BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
-
-    // One bus per scenario, subscribed before any scenario step runs.
-    let bus = InMemoryBus.create ()
-
-    do
-        bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
-            Overview.update writtenTo written.BrokerId written.Transactions)
 
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
 
     let storedTransactions () =
-        let _, transactions = database.ReadTransactions testBroker
+        let _, transactions = database.ReadTransactions brokerId
         transactions
 
     let brokerVersion () =
-        let current, _ = database.ReadTransactions testBroker
+        let current, _ = database.ReadTransactions brokerId
         current
 
     let parseErrors () =
@@ -65,12 +60,15 @@ type ScenarioSteps() =
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
         applyOutcome <-
-            Some(Transactions.apply (fun _ -> Ok()) work.Database testBroker transactions)
+            Some(Transactions.apply (fun _ -> Ok()) work.Database brokerId transactions)
 
     // Shared setup
 
-    [<Given("a fresh database")>]
-    member _.GivenAFreshDatabase() = ()
+    [<Given("a fresh broker")>]
+    member _.GivenAFreshBroker() =
+        brokerId <-
+            BrokerId.parse (Guid.NewGuid().ToString("N"))
+            |> Result.defaultWith (fun reason -> failwith reason)
 
     // Import feature
 
@@ -80,7 +78,7 @@ type ScenarioSteps() =
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
         // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <- Some(Import.parse bus database.Connection testBroker csv)
+        importOutcome <- Some(Import.parse bus database.Connection brokerId csv)
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
@@ -93,7 +91,7 @@ type ScenarioSteps() =
     [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
     member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
         let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase testBroker
+        let overview = Overview.read database.ReadDatabase brokerId
 
         match
             overview.Securities
@@ -106,7 +104,7 @@ type ScenarioSteps() =
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)
         let expectedSold = Decimal.Parse(sold, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase testBroker
+        let overview = Overview.read database.ReadDatabase brokerId
 
         match
             overview.Securities
@@ -121,7 +119,7 @@ type ScenarioSteps() =
     [<Then("the overview cash is ([-\\d.]+)")>]
     member _.ThenTheOverviewCashIs(amount: string) =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase testBroker
+        let overview = Overview.read database.ReadDatabase brokerId
         Assert.Equal(expected, Money.value overview.Cash)
 
     [<Then("there are (\\d+) stored transactions")>]

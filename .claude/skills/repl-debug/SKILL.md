@@ -25,6 +25,7 @@ Save this as a `.fsx` under `temp/` (it is gitignored) and adapt it:
 // #r paths resolve relative to the script's directory, hence the leading "../".
 #r "../src/SavingsTracker.Shared/bin/Debug/net10.0/SavingsTracker.Shared.dll"
 #r "../src/SavingsTracker.Persistence/bin/Debug/net10.0/SavingsTracker.Persistence.dll"
+#r "../src/SavingsTracker.Messaging/bin/Debug/net10.0/SavingsTracker.Messaging.dll"
 #r "../src/SavingsTracker.Broker.Transactions/bin/Debug/net10.0/SavingsTracker.Broker.Transactions.dll"
 #r "../src/SavingsTracker.Broker.Overview/bin/Debug/net10.0/SavingsTracker.Broker.Overview.dll"
 #r "../src/SavingsTracker.InMemoryBus/bin/Debug/net10.0/SavingsTracker.InMemoryBus.dll"
@@ -32,33 +33,48 @@ Save this as a `.fsx` under `temp/` (it is gitignored) and adapt it:
 #r "nuget: Microsoft.Data.Sqlite, 10.0.15"
 
 open System
+open System.IO
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
+open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Avanza.Import
 
-// A throwaway in-memory database; nothing is pending until a unit of work begins one.
-match Persistence.openConnection (ConnectionString ":memory:") with
-| Connection(database, root) ->
-    let schema = root.beginTransaction ()
-    database.execute (Transactions.schemaScript, []) |> ignore
-    database.execute (Overview.schemaScript, []) |> ignore
-    schema.commit ()
+// A throwaway database file under temp/ (gitignored): units of work each open their own
+// connection, so :memory: would not be shared between them.
+let path = Path.Combine(__SOURCE_DIRECTORY__, sprintf "probe-%s.db" (Guid.NewGuid().ToString("N")))
+let connection = Persistence.openConnection (ConnectionString path)
+let bus = InMemoryBus.create ()
 
-    // Import.parse begins, commits or rolls back its own transaction.
-    let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428\n"
+bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
+    Overview.update database written.BrokerId written.Transactions)
 
-    printfn "import: %A" (Import.parse (Connection(database, root)) csv)
-    printfn "stored: %A" (Transactions.read database (BrokerId.Broker "AVANZA"))
-    printfn "overview: %A" (Overview.read database (BrokerId.Broker "AVANZA"))
+let schema = connection.beginTransaction ()
+schema.Database.execute (Transactions.schemaScript, []) |> ignore
+schema.Database.execute (Overview.schemaScript, []) |> ignore
+schema.commit ()
+
+let brokerId = BrokerId.parse "AVANZA" |> Result.defaultWith failwith
+let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428\n"
+
+printfn "import: %A" (Import.parse bus connection brokerId csv)
+
+let work = connection.beginTransaction ()
+printfn "stored: %A" (Transactions.read work.Database brokerId)
+work.rollback ()
+
+printfn "overview: %A" (Overview.read (Connection.readDatabase connection) brokerId)
+
 ```
 
 ## Notes
 
-- `Transaction` names two types: `SavingsTracker.Persistence.Transaction` (the database
-  transaction) and `SavingsTracker.Broker.Transaction` (the domain case). Qualify when both
-  namespaces are open.
-- `openConnection` returns a root handle with no transaction pending; every unit of work —
-  including an import — begins its own and commits or rolls it back.
+- `Connection` is an open connection string, not a handle: call `beginTransaction` for each unit
+  of work and `commit`/`rollback` it once. `Database` can write; `Query` (from
+  `Connection.readDatabase`) cannot.
+- The bus publishes `TransactionsWritten`; nothing updates the overview unless a handler is
+  subscribed, as in the script.
+- `Persistence.openConnection` holds no open connection, so you can also read through a second
+  connection while a unit of work is open; it sees committed state only.
 - Keep probe scripts in `temp/`; nothing there is committed.

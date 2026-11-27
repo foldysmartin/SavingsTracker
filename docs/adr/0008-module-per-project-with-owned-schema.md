@@ -12,23 +12,41 @@ connects them. A single assembly would let any of them read or write any table, 
 the boundary between "what was imported" and "what the position is" easy to blur and hard to
 enforce.
 
+A bus with no contract of its own had the same problem in the other direction: its only
+implementation closed the overview update over one database handle, so a caller could not
+substitute it and the domain layer could not publish at all.
+
 ## Decision
 
 Each concern is its own F# library project under `src/`, and the dependency direction between
 them is fixed:
 
 ```
-Shared ← Persistence ← Broker.Transactions ← Broker.Overview
-                     ← InMemoryBus           ← Avanza.Import (also → InMemoryBus)
+Shared ← Persistence ← Messaging ← Broker.Transactions
+                     ← Messaging ← Avanza.Import
+                     ← Messaging ← InMemoryBus
+Broker.Overview ← Shared, Persistence, Broker.Transactions
+Web  → InMemoryBus, Messaging, Persistence, Avanza.Import
 ```
 
-- Only `Avanza.Import` creates transactions and only it begins or commits the database
-  transaction. `Broker.Transactions` and `Broker.Overview` insert and update on the database
-  they are given but never commit.
-- `Broker.Overview` never reads the transaction tables; it learns what was accepted from the
-  payload passed through `InMemoryBus`.
+- `Messaging` is the bus contract and nothing else: `MessageBus`, `SendError`, `HandlerError`.
+  It references `Persistence` because a send carries the database handle the handler writes
+  through.
+- `InMemoryBus` is one implementation of that contract, with no domain references. The
+  composition root — the web app and the tests — constructs the bus and owns every
+  subscription, so nothing below the edge knows which handlers exist.
+- `Avanza.Import` takes a `MessageBus` and publishes what it wrote; it does not reference
+  `InMemoryBus`. `Broker.Transactions` takes the curried `send`, so a handler failure surfaces
+  as `TransactionError.BusFailed` and the import rolls its unit of work back.
+- `Broker.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
+  updates through `Database`, returning its own error type; the composition root adapts that
+  to a handler result.
+- Persistence hands out one connection per unit of work (`Connection.beginTransaction`), so
+  several may be open at once, and reads go through the read-only `Query` surface
+  (`Connection.readDatabase`), which has no `execute`. The import opens, commits and rolls
+  back its own units of work.
 - Each module's SQL mentions only tables carrying its own prefix. `Shared`, `Persistence`,
-  `InMemoryBus`, and `Avanza.Import` contain no table references at all.
+  `Messaging`, `InMemoryBus`, and `Avanza.Import` contain no table references at all.
 - The schema rule is enforced by `tests/SavingsTracker.ArchitectureTests`, which scans every
   library project's compiled and embedded SQL against a hardcoded ownership map. A project
   under `src/` with no entry in the map fails the suite, so adding a module forces the
@@ -38,7 +56,10 @@ Shared ← Persistence ← Broker.Transactions ← Broker.Overview
 
 - The public surface of each concern is its `.fsi` file, and its data boundary is its table
   prefix; both are readable without reading the implementations.
-- Wiring lives at the edges: the web app opens one database, runs the schema scripts, and
-  hands the connection to the import.
+- Wiring lives at the edges: the web app opens one connection string, runs the schema scripts
+  in a unit of work, subscribes the overview update once at startup, and hands the bus and the
+  connection to the import. Tests do the same against one shared temp-file database.
 - A concern that genuinely needs another module's tables will surface as an architecture-test
   failure, which is the point: the shortcut is visible, not silent.
+- Swapping the bus is a change at the composition root only; the domain modules keep taking
+  `MessageBus`.
