@@ -3,6 +3,7 @@ namespace SavingsTracker.Broker
 open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
+open SavingsTracker.Messaging
 
 /// A transaction in its parsed, currency-carrying form. Amounts are magnitudes; direction is
 /// carried by the case.
@@ -36,18 +37,25 @@ type TransactionError =
     | Duplicates of Transaction list
     | VersionConflict of expected: int * actual: int
     | CurrencyMismatch of MoneyError
+    | BusFailed of messageType: Type * error: HandlerError
 
-/// Called with the broker and the transactions that were written.
-type TransactionOutbound = BrokerId * Transaction list -> unit
+/// The message sent when transactions were written.
+type TransactionsWritten =
+    {
+        /// The broker the transactions were written for.
+        BrokerId: BrokerId
+        /// The transactions accepted by the write.
+        Transactions: Transaction list
+    }
 
 module Transactions =
     /// The SQL that creates the tx_ tables and indexes when absent. Idempotent.
     val schemaScript: string
-    /// Inserts each transaction, stamping it with a fresh broker version and invoking the
-    /// outbound with the transactions that were written. Does not commit; the caller owns the
-    /// database transaction.
+    /// Inserts each transaction, stamping it with a fresh broker version and sending the
+    /// TransactionsWritten message with the transactions that were written. Does not commit; the
+    /// caller owns the database transaction.
     val apply:
-        outbound: TransactionOutbound ->
+        send: (TransactionsWritten -> Result<unit, SendError>) ->
         database: Database ->
         brokerId: BrokerId ->
         transactions: Transaction list ->

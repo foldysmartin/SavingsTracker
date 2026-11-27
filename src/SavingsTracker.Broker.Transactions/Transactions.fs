@@ -5,6 +5,7 @@ open System.Globalization
 open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
+open SavingsTracker.Messaging
 
 type Transaction =
     | Buy of
@@ -35,8 +36,9 @@ type TransactionError =
     | Duplicates of Transaction list
     | VersionConflict of expected: int * actual: int
     | CurrencyMismatch of MoneyError
+    | BusFailed of messageType: Type * error: HandlerError
 
-type TransactionOutbound = BrokerId * Transaction list -> unit
+type TransactionsWritten = { BrokerId: BrokerId; Transactions: Transaction list }
 
 module private Units =
     let moneyToMinor (money: Money) = int (Money.value money * 100m)
@@ -283,7 +285,7 @@ module Transactions =
         )
 
     let apply
-        (outbound: TransactionOutbound)
+        (send: TransactionsWritten -> Result<unit, SendError>)
         (database: Database)
         (brokerId: BrokerId)
         (transactions: Transaction list)
@@ -309,10 +311,12 @@ module Transactions =
         match write (observed + 1) [] [] transactions with
         | Ok(written, rejected) ->
             if List.isEmpty rejected then
-                if not (List.isEmpty written) then
-                    outbound (brokerId, written)
-
-                Ok(List.length written)
+                if List.isEmpty written then
+                    Ok 0
+                else
+                    match send { BrokerId = brokerId; Transactions = written } with
+                    | Ok() -> Ok(List.length written)
+                    | Error(HandlerFailed(messageType, error)) -> Error(BusFailed(messageType, error))
             else
                 Error(Duplicates rejected)
         | Error conflict -> Error conflict

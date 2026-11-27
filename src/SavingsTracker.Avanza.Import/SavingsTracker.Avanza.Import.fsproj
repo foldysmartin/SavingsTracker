@@ -11,6 +11,6 @@
     <ProjectReference Include="../SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <ProjectReference Include="../SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
     <ProjectReference Include="../SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
-    <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
   </ItemGroup>
 </Project>

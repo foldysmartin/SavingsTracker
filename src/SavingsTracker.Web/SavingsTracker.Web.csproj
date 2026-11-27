@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
+    <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
   </ItemGroup>
 
   <Target Name="EnsureTailwindCli" BeforeTargets="BuildTailwind">

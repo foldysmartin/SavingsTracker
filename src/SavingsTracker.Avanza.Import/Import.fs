@@ -5,7 +5,7 @@ open System.Globalization
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
-open SavingsTracker.InMemoryBus
+open SavingsTracker.Messaging
 
 /// The pending database transaction the import commits or rolls back.
 type private PendingTransaction = SavingsTracker.Persistence.Transaction
@@ -528,35 +528,34 @@ module private Merge =
                 Error errors
 
 module Import =
-    // Temporary: the broker becomes a parameter once Import.parse receives it.
-    let private configuredBroker =
-        BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> invalidOp reason)
-
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
         | TransactionError.Duplicates duplicates ->
             [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
         | TransactionError.VersionConflict(expected, actual) -> [ VersionConflict(expected, actual) ]
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
+        | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
     /// fresh transaction. The transaction is rolled back before the retry, so nothing of the
     /// rejected attempt survives.
     let rec private applyWithRetry
+        (bus: MessageBus)
         (database: Database)
         (pending: PendingTransaction)
+        (brokerId: BrokerId)
         (transactions: Transaction list)
         : Result<int * PendingTransaction, ImportError list> =
-        let outbound = InMemoryBus.create database (fun connection brokerId written -> Overview.update connection brokerId written)
+        let send message = bus.send database message
 
-        match Transactions.apply outbound database configuredBroker transactions with
+        match Transactions.apply send database brokerId transactions with
         | Ok inserted -> Ok(inserted, pending)
         | Error(TransactionError.Duplicates duplicates) ->
             pending.rollback ()
             let next = pending.beginTransaction ()
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match Transactions.apply outbound database configuredBroker remaining with
+            match Transactions.apply send database brokerId remaining with
             | Ok inserted -> Ok(inserted, next)
             | Error(TransactionError.Duplicates _) -> Error [ Storage "duplicates remained after one retry" ]
             | Error error -> Error(errorOf error)
@@ -564,7 +563,12 @@ module Import =
 
     /// Parses, merges and stores the CSV text. The connection's database handle is used for
     /// every statement; the import begins, commits or rolls back its own transaction.
-    let parse (connection: Connection) (text: string) : Result<int, ImportError list> =
+    let parse
+        (bus: MessageBus)
+        (connection: Connection)
+        (brokerId: BrokerId)
+        (text: string)
+        : Result<int, ImportError list> =
         let (Connection(database, pending)) = connection
 
         let transactions =
@@ -588,12 +592,11 @@ module Import =
             |> Result.bind Merge.rows
 
         match transactions with
-        | Error errors ->
-            Error errors
+        | Error errors -> Error errors
         | Ok transactions ->
             let begun = pending.beginTransaction ()
 
-            match applyWithRetry database begun transactions with
+            match applyWithRetry bus database begun brokerId transactions with
             | Ok(inserted, current) ->
                 current.commit ()
                 Ok inserted

@@ -7,7 +7,9 @@ open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
+open SavingsTracker.Messaging
 open SavingsTracker.Avanza.Import
+open SavingsTracker.InMemoryBus
 
 /// The step definitions for every feature. TickSpec resolves steps across the whole assembly,
 /// so a step text may be declared only once; the scenario state lives here and each scenario
@@ -16,6 +18,14 @@ type ScenarioSteps() =
     let database = new DatabaseFixture()
     let testBroker =
         BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
+
+    // One bus per scenario, subscribed before any scenario step runs.
+    let bus = InMemoryBus.create ()
+
+    do
+        bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
+            Overview.update writtenTo written.BrokerId written.Transactions)
+
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
@@ -53,7 +63,9 @@ type ScenarioSteps() =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
         database.BeginWork () |> ignore
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
-        applyOutcome <- Some(Transactions.apply (fun _ -> ()) database.Database testBroker transactions)
+
+        applyOutcome <-
+            Some(Transactions.apply (fun _ -> Ok()) database.Database testBroker transactions)
 
     // Shared setup
 
@@ -72,7 +84,7 @@ type ScenarioSteps() =
 
         // Import.parse owns the commit or rollback of the transaction it is handed, so the
         // fixture needs a fresh one for whatever runs next.
-        importOutcome <- Some(Import.parse (Connection(database.Database, pending)) csv)
+        importOutcome <- Some(Import.parse bus (Connection(database.Database, pending)) testBroker csv)
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =

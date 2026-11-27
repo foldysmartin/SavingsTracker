@@ -1,12 +1,28 @@
 {
   "permissions": {
     "allow": [
-      "Bash(dotnet build:*)",
-      "Bash(dotnet test:*)",
-      "Bash(dotnet run:*)",
-      "Bash(dotnet watch:*)",
-      "Bash(dotnet new:*)",
-      "Bash(dotnet sln:*)"
+      "Bash(dotnet *)",
+      "Bash(python3 *)",
+      "Bash(grep *)",
+      "Bash(sed *)",
+      "Bash(awk *)",
+      "Bash(sort *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(ls *)",
+      "Bash(find *)",
+      "Bash(cp *)",
+      "Bash(rm *)",
+      "Bash(mkdir *)",
+      "Bash(pkill *)",
+      "Bash(timeout *)",
+      "Read(//home/vscode/.claude/skills/**)",
+      "Read(//home/vscode/.nuget/packages/**)"
+    ],
+    "additionalDirectories": [
+      "/dev",
+      "/tmp"
     ]
-  }
+  },
+  "outputStyle": "Concise"
 }

@@ -4,6 +4,7 @@ open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Broker
+open SavingsTracker.Messaging
 
 /// One row that could not be parsed, with the line it came from.
 type ParseError =
@@ -24,6 +25,12 @@ type ImportError =
     | Storage of string
 
 module Import =
-    /// Parses, merges and stores the CSV text on the connection, reporting how many
-    /// transactions were inserted. The whole import is one database transaction.
-    val parse: connection: Connection -> text: string -> Result<int, ImportError list>
+    /// Parses, merges and stores the CSV text for the broker on the connection, reporting how
+    /// many transactions were inserted. Written transactions are published on the bus, and the
+    /// whole import is one database transaction.
+    val parse:
+        bus: MessageBus ->
+        connection: Connection ->
+        brokerId: BrokerId ->
+        text: string ->
+            Result<int, ImportError list>

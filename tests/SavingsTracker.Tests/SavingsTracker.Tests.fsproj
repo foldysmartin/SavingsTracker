@@ -29,6 +29,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
   </ItemGroup>
 </Project>

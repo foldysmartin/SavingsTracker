@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using SavingsTracker.Avanza.Import;
+using SavingsTracker.Broker;
 using SavingsTracker.Persistence;
 using SavingsTracker.Web;
 using SavingsTracker.Web.Components;
@@ -28,6 +29,20 @@ var schemaTransaction = pending.beginTransaction();
 database.execute(SavingsTracker.Broker.Transactions.schemaScript, noParameters);
 database.execute(SavingsTracker.Broker.Overview.schemaScript, noParameters);
 schemaTransaction.commit();
+
+var brokerId = SavingsTracker.Shared.BrokerIdModule.parse("AVANZA").ResultValue;
+
+// The composition root subscribes once: every written transaction updates the overview inside the
+// same unit of work the import commits.
+var bus = SavingsTracker.InMemoryBus.InMemoryBus.create();
+bus.subscribe<TransactionsWritten, OverviewError>(
+    FSharpFunc<Database, FSharpFunc<TransactionsWritten, FSharpResult<Unit, OverviewError>>>.FromConverter(
+        new Converter<Database, FSharpFunc<TransactionsWritten, FSharpResult<Unit, OverviewError>>>(
+            writtenTo =>
+                FSharpFunc<TransactionsWritten, FSharpResult<Unit, OverviewError>>.FromConverter(
+                    new Converter<TransactionsWritten, FSharpResult<Unit, OverviewError>>(
+                        written =>
+                            Overview.update(writtenTo, written.BrokerId, written.Transactions))))));
 
 builder.Services.AddSingleton(new AppDatabase(connection));
 builder.Services.AddSingleton<ImportOutcomeStore>();
@@ -69,7 +84,7 @@ app.MapPost("/import", async (HttpRequest request, AppDatabase database, ImportO
     using var reader = new StreamReader(file.OpenReadStream());
     var text = await reader.ReadToEndAsync();
 
-    outcomes.Set(Import.parse(database.Connection, text));
+    outcomes.Set(Import.parse(bus, database.Connection, brokerId, text));
 
     return Results.Redirect("/", permanent: false);
 }).RequireRateLimiting("import");

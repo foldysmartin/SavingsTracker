@@ -33,6 +33,7 @@ module internal SchemaOwnership =
             "SavingsTracker.Shared", Set.empty
             "SavingsTracker.Persistence", Set.empty
             "SavingsTracker.InMemoryBus", Set.empty
+            "SavingsTracker.Messaging", Set.empty
             "SavingsTracker.Avanza.Import", Set.empty
         ]
         |> Map.ofList
