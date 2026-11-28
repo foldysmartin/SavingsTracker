@@ -54,6 +54,21 @@ type ScenarioSteps() =
 
     let mutable nextDay = 1
 
+    /// The stored sells, so a scenario that also holds a buy can still assert on its one sell.
+    let storedSells () =
+        storedTransactions ()
+        |> List.choose (function
+            | Sell _ as sell -> Some sell
+            | _ -> None)
+
+    /// The stored buys, so a scenario that also holds a sell can still assert on its one buy.
+    let storedBuys () =
+        storedTransactions ()
+        |> List.choose (function
+            | Buy _ as buy -> Some buy
+            | _ -> None)
+
+
     let sampleBuy () =
         let day = nextDay
         nextDay <- nextDay + 1
@@ -193,7 +208,7 @@ type ScenarioSteps() =
         let decimalOf (text: string) =
             Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-        match storedTransactions () with
+        match storedSells () with
         | [ Sell(_, _, rowPrice, rowProceeds, _, rowQuantity) ] ->
             Assert.Equal(quantity, Quantity.value rowQuantity)
             Assert.Equal(decimalOf price, Price.value rowPrice)
@@ -302,7 +317,7 @@ type ScenarioSteps() =
     [<Then("there is one sell of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneSellOf(isin: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
-        let stored = storedTransactions ()
+        let stored = storedSells ()
         Assert.Single stored |> ignore
 
         match stored with
@@ -316,7 +331,7 @@ type ScenarioSteps() =
         let decimalOf (text: string) =
             Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-        match storedTransactions () with
+        match storedSells () with
         | [ Sell(_, _, rowPrice, rowProceeds, rowFee, rowQuantity) ] ->
             Assert.Equal(quantity, Quantity.value rowQuantity)
             Assert.Equal(decimalOf price, Price.value rowPrice)
@@ -327,7 +342,7 @@ type ScenarioSteps() =
     [<Then("there is one buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.ThenThereIsOneBuyOf(isin: string, date: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
-        let stored = storedTransactions ()
+        let stored = storedBuys ()
         Assert.Single stored |> ignore
 
         match stored with
@@ -442,3 +457,23 @@ type ScenarioSteps() =
     [<Then("the stored transaction list has (\\d+) transaction")>]
     member _.ThenTheStoredListHas(count: int) =
         Assert.Equal(count, storedTransactions () |> List.length)
+
+    // Overselling feature
+
+    [<Then("the import fails with an oversell of (\\d+) shares of (\\S+)")>]
+    member _.ThenTheImportFailsWithOversell(shortfall: int, isin: string) =
+        let matches =
+            match importOutcome with
+            | Some(Error errors) ->
+                errors
+                |> List.exists (function
+                    | Oversell(rowIsin, _, shortBy) -> Isin.value rowIsin = isin && shortBy = shortfall
+                    | _ -> false)
+            | _ -> false
+
+        Assert.True(matches, sprintf "Expected an oversell of %d shares of %s, got %A" shortfall isin importOutcome)
+
+    [<When("a second import of")>]
+    member this.WhenASecondImportOf(text: string) =
+        csv <- text
+        this.WhenIImportTheFile()

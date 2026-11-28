@@ -21,6 +21,9 @@ type ImportError =
     | UnattachableAdr of isin: Isin * date: DateOnly
     | RedemptionDisagreement of isin: Isin * date: DateOnly * field: string
     | CurrencyMismatch of MoneyError
+    /// A sell that takes more shares than the broker holds, with the shares held and the
+    /// shortfall, so an operator can see by how much the export exceeds the position.
+    | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
     | Storage of string
 

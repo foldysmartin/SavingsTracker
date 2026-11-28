@@ -14,6 +14,7 @@ type ImportError =
     | UnattachableAdr of isin: Isin * date: DateOnly
     | RedemptionDisagreement of isin: Isin * date: DateOnly * field: string
     | CurrencyMismatch of MoneyError
+    | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
     | Storage of string
 
@@ -531,6 +532,7 @@ module Import =
             [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
         | TransactionError.VersionConflict(expected, actual) -> [ VersionConflict(expected, actual) ]
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
+        | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
         | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a

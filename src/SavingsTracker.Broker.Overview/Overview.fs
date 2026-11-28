@@ -245,3 +245,10 @@ module Overview =
                 })
 
         { Broker = brokerId; Cash = cash; Securities = securities }
+
+    let list (database: Query) : Broker list =
+        database.query ("select broker_id from ov_cash order by broker_id", [])
+        |> List.map (fun row ->
+            match BrokerId.parse (Row.text "broker_id" row) with
+            | Ok brokerId -> read database brokerId
+            | Error reason -> invalidOp reason)

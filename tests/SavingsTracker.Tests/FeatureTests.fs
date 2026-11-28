@@ -50,3 +50,19 @@ module FeatureTests =
         [<Theory; MemberData(nameof CashKindsFeature.Scenarios)>]
         member _.``Cash-only kind scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type BrokerListFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Overview.Features.BrokerList.feature"
+
+        [<Theory; MemberData(nameof BrokerListFeature.Scenarios)>]
+        member _.``Broker list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
+    type OversellingFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Transactions.Features.Overselling.feature"
+
+        [<Theory; MemberData(nameof OversellingFeature.Scenarios)>]
+        member _.``Overselling scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

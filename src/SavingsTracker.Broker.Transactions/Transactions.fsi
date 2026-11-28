@@ -41,6 +41,10 @@ type TransactionError =
     | Duplicates of Transaction list
     | VersionConflict of expected: int * actual: int
     | CurrencyMismatch of MoneyError
+    /// A sell that takes more shares than the broker holds. Carries the security, the shares
+    /// held at that point, and how many more were sold than owned, so no position can go below
+    /// zero.
+    | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | BusFailed of messageType: Type * error: HandlerError
 
 /// The message sent when transactions were written.

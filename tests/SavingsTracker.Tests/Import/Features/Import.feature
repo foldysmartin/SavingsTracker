@@ -249,11 +249,12 @@ Feature: AVANZA transaction import
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;10;20,00;-200,00;SEK;;US87901J1051
       2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
       2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
       """
     When I import the file
-    Then the import reports 1 inserted
+    Then the import reports 2 inserted
     And there is one sell of ISIN US87901J1051 on 2026-03-24
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
@@ -274,11 +275,12 @@ Feature: AVANZA transaction import
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;10;20,00;-200,00;SEK;;US87901J1051
       2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
       2026-03-24;Inlösen;-10;22;;SEK;5,00;US87901J1051
       """
     When I import the file
-    Then the import reports 1 inserted
+    Then the import reports 2 inserted
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
   Scenario: Deposits on different days stay separate
@@ -390,6 +392,7 @@ Feature: AVANZA transaction import
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-04-16;Köp;14;30,00;-420,00;SEK;;US29446M1027
       2026-04-17;Sälj;-14;34,70;4428,84;SEK;11,06;US29446M1027
       """
     When I import the file

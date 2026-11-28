@@ -44,3 +44,6 @@ module Overview =
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
     /// handle, including one from Connection.readDatabase, serves it.
     val read: database: Query -> brokerId: BrokerId -> Broker
+    /// Reads every broker that has activity, ordered by broker id. A broker has activity once it
+    /// owns a cash row, so a broker absent from the result has never had a transaction stored.
+    val list: database: Query -> Broker list

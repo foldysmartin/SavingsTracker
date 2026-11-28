@@ -7,6 +7,7 @@
     <Compile Include="DatabaseSteps.fs" />
     <Compile Include="BusTests.fs" />
     <Compile Include="BrokerIdTests.fs" />
+    <Compile Include="OverviewListSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
       <LogicalName>SavingsTracker.Tests.Import.Features.Import.feature</LogicalName>
@@ -17,11 +18,17 @@
     <EmbeddedResource Include="Transactions/Features/InterestAndTax.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.InterestAndTax.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Transactions/Features/Overselling.feature">
+      <LogicalName>SavingsTracker.Tests.Transactions.Features.Overselling.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/CashKinds.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.CashKinds.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Overview/Features/BrokerList.feature">
+      <LogicalName>SavingsTracker.Tests.Overview.Features.BrokerList.feature</LogicalName>
     </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>

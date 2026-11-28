@@ -38,6 +38,7 @@ type TransactionError =
     | Duplicates of Transaction list
     | VersionConflict of expected: int * actual: int
     | CurrencyMismatch of MoneyError
+    | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | BusFailed of messageType: Type * error: HandlerError
 
 type TransactionsWritten = { BrokerId: BrokerId; Transactions: Transaction list }
@@ -290,23 +291,63 @@ module Transactions =
         : Result<int, TransactionError> =
         let observed = readVersion database brokerId
 
-        let rec write version written rejected remaining =
+        // Shares held per security before this write, derived from this module's own rows so the
+        // guard needs no other module's tables. A sell may only take what the broker owns, so the
+        // position can never go negative; buys earlier in the same batch count for later sells in
+        // that batch.
+        let positions =
+            database.query (
+                """select isin, sum(case kind when 'Buy' then quantity when 'Sell' then -quantity else 0 end) as owned
+                   from tx_transaction where broker_id = @id group by isin""",
+                [ "@id", value (brokerName brokerId) ]
+            )
+            |> List.map (fun row -> Row.text "isin" row, Row.integer "owned" row)
+            |> Map.ofList
+
+        /// The share change a transaction makes to its security, if it has one.
+        let shareEffect transaction =
+            match transaction with
+            | Buy(isin, _, _, _, _, quantity) -> Some(isin, Quantity.value quantity)
+            | Sell(isin, _, _, _, _, quantity) -> Some(isin, -Quantity.value quantity)
+            | _ -> None
+
+        let rec write position version written rejected remaining =
             match remaining with
             | [] -> Ok(List.rev written, List.rev rejected)
             | transaction :: rest ->
-                try
-                    insert database brokerId version (StoredRow.ofTransaction transaction) |> ignore
-                    write (version + 1) (transaction :: written) rejected rest
-                with
-                | :? Microsoft.Data.Sqlite.SqliteException as error when error.SqliteErrorCode = 19 ->
-                    if existsWithNaturalKey database brokerId (StoredRow.ofTransaction transaction) then
-                        write version written (transaction :: rejected) rest
-                    else
-                        // The (broker_id, version) pair is already held, so another writer
-                        // advanced the broker between this apply's read and its insert.
-                        Error(VersionConflict(observed, readVersion database brokerId))
+                let isPosition = shareEffect transaction
 
-        match write (observed + 1) [] [] transactions with
+                let oversold =
+                    match isPosition with
+                    | Some(isin, sold) when sold < 0 ->
+                        let owned = position |> Map.tryFind (Isin.value isin) |> Option.defaultValue 0
+
+                        if owned + sold < 0 then Some(isin, owned, -(owned + sold)) else None
+                    | _ -> None
+
+                match oversold with
+                | Some(isin, owned, shortfall) -> Error(Oversell(isin, Units.quantity owned, shortfall))
+                | None ->
+                    let advanced =
+                        match isPosition with
+                        | Some(isin, change) ->
+                            position |> Map.change (Isin.value isin) (fun held -> Some(Option.defaultValue 0 held + change))
+                        | None -> position
+
+                    try
+                        insert database brokerId version (StoredRow.ofTransaction transaction) |> ignore
+                        write advanced (version + 1) (transaction :: written) rejected rest
+                    with
+                    | :? Microsoft.Data.Sqlite.SqliteException as error when error.SqliteErrorCode = 19 ->
+                        if existsWithNaturalKey database brokerId (StoredRow.ofTransaction transaction) then
+                            // A duplicate changes nothing, so the position is unchanged too.
+                            write position version written (transaction :: rejected) rest
+                        else
+                            // The (broker_id, version) pair is already held, so another writer
+                            // advanced the broker between this apply's read and its insert.
+                            Error(VersionConflict(observed, readVersion database brokerId))
+
+        match write positions (observed + 1) [] [] transactions with
         | Ok(written, rejected) ->
             if List.isEmpty rejected then
                 if List.isEmpty written then

@@ -19,13 +19,24 @@
       "Bash(pkill *)",
       "Bash(timeout *)",
       "Bash(for *)",
-      "Bash(xargs *)",
+      "Bash(for f in *; do echo *; cat -n *; done)",
+      "Bash(cd *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git ls-files *)",
+      "Bash(git rev-parse *)",
+      "Bash(git describe *)",
+      "Bash(git grep *)",
+      "Bash(git blame *)",
       "Read(//home/vscode/.claude/skills/**)",
       "Read(//home/vscode/.nuget/packages/**)"
     ],
     "additionalDirectories": [
       "/dev",
-      "/tmp"
+      "/tmp",
+      "/workspaces/SavingsTracker"
     ]
   },
   "outputStyle": "Concise"
