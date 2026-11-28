@@ -12,8 +12,10 @@
     <Compile Include="Views/Broker.fs" />
     <Compile Include="Views/Brokers.fs" />
     <Compile Include="Views/Transactions.fs" />
-    <Compile Include="Api/Import.fs" />
     <Compile Include="AppDatabase.fs" />
+    <Compile Include="Api/Import.fs" />
+    <Compile Include="Api/TransactionForm.fs" />
+    <Compile Include="Api/ManualEntry.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

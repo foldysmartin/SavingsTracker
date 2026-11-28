@@ -91,6 +91,22 @@ module FeatureTests =
         member _.``Broker scoping scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type ManualEntryFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Transactions.Features.ManualEntry.feature"
+
+        [<Theory; MemberData(nameof ManualEntryFeature.Scenarios)>]
+        member _.``Manual entry scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
+    type FormContractFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.FormContract.feature"
+
+        [<Theory; MemberData(nameof FormContractFeature.Scenarios)>]
+        member _.``Form contract scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type HomeFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Web.Features.Home.feature"

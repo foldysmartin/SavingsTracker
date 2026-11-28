@@ -4,6 +4,7 @@ open System
 open System.IO
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
+open Microsoft.AspNetCore.RateLimiting
 open Microsoft.Extensions.DependencyInjection
 open Giraffe
 open Giraffe.ViewEngine
@@ -19,10 +20,11 @@ let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     | _ -> ""
 
 /// Renders a broker's overview, with an optional banner above it.
-let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: BrokerId) (banner: XmlNode option) =
+let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: BrokerId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
     let database = ctx.GetService<AppDatabase>()
     let overview = Overview.read (Connection.readDatabase database.Connection) target
-    Views.Broker.brokerPage (csrfToken ctx) overview banner
+    let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors
+    Views.Broker.brokerPage (csrfToken ctx) overview banner entryForm
 
 /// Imports the uploaded export for one broker and renders its page with the outcome.
 let importHandler: string -> HttpHandler =
@@ -44,7 +46,7 @@ let importHandler: string -> HttpHandler =
                     Overview.list (Connection.readDatabase database.Connection)
                     |> List.exists (fun broker -> broker.Broker = target)
 
-                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome brokerExists outcome))) next ctx
+                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome brokerExists outcome)) []) next ctx
         }
 
 /// Shows one broker's overview. A name that cannot be parsed is a missing page, not a new broker.
@@ -53,10 +55,7 @@ let brokerPageHandler: string -> HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match BrokerId.parse rawName with
         | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
-        | Ok opened ->
-            let database = ctx.GetService<AppDatabase>()
-            let overview: Broker = Overview.read (Connection.readDatabase database.Connection) opened
-            htmlView (Views.Broker.brokerPage (csrfToken ctx) overview None) next ctx
+        | Ok opened -> htmlView (renderPage ctx opened None []) next ctx
 
 /// Lists every broker that has activity.
 let brokersHandler: HttpHandler =
@@ -83,6 +82,30 @@ let private brokerRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpH
 /// The route that addresses one broker's transaction log.
 let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s/transactions"
 
+/// Records a manual transaction for one broker and re-renders its page with the outcome.
+let manualEntryHandler (rawName: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            match BrokerId.parse rawName with
+            | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
+            | Ok target ->
+                let database = ctx.GetService<AppDatabase>()
+
+                match! ctx.TryBindFormAsync<Api.TransactionForm>() with
+                | Error reason ->
+                    return! htmlView (renderPage ctx target (Some(Views.Banner.success reason)) [ "kind", reason ]) next ctx
+                | Ok posted ->
+                    match Api.TransactionForm.toTransaction posted with
+                    | Error fieldErrors ->
+                        return! htmlView (renderPage ctx target None fieldErrors) next ctx
+                    | Ok transaction ->
+                        match Api.ManualEntry.store database target transaction with
+                        | Ok _ ->
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) []) next ctx
+                        | Error message ->
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) []) next ctx
+        }
+
 /// Shows a broker's transaction log. The log route is matched before the broker route, because a
 /// broker name cannot contain a slash but the log path has one.
 let transactionsHandler (rawName: string) : HttpHandler =
@@ -104,16 +127,63 @@ let webApp: HttpHandler =
         GET >=> route "/brokers" >=> newBrokerHandler
         GET >=> routef transactionsRoute transactionsHandler
         GET >=> routef brokerRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> brokerPageHandler rawName)
+        POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
         POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
     ]
+
+/// The limiter for one client on one endpoint, or none for a path that is not rate limited.
+/// Giraffe's routing exposes no endpoint metadata, so the limiter reads the request path itself.
+let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
+    let client =
+        match ctx.Connection.RemoteIpAddress with
+        | null -> "local"
+        | address -> string address
+
+    let path = ctx.Request.Path.Value |> Option.ofObj |> Option.defaultValue ""
+    let isPost = Microsoft.AspNetCore.Http.HttpMethods.IsPost ctx.Request.Method
+
+    if isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/brokers/[^/]+/import$") then
+        let key = "import:" + path + ":" + client
+
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            fun _ ->
+                System.Threading.RateLimiting.FixedWindowRateLimiterOptions(
+                    PermitLimit = 1,
+                    Window = TimeSpan.FromSeconds 5.0,
+                    QueueLimit = 0
+                )
+        )
+    elif isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/brokers/[^/]+/transactions$") then
+        let key = "manual:" + path + ":" + client
+
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            fun _ ->
+                System.Threading.RateLimiting.FixedWindowRateLimiterOptions(
+                    PermitLimit = 5,
+                    Window = TimeSpan.FromMinutes 1.0,
+                    QueueLimit = 0
+                )
+        )
+    else
+        System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("unlimited:" + client)
 
 /// Registers the services the request pipeline reads.
 let configureServices (services: IServiceCollection) (database: AppDatabase) =
     services.AddSingleton database |> ignore
 
+    services.AddRateLimiter(fun options ->
+        options.RejectionStatusCode <- Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests
+
+        options.GlobalLimiter <-
+            System.Threading.RateLimiting.PartitionedRateLimiter.Create<Microsoft.AspNetCore.Http.HttpContext, string>(fun ctx ->
+                limiterFor ctx))
+    |> ignore
+
 /// Configures the ASP.NET Core pipeline around webApp.
 let configureApp (app: IApplicationBuilder) =
-    app.UseStaticFiles().UseGiraffe webApp |> ignore
+    app.UseStaticFiles().UseRateLimiter().UseGiraffe webApp |> ignore
 
 /// The path the SQLite file lives at, defaulting to data/savingstracker.db under the content
 /// root. Creates the directory if it is absent.

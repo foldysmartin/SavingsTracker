@@ -22,6 +22,9 @@
     <EmbeddedResource Include="Transactions/Features/Overselling.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.Overselling.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Transactions/Features/ManualEntry.feature">
+      <LogicalName>SavingsTracker.Tests.Transactions.Features.ManualEntry.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
     </EmbeddedResource>
@@ -30,6 +33,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/BrokerList.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.BrokerList.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/FormContract.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.FormContract.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>

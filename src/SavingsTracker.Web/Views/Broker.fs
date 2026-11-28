@@ -94,11 +94,12 @@ module Broker =
 
     /// Renders a broker's overview: heading and tabs, any banner, the import form, the cash line
     /// and the securities.
-    let brokerPage (token: string) (broker: Broker) (banner: XmlNode option) : XmlNode =
+    let brokerPage (token: string) (broker: Broker) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
         Layout.layout (BrokerId.value broker.Broker) (
             [ header broker.Broker; tabBar broker.Broker "Overview" ]
             @ (banner |> Option.toList)
             @ [ importForm token broker.Broker; cashLine broker.Cash ]
             @ securitiesTable broker.Securities
+            @ [ entryForm ]
         )
 

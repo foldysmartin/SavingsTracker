@@ -331,6 +331,9 @@ type TestHostSteps() =
     [<Then("the response is 404")>]
     member _.ThenTheResponseIs404() = Assert.Equal(404, web.LastStatus)
 
+    [<Then("the response is 403")>]
+    member _.ThenTheResponseIs403() = Assert.Equal(403, web.LastStatus)
+
     [<When("I open the home page")>]
     member _.WhenIOpenTheHomePage() =
         let status, html = (web.Get "/").Result
@@ -366,8 +369,94 @@ type TestHostSteps() =
     member this.WhenIImportAnEmptyFileInto(name: string) =
         this.ImportInto(name, "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n")
 
-    [<Then("the web broker \"([^\"]+)\" has cash ([\\d.]+)")>]
+    [<Then("the web broker \"([^\"]+)\" has cash ([-\\d.]+)")>]
     member _.ThenTheWebBrokerHasCash(name: string, cash: string) =
         let expected = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
         let broker = Overview.read (Connection.readDatabase web.Connection) (brokerOf name)
         Assert.Equal(expected, Money.value broker.Cash)
+
+    /// Posts the table's fields as a manual transaction, filling every field the table omits with
+    /// an empty string. Binding is strict about missing fields, and the form always sends them all.
+    member private _.AddTransactionInto(name: string, fields: (string * string) list) =
+        brokerId <- brokerOf name
+        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        Assert.Equal(200, status)
+        web.LastPage <- page
+        let token = web.TokenOf page
+        let known = [ "__RequestVerificationToken"; "kind"; "isin"; "date"; "quantity"; "price"; "amount"; "fee"; "tax"; "adrFee"; "currency" ]
+
+        // The table's header spelling is the scenario's, so fields are matched ignoring case.
+        // The scenario's own values come first, so a table entry overrides a default.
+        let supplied =
+            [
+                yield! fields
+                yield "currency", "SEK"
+                yield "__RequestVerificationToken", token
+            ]
+
+        let valueOf key =
+            supplied
+            |> List.tryFind (fun (name, _) -> System.String.Equals(name, key, StringComparison.OrdinalIgnoreCase))
+            |> Option.map snd
+            |> Option.defaultValue ""
+
+        let complete = known |> List.map (fun key -> key, valueOf key)
+        let postStatus, html = (web.PostForm(sprintf "/brokers/%s/transactions" slug, complete)).Result
+        Assert.Equal(200, postStatus)
+        web.LastPage <- html
+
+    [<When("I add a transaction to \"([^\"]+)\"")>]
+    member this.WhenIAddATransactionTo(name: string, table: TickSpec.Table) =
+        // The table names its fields across the header and gives their values in the first row.
+        let fields =
+            match table.Rows with
+            | [| row |] -> Array.zip table.Header row |> List.ofArray
+            | _ -> failwith "The transaction table must hold exactly one row of values."
+
+        this.AddTransactionInto(name, fields)
+
+    [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
+    member this.WhenIPostWithoutAToken(name: string) =
+        brokerId <- brokerOf name
+        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        (web.Get(sprintf "/brokers/%s" slug)).Result |> ignore
+        let fields = [ "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
+        let status, _ = (web.PostForm(sprintf "/brokers/%s/transactions" slug, fields)).Result
+        web.LastStatus <- status
+
+    [<When("I post six manual transactions to \"([^\"]+)\"")>]
+    member this.WhenIPostSixManualTransactions(name: string) =
+        brokerId <- brokerOf name
+        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let token = web.TokenOf page
+        let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
+
+        let statuses =
+            [ for _ in 1 .. 6 -> (web.PostForm(sprintf "/brokers/%s/transactions" slug, fields)).Result |> fst ]
+
+        web.LastStatus <- List.last statuses
+
+    [<When("I post two imports to \"([^\"]+)\"")>]
+    member this.WhenIPostTwoImports(name: string) =
+        brokerId <- brokerOf name
+        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let token = web.TokenOf page
+        let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
+
+        let statuses =
+            [
+                for _ in 1 .. 2 ->
+                    (web.PostFile(sprintf "/brokers/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+                    |> fst
+            ]
+
+        web.LastStatus <- List.last statuses
+
+    [<Then("the last manual response is 429")>]
+    member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.LastStatus)
+
+    [<Then("the last import response is 429")>]
+    member _.ThenTheLastImportResponseIs429() = Assert.Equal(429, web.LastStatus)
