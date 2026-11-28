@@ -2,8 +2,31 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Views/Layout.fs" />
+    <Compile Include="Views/Banner.fs" />
+    <Compile Include="Views/Home.fs" />
+    <Compile Include="Api/Import.fs" />
+    <Compile Include="AppDatabase.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Giraffe" Version="8.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
+    <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
+  </ItemGroup>
 
   <PropertyGroup>
     <TailwindVersion>4.3.5</TailwindVersion>
@@ -12,12 +35,6 @@
     <TailwindInput>$(MSBuildProjectDirectory)/tailwind.input.css</TailwindInput>
     <TailwindOutput>$(MSBuildProjectDirectory)/wwwroot/css/app.css</TailwindOutput>
   </PropertyGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
-    <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
-    <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
-  </ItemGroup>
 
   <Target Name="EnsureTailwindCli" BeforeTargets="BuildTailwind">
     <MakeDir Directories="$(TailwindToolsDir)" />

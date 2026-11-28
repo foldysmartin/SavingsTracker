@@ -4,8 +4,9 @@ SavingsTracker keeps track of a savings portfolio. It imports a broker's transac
 stores the transactions in SQLite, and shows the resulting position — cash and per-security
 holdings — on its home page.
 
-- `src/SavingsTracker.Web` — Blazor Web App using static server rendering, styled with Tailwind
-  CSS v4. Serves the overview and the import form on `/` and accepts uploads on `POST /import`.
+- `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
+  styled with Tailwind CSS v4. Serves the overview and the import form on `/` and accepts uploads
+  on `POST /import`.
 - `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Broker.Transactions` — stores transactions and stamps broker versions.

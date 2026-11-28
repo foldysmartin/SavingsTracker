@@ -10,8 +10,9 @@ new ADR that supersedes the old one — see [`docs/adr/README.md`](docs/adr/READ
 
 ## Stack
 
-- **Web:** Blazor Web App with static server rendering (`src/SavingsTracker.Web`), styled with
-  Tailwind CSS v4 via the standalone CLI.
+- **Web:** F# on Giraffe with compiled `Giraffe.ViewEngine` views (`src/SavingsTracker.Web`),
+  served as an `Exe`, styled with Tailwind CSS v4 via the standalone CLI
+  ([ADR 0010](docs/adr/0010-giraffe-web-app.md)).
 - **Libraries:** F# on `net10.0` under `src/` (import, brokers, persistence, shared
   primitives), each with a paired `.fsi` contract and one owned concern
   ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).

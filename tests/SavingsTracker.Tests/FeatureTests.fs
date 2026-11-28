@@ -66,3 +66,11 @@ module FeatureTests =
         [<Theory; MemberData(nameof OversellingFeature.Scenarios)>]
         member _.``Overselling scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type HomeFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.Home.feature"
+
+        [<Theory; MemberData(nameof HomeFeature.Scenarios)>]
+        member _.``Home page scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

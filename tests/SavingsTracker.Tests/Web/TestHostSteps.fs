@@ -1,0 +1,234 @@
+namespace SavingsTracker.Tests
+
+open System
+open System.Globalization
+open System.Net
+open System.Net.Http
+open System.Text.RegularExpressions
+open System.Threading
+open System.Threading.Tasks
+open global.Xunit
+open Microsoft.AspNetCore.Builder
+open Microsoft.AspNetCore.Hosting
+open Microsoft.AspNetCore.TestHost
+open Microsoft.Extensions.DependencyInjection
+open TickSpec
+open SavingsTracker.Persistence
+open SavingsTracker.InMemoryBus
+open SavingsTracker.Broker
+open SavingsTracker.Shared
+open SavingsTracker.Web
+
+/// Forwards cookies between requests. TestServer keeps no cookie jar, so without this the
+/// antiforgery cookie would be lost between a GET and the POST that follows it.
+type private CookieHandler(inner: HttpMessageHandler) =
+    inherit DelegatingHandler(inner)
+
+    let jar = CookieContainer()
+
+    override this.SendAsync(request: HttpRequestMessage, cancellationToken: CancellationToken) =
+        let uri = request.RequestUri
+
+        let header =
+            match uri with
+            | null -> ""
+            | address -> jar.GetCookieHeader address
+
+        if not (String.IsNullOrEmpty header) then
+            request.Headers.TryAddWithoutValidation("Cookie", header) |> ignore
+
+        let sending = base.SendAsync(request, cancellationToken)
+
+        sending.ContinueWith(
+            fun (finished: Task<HttpResponseMessage>) ->
+                let response = finished.Result
+
+                match uri with
+                | null -> ()
+                | address ->
+                    match response.Headers.TryGetValues "Set-Cookie" with
+                    | true, values ->
+                        for value in values do
+                            jar.SetCookies(address, value)
+                    | false, _ -> ()
+
+                response
+        )
+
+/// Builds the web application in process over a database of its own, so a scenario's writes and
+/// its rate limiter state are both isolated.
+type WebFixture() =
+    let connection, bus =
+        let path =
+            IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s.db" (Guid.NewGuid().ToString "N"))
+
+        let opened = Persistence.openConnection (ConnectionString path)
+        let bus = InMemoryBus.create ()
+
+        bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
+            Overview.update database written.BrokerId written.Transactions)
+
+        let work = opened.beginTransaction ()
+        work.Database.execute (Transactions.schemaScript, []) |> ignore
+        work.Database.execute (Overview.schemaScript, []) |> ignore
+        work.commit ()
+
+        opened, bus
+
+    let database = AppDatabase(connection, bus)
+
+    let application =
+        let builder = WebApplication.CreateBuilder()
+        builder.WebHost.UseTestServer() |> ignore
+        Program.configureServices builder.Services database
+        builder.Services.AddAntiforgery() |> ignore
+
+        let app = builder.Build()
+        Program.configureApp app
+        app.StartAsync().GetAwaiter().GetResult() |> ignore
+        app
+
+    let client =
+        let handler = new CookieHandler(application.GetTestServer().CreateHandler())
+        let client = new HttpClient(handler)
+        client.BaseAddress <- Uri "http://localhost/"
+        client.Timeout <- TimeSpan.FromSeconds 30.0
+        client
+
+    let mutable lastPage = ""
+
+    member _.Database = database
+
+    member _.Connection = connection
+
+    member _.Bus = bus
+
+    member _.LastPage
+        with get () = lastPage
+        and set value = lastPage <- value
+
+    /// Fetches a path and returns the status and body.
+    member _.Get(path: string) =
+        task {
+            let! response = client.GetAsync path
+            let! html = response.Content.ReadAsStringAsync()
+            return int response.StatusCode, html
+        }
+
+    /// Posts a form and returns the status and body. Redirects are not followed, so the caller
+    /// sees the POST's own response.
+    member _.PostForm(path: string, fields: (string * string) list) =
+        task {
+            use content = new FormUrlEncodedContent(fields |> List.map (fun (name, value) -> Collections.Generic.KeyValuePair(name, value)))
+            let request = new HttpRequestMessage(HttpMethod.Post, path, Content = content)
+            let! response = client.SendAsync request
+            let! html = response.Content.ReadAsStringAsync()
+            return int response.StatusCode, html
+        }
+
+    /// Posts a multipart form carrying one file and returns the status and body.
+    member _.PostFile(path: string, fieldName: string, fileName: string, text: string, fields: (string * string) list) =
+        task {
+            use content = new MultipartFormDataContent()
+
+            for (name, value) in fields do
+                content.Add(new StringContent(value), name)
+
+            content.Add(new StringContent(text), fieldName, fileName)
+
+            let request = new HttpRequestMessage(HttpMethod.Post, path, Content = content)
+            let! response = client.SendAsync request
+            let! html = response.Content.ReadAsStringAsync()
+            return int response.StatusCode, html
+        }
+
+    /// The antiforgery token the given page carries, or a failure when it has none.
+    member _.TokenOf(html: string) =
+        let matched = Regex.Match(html, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")
+
+        if matched.Success then
+            matched.Groups.[1].Value
+        else
+            failwithf "The page carries no antiforgery token. It rendered: %s" (html.Substring(0, min 400 html.Length))
+
+/// Steps for the web features. TickSpec builds this once per scenario, so each scenario gets a
+/// fresh application.
+type TestHostSteps() =
+    let web = new WebFixture()
+
+    /// The broker the home page shows, kept at the hardcoded id the page reads.
+    let homeBroker =
+        BrokerId.parse "Avanza" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let apply (transactions: Transaction list) =
+        let work = web.Connection.beginTransaction ()
+
+        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database homeBroker transactions with
+        | Ok _ -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The transactions could not be applied: %A" error
+
+    [<When("I open the home page")>]
+    member _.WhenIOpenTheHomePage() =
+        let status, html = (web.Get "/").Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<Then("the page is titled \"([^\"]+)\"")>]
+    member _.ThenThePageIsTitled(pageTitle: string) =
+        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.LastPage)
+
+    [<Given("the broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenTheBrokerHasADeposit(amount: string, date: string) =
+        let money =
+            Money.parse SEK amount |> Result.defaultWith (fun reason -> failwith reason)
+
+        apply [ Deposit(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture), money) ]
+
+    [<Given("the broker has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
+    member _.GivenTheBrokerHasABuy(isin: string, date: string, cost: string) =
+        let parsed isin =
+            Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+
+        let money =
+            Money.parse SEK cost |> Result.defaultWith (fun reason -> failwith reason)
+
+        apply [
+            Buy(
+                parsed isin,
+                DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+                money,
+                None,
+                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+            )
+        ]
+
+    [<Then("the page shows cash \"([^\"]+)\"")>]
+    member _.ThenThePageShowsCash(amount: string) =
+        // Compare on the text the browser shows, so HTML-encoded characters still match.
+        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
+        Assert.Contains(amount, rendered)
+
+    [<Then("the page shows a security row for \"([^\"]+)\"")>]
+    member _.ThenThePageShowsASecurityRow(isin: string) =
+        Assert.Contains(sprintf ">%s<" isin, web.LastPage)
+
+    [<Given("the home page has been opened")>]
+    member _.GivenTheHomePageHasBeenOpened() =
+        let status, html = (web.Get "/").Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<When("I post the CSV file")>]
+    member _.WhenIPostTheCsvFile(text: string) =
+        let token = web.TokenOf web.LastPage
+        let status, html = (web.PostFile("/import", "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<Then("the page reports \"([^\"]+)\"")>]
+    member _.ThenThePageReports(text: string) =
+        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
+        Assert.Contains(text, rendered)

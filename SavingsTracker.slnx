@@ -7,7 +7,7 @@
     <Project Path="src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <Project Path="src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <Project Path="src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
-    <Project Path="src/SavingsTracker.Web/SavingsTracker.Web.csproj" />
+    <Project Path="src/SavingsTracker.Web/SavingsTracker.Web.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SavingsTracker.ArchitectureTests/SavingsTracker.ArchitectureTests.fsproj" />

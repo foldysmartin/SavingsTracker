@@ -1,0 +1,59 @@
+# 0010 — Giraffe web app
+
+## Status
+
+Accepted
+
+Supersedes [0005](0005-tailwind-standalone-cli-in-msbuild.md), whose decision is restated here.
+
+## Context
+
+The web app started as a Blazor Web App with static server rendering. Nothing in the product
+needs a client runtime: the pages render stored data and accept two forms. A component framework
+also brought a second language into a repository whose libraries are all F#, and the only
+behaviour it needed was "render this model as HTML" and "accept this form post".
+
+Tailwind CSS is still a build-time step producing a stylesheet the app serves. Requiring Node for
+that step would make the build depend on tooling the app itself does not use.
+
+## Decision
+
+The web app is F# on Giraffe, using compiled `Giraffe.ViewEngine` nodes for its markup.
+
+- Every handler is a plain GET or POST. A POST renders its own result page; there is no redirect
+  after a write, no flash store, and no session state.
+- Nothing on a page depends on JavaScript. Forms post form-encoded or multipart data and the
+  server answers with a complete document.
+- Views are F# functions returning `XmlNode` values in `src/SavingsTracker.Web/Views`. Only the
+  views open `Giraffe.ViewEngine`, because its element names (`form`, `select`, `option`) collide
+  with Giraffe's core combinators.
+- Antiforgery uses ASP.NET Core's antiforgery service. The token is generated on the GET and
+  rendered as a hidden input named `__RequestVerificationToken`; both POSTs validate it. Giraffe's
+  `Csrf.csrfTokenHtml` is not used: it writes the header name into the `name` attribute, which
+  the antiforgery service does not read.
+- Tailwind CSS v4.3.5 runs through the standalone CLI, pinned as `TailwindVersion` in
+  `SavingsTracker.Web.fsproj`:
+
+  - `tailwindcss-linux-x64` is downloaded on first build into the gitignored
+    `.tools/tailwindcss/` directory and cached; later builds reuse it.
+  - MSBuild targets `EnsureTailwindCli` and `BuildTailwind` run before the build and generate
+    `wwwroot/css/app.css` from `tailwind.input.css`.
+  - Content scanning is explicit: `tailwind.input.css` declares `@source "./Views/**/*.fs"`, so
+    class names are read from the compiled views.
+  - The generated `wwwroot/css/app.css` is gitignored; the input CSS is committed.
+  - Neither the download nor the CLI run sets `ContinueOnError`, so a missing binary or a failing
+    run fails the build rather than serving a stale stylesheet.
+- The web project is a `Microsoft.NET.Sdk.Web` `Exe`. It holds the composition root and views, so
+  it is outside the signature-file rule of [0002](0002-fsharp-signature-contracts.md); the
+  architecture tests skip `Exe` projects.
+
+## Consequences
+
+- `dotnet build` produces the CSS; no npm, npx, or Node installation is required.
+- The binary is pinned, so repeated builds on a fresh checkout are deterministic.
+- Anyone building on a platform other than Linux x64 must extend the target with the matching
+  release asset before the build will work there.
+- The whole web layer is F#, so one set of conventions, one compiler policy, and one test
+  approach cover the repository.
+- A changed view is exercised by posting the form again rather than by a client round trip, which
+  is also how the behaviour tests drive it.
