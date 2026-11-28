@@ -1,20 +1,11 @@
 namespace Views
 
-open System.Globalization
 open Giraffe.ViewEngine
 open SavingsTracker.Broker
 open SavingsTracker.Shared
 
 /// The home page.
 module Home =
-    /// An amount with two decimals, matching the copy the page has always shown.
-    let amountText (money: Money) : string =
-        (Money.value money).ToString("N2", CultureInfo.GetCultureInfo "sv-SE")
-
-    /// The cash figure with its currency code.
-    let cashText (money: Money) : string =
-        sprintf "%s %s" (amountText money) (Currency.code (Money.currency money))
-
     /// One securities table row. A fully exited position is greyed out.
     let private securityRow (security: Security) : XmlNode =
         let owned = Quantity.value security.Owned
@@ -28,9 +19,9 @@ module Home =
         tr [ _class rowClass ] [
             td [ _class "py-2 pr-4 font-mono" ] [ str (Isin.value security.Isin) ]
             td [ _class "py-2 pr-4" ] [ str (string owned) ]
-            td [ _class "py-2 pr-4" ] [ str (amountText security.TotalCost) ]
-            td [ _class "py-2 pr-4" ] [ str (amountText security.TotalSold) ]
-            td [ _class "py-2 pr-4" ] [ str (amountText security.Dividends) ]
+            td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.TotalCost) ]
+            td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.TotalSold) ]
+            td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.Dividends) ]
         ]
 
     /// The antiforgery field every form carries. Giraffe's csrfTokenHtml writes the header name
@@ -44,13 +35,13 @@ module Home =
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
-                span [] [ str "Transaktionsexport" ]
+                span [] [ str "Transaction export" ]
                 input [ _type "file"; _name "file"; _accept ".csv,text/csv"
                         _class "rounded border border-gray-300 px-2 py-1" ]
             ]
             button [ _type "submit"
                      _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
-                str "Importera"
+                str "Import"
             ]
         ]
 
@@ -59,7 +50,7 @@ module Home =
     let homePage (token: string) (banner: XmlNode option) (overview: Broker) : XmlNode =
         let securities =
             if List.isEmpty overview.Securities then
-                [ p [ _class "text-gray-600" ] [ str "Inga värdepapper ännu." ] ]
+                [ p [ _class "text-gray-600" ] [ str "No securities yet." ] ]
             else
                 [
                     table [ _class "w-full border-collapse text-left text-sm" ] [
@@ -84,8 +75,8 @@ module Home =
             @ [
                 importForm token
                 div [ _class "mb-6 text-lg" ] [
-                    span [ _class "font-semibold" ] [ str "Kassa:" ]
-                    str (cashText overview.Cash)
+                    span [ _class "font-semibold" ] [ str "Cash:" ]
+                    str (Labels.cashText overview.Cash)
                 ]
             ]
             @ securities

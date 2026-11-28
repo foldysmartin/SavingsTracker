@@ -232,3 +232,8 @@ type TestHostSteps() =
     member _.ThenThePageReports(text: string) =
         let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
         Assert.Contains(text, rendered)
+
+    [<Then("the page does not report \"([^\"]+)\"")>]
+    member _.ThenThePageDoesNotReport(text: string) =
+        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
+        Assert.DoesNotContain(text, rendered)

@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="Views/Labels.fs" />
     <Compile Include="Views/Layout.fs" />
     <Compile Include="Views/Banner.fs" />
     <Compile Include="Views/Home.fs" />

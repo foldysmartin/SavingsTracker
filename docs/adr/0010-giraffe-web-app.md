@@ -57,3 +57,13 @@ The web app is F# on Giraffe, using compiled `Giraffe.ViewEngine` nodes for its 
   approach cover the repository.
 - A changed view is exercised by posting the form again rather than by a client round trip, which
   is also how the behaviour tests drive it.
+
+## Copy
+
+All user-facing text is English. Swedish survives only as incoming CSV vocabulary: the
+`Typ av transaktion` values the broker's export uses (`Köp`, `Sälj`, `Inlösen`, `Utdelning`,
+`Utländsk källskatt`, `ADR-avgift`, `Insättning`, `Utlåningsränta`) and the export's column
+headers. Nothing Swedish is stored or rendered.
+
+Amounts are printed with the invariant `N2` format — `1,234.56` — so a number reads the same on
+every machine regardless of its culture.
