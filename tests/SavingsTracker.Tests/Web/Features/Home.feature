@@ -1,19 +1,17 @@
 Feature: Home page
-  The home page is served by the F# Giraffe host.
+  The home page lists the brokers and accepts an export upload.
 
   Scenario: The home page renders
+    Given a web broker named "Home Page Broker"
+    And the web broker has a deposit of 100.00 on 2025-09-01
     When I open the home page
     Then the page is titled "SavingsTracker"
-
-  Scenario: The home page shows the stored position
-    Given the broker has a deposit of 40000.00 on 2025-08-29
-    And the broker has a buy of ISIN IE00B77D4428 on 2025-09-01 for cost 3622.46
-    When I open the home page
-    Then the page shows cash "36,377.54 SEK"
-    And the page shows a security row for "IE00B77D4428"
+    And the page reports "New broker"
+    And the page reports "Broker"
+    And the page reports "Securities"
 
   Scenario: Importing a file renders the count
-    Given the home page has been opened
+    Given a web broker named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -23,7 +21,7 @@ Feature: Home page
     Then the page reports "Imported 2 transactions."
 
   Scenario: A parse failure renders its reasons
-    Given the home page has been opened
+    Given a web broker named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -32,19 +30,9 @@ Feature: Home page
     Then the page reports "Import failed."
     And the page reports "Line 2"
 
-  Scenario: The home page copy is English
-    When I open the home page
-    Then the page reports "Cash:"
-    And the page reports "No securities yet."
-    And the page does not report "Kassa"
-
-  Scenario: Money uses an invariant two-decimal format
-    Given the broker has a deposit of 1234.50 on 2025-08-29
-    When I open the home page
-    Then the page reports "1,234.50 SEK"
 
   Scenario: An unattachable ADR fee is reported in English
-    Given the home page has been opened
+    Given a web broker named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN

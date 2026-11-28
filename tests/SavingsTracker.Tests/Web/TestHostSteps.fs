@@ -96,6 +96,8 @@ type WebFixture() =
         client
 
     let mutable lastPage = ""
+    let mutable lastStatus = 0
+    let mutable lastLocation = ""
 
     member _.Database = database
 
@@ -106,6 +108,28 @@ type WebFixture() =
     member _.LastPage
         with get () = lastPage
         and set value = lastPage <- value
+
+    member _.LastStatus
+        with get () = lastStatus
+        and set value = lastStatus <- value
+
+    member _.LastLocation
+        with get () = lastLocation
+        and set value = lastLocation <- value
+
+    /// Fetches a path without following redirects, returning the status, body and location header.
+    member _.GetWithLocation(path: string) =
+        task {
+            let! response = client.GetAsync path
+            let! html = response.Content.ReadAsStringAsync()
+
+            let location =
+                match response.Headers.Location with
+                | null -> ""
+                | value -> value.ToString()
+
+            return int response.StatusCode, html, location
+        }
 
     /// Fetches a path and returns the status and body.
     member _.Get(path: string) =
@@ -156,28 +180,76 @@ type WebFixture() =
 type TestHostSteps() =
     let web = new WebFixture()
 
-    /// The broker the home page shows, kept at the hardcoded id the page reads.
-    let homeBroker =
-        BrokerId.parse "Avanza" |> Result.defaultWith (fun reason -> failwith reason)
+    let mutable brokerId =
+        BrokerId.parse "Broker Steps" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let brokerOf (name: string) =
+        BrokerId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+
+    let money (text: string) =
+        Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
+
+    let dateOf (text: string) =
+        DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
     let apply (transactions: Transaction list) =
         let work = web.Connection.beginTransaction ()
 
-        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database homeBroker transactions with
+        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database brokerId transactions with
         | Ok _ -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
 
-    [<When("I open the home page")>]
-    member _.WhenIOpenTheHomePage() =
+    [<Given("a web broker named \"([^\"]+)\"")>]
+    member _.GivenAWebBroker(name: string) = brokerId <- brokerOf name
+
+    [<Given("the web broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenTheWebBrokerHasADeposit(amount: string, date: string) =
+        apply [ Deposit(dateOf date, money amount) ]
+
+    [<Given("the web broker has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
+    member _.GivenTheWebBrokerHasABuy(isin: string, date: string, cost: string) =
+        let parsedIsin = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+
+        apply [
+            Buy(
+                parsedIsin,
+                dateOf date,
+                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+                money cost,
+                None,
+                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+            )
+        ]
+
+    [<When("I open the brokers list")>]
+    member _.WhenIOpenTheBrokersList() =
         let status, html = (web.Get "/").Result
         Assert.Equal(200, status)
         web.LastPage <- html
 
-    [<Then("the page is titled \"([^\"]+)\"")>]
-    member _.ThenThePageIsTitled(pageTitle: string) =
-        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.LastPage)
+    [<When("I request a new broker named \"([^\"]+)\"")>]
+    member _.WhenIRequestANewBroker(name: string) =
+        let status, html, location = (web.GetWithLocation(sprintf "/brokers?new=%s" (Uri.EscapeDataString name))).Result
+        web.LastStatus <- status
+        web.LastLocation <- location
+        web.LastPage <- html
+
+    [<Then("the response redirects to \"([^\"]+)\"")>]
+    member _.ThenTheResponseRedirectsTo(location: string) =
+        Assert.InRange(web.LastStatus, 300, 399)
+        Assert.Equal(location, web.LastLocation)
+
+    [<Then("the row for \"([^\"]+)\" shows (\\d+) securities")>]
+    member _.ThenTheRowShows(name: string, count: int) =
+        // The row is the one carrying the broker's link; its last cell holds the security count.
+        let pattern = sprintf "<a[^>]*href=\"/brokers/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape name)
+        let matched = Text.RegularExpressions.Regex.Match(web.LastPage, pattern, Text.RegularExpressions.RegexOptions.Singleline)
+
+        Assert.True(matched.Success, sprintf "No row for %s in the brokers list: %s" name web.LastPage)
+        Assert.Equal(count, Int32.Parse(matched.Groups.[1].Value, CultureInfo.InvariantCulture))
+
 
     [<Given("the broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.GivenTheBrokerHasADeposit(amount: string, date: string) =
@@ -221,10 +293,18 @@ type TestHostSteps() =
         Assert.Equal(200, status)
         web.LastPage <- html
 
+    [<Given("a web broker named \"([^\"]+)\" exists and its page has been opened")>]
+    member _.GivenABrokerPageHasBeenOpened(name: string) =
+        brokerId <- brokerOf name
+        let status, html = (web.Get(sprintf "/brokers/%s" (Uri.EscapeDataString name))).Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
         let token = web.TokenOf web.LastPage
-        let status, html = (web.PostFile("/import", "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
+        let path = sprintf "/brokers/%s/import" (Uri.EscapeDataString(BrokerId.value brokerId))
+        let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
         Assert.Equal(200, status)
         web.LastPage <- html
 
@@ -237,3 +317,57 @@ type TestHostSteps() =
     member _.ThenThePageDoesNotReport(text: string) =
         let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
         Assert.DoesNotContain(text, rendered)
+
+    [<When("I open the broker page for \"([^\"]*)\"")>]
+    member _.WhenIOpenTheBrokerPage(name: string) =
+        let path =
+            if System.String.IsNullOrEmpty name then "/brokers/"
+            else sprintf "/brokers/%s" (Uri.EscapeDataString name)
+
+        let status, html = (web.Get path).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    [<Then("the response is 404")>]
+    member _.ThenTheResponseIs404() = Assert.Equal(404, web.LastStatus)
+
+    [<When("I open the home page")>]
+    member _.WhenIOpenTheHomePage() =
+        let status, html = (web.Get "/").Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<Then("the page is titled \"([^\"]+)\"")>]
+    member _.ThenThePageIsTitled(pageTitle: string) =
+        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.LastPage)
+
+    [<When("I open the transactions page for \"([^\"]+)\"")>]
+    member _.WhenIOpenTheTransactionsPage(name: string) =
+        let status, html = (web.Get(sprintf "/brokers/%s/transactions" (Uri.EscapeDataString name))).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    /// Opens the broker's page, so the scenario has a token, then posts the CSV to that broker.
+    member private _.ImportInto(name: string, text: string) =
+        brokerId <- brokerOf name
+        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        Assert.Equal(200, status)
+        web.LastPage <- page
+        let token = web.TokenOf page
+        let postStatus, html = (web.PostFile(sprintf "/brokers/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
+        Assert.Equal(200, postStatus)
+        web.LastPage <- html
+
+    [<When("I import the CSV into \"([^\"]+)\"")>]
+    member this.WhenIImportTheCsvInto(name: string, text: string) = this.ImportInto(name, text)
+
+    [<When("I import an empty file into \"([^\"]+)\"")>]
+    member this.WhenIImportAnEmptyFileInto(name: string) =
+        this.ImportInto(name, "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n")
+
+    [<Then("the web broker \"([^\"]+)\" has cash ([\\d.]+)")>]
+    member _.ThenTheWebBrokerHasCash(name: string, cash: string) =
+        let expected = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
+        let broker = Overview.read (Connection.readDatabase web.Connection) (brokerOf name)
+        Assert.Equal(expected, Money.value broker.Cash)

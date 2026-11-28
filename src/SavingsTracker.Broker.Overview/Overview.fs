@@ -197,29 +197,28 @@ module Overview =
 
             Ok()
 
-    let read (database: Query) (brokerId: BrokerId) : Broker =
-        let name = brokerName brokerId
-
-        let cash =
-            match cashRow database name with
-            | Some row ->
-                let currency =
-                    match Currency.parse (Row.text "currency" row) with
-                    | Ok value -> value
-                    | Error reason -> invalidOp reason
-
-                moneyOfMinor (Row.integer "amount" row) currency
-            | None ->
-                match Money.parse SEK "0" with
-                | Ok money -> money
+    /// The cash a stored broker holds, read by the exact broker_id text the row carries.
+    let private cashOf (database: Query) (name: string) =
+        match cashRow database name with
+        | Some row ->
+            let currency =
+                match Currency.parse (Row.text "currency" row) with
+                | Ok value -> value
                 | Error reason -> invalidOp reason
 
-        let securities =
-            database.query (
-                """select isin, owned, total_cost, total_sold, dividends, currency
-                   from ov_security where broker_id = @id order by isin""",
-                [ "@id", boxed name ]
-            )
+            moneyOfMinor (Row.integer "amount" row) currency
+        | None ->
+            match Money.parse SEK "0" with
+            | Ok money -> money
+            | Error reason -> invalidOp reason
+
+    /// The securities a stored broker holds, read by the exact broker_id text the row carries.
+    let private securitiesOf (database: Query) (name: string) =
+        database.query (
+            """select isin, owned, total_cost, total_sold, dividends, currency
+               from ov_security where broker_id = @id order by isin""",
+            [ "@id", boxed name ]
+        )
             |> List.map (fun row ->
                 let currency =
                     match Currency.parse (Row.text "currency" row) with
@@ -244,11 +243,17 @@ module Overview =
                     Dividends = moneyOfMinor (Row.integer "dividends" row) currency
                 })
 
-        { Broker = brokerId; Cash = cash; Securities = securities }
+    let read (database: Query) (brokerId: BrokerId) : Broker =
+        let name = brokerName brokerId
+        { Broker = brokerId; Cash = cashOf database name; Securities = securitiesOf database name }
 
+    /// Lists the brokers that have activity. Every row is read by the broker_id text it stores and
+    /// reported under that text's normalized form, so a row written under a non-canonical spelling
+    /// is reported as the broker it names rather than as a second broker.
     let list (database: Query) : Broker list =
-        database.query ("select broker_id from ov_cash order by broker_id", [])
-        |> List.map (fun row ->
+        database.query ("select distinct broker_id from ov_cash order by broker_id", [])
+        |> List.choose (fun row ->
             match BrokerId.parse (Row.text "broker_id" row) with
-            | Ok brokerId -> read database brokerId
-            | Error reason -> invalidOp reason)
+            | Ok brokerId -> Some(read database brokerId)
+            | Error _ -> None)
+        |> List.distinctBy (fun broker -> broker.Broker)

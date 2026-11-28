@@ -68,5 +68,6 @@ module Transactions =
         brokerId: BrokerId ->
         transactions: Transaction list ->
             Result<int, TransactionError>
-    /// Reads the broker's current version and its transactions in insertion order.
-    val read: database: Database -> brokerId: BrokerId -> int * Transaction list
+    /// Reads the broker's current version and its transactions in insertion order. Read-only: any
+    /// Query handle, including one from Connection.readDatabase, serves it.
+    val read: database: Query -> brokerId: BrokerId -> int * Transaction list

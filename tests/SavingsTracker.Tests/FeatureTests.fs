@@ -67,6 +67,30 @@ module FeatureTests =
         member _.``Overselling scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type BrokersFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Brokers.Features.Brokers.feature"
+
+        [<Theory; MemberData(nameof BrokersFeature.Scenarios)>]
+        member _.``Brokers list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
+    type BrokerDetailFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Brokers.Features.BrokerDetail.feature"
+
+        [<Theory; MemberData(nameof BrokerDetailFeature.Scenarios)>]
+        member _.``Broker detail scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
+    type BrokerScopingFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Brokers.Features.BrokerScoping.feature"
+
+        [<Theory; MemberData(nameof BrokerScopingFeature.Scenarios)>]
+        member _.``Broker scoping scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type HomeFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Web.Features.Home.feature"

@@ -27,13 +27,18 @@ module ImportText =
 
 /// The banner above the securities table reporting how the last import went.
 module Banner =
-    /// The banner for a finished import: the inserted count, or the failures with their reasons.
-    let importOutcome (outcome: Result<int, ImportError list>) : XmlNode =
+    /// The green banner carrying one line of text.
+    let success (message: string) : XmlNode =
+        div [ _class "mb-6 rounded border border-green-300 bg-green-50 px-4 py-3 text-green-900" ] [ str message ]
+
+    /// The banner for a finished import: the inserted count, why nothing was inserted, or the
+    /// failures with their reasons. ``brokerExists`` says whether the broker had rows already,
+    /// which is what separates "nothing new" from "the broker was never created".
+    let importOutcome (brokerExists: bool) (outcome: Result<int, ImportError list>) : XmlNode =
         match outcome with
-        | Ok inserted ->
-            div [ _class "mb-6 rounded border border-green-300 bg-green-50 px-4 py-3 text-green-900" ] [
-                str (sprintf "Imported %d transactions." inserted)
-            ]
+        | Ok inserted when inserted > 0 -> success (sprintf "Imported %d transactions." inserted)
+        | Ok _ when brokerExists -> success "No new transactions."
+        | Ok _ -> success "No transactions were imported, so the broker was not created."
         | Error errors ->
             div [ _class "mb-6 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-900" ] (
                 [ p [ _class "font-semibold" ] [ str "Import failed." ] ]

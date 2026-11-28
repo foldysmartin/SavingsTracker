@@ -12,47 +12,99 @@ open SavingsTracker.InMemoryBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
 
-/// The broker the single-broker home page shows, until the page is broker-scoped.
-let brokerId =
-    BrokerId.parse "Avanza" |> Result.defaultWith (fun reason -> failwith reason)
-
 /// The antiforgery token a page renders, taken from the items Csrf.generateCsrfToken fills.
 let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     match ctx.Items.TryGetValue "CsrfToken" with
     | true, (:? string as token) -> token
     | _ -> ""
 
-/// Renders the stored overview for that broker, with an optional banner above the form.
-let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) =
+/// Renders a broker's overview, with an optional banner above it.
+let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: BrokerId) (banner: XmlNode option) =
     let database = ctx.GetService<AppDatabase>()
-    let overview = Overview.read (Connection.readDatabase database.Connection) brokerId
-    Views.Home.homePage (csrfToken ctx) banner overview
+    let overview = Overview.read (Connection.readDatabase database.Connection) target
+    Views.Broker.brokerPage (csrfToken ctx) overview banner
 
-/// Shows the overview and the import form.
-let homeHandler: HttpHandler =
-    fun next ctx ->
-        htmlView (renderPage ctx None) next ctx
-
-/// Imports the uploaded export and renders the page with the outcome.
-let importHandler: HttpHandler =
-    fun next ctx ->
+/// Imports the uploaded export for one broker and renders its page with the outcome.
+let importHandler: string -> HttpHandler =
+    fun rawName ->
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            let database = ctx.GetService<AppDatabase>()
-            let! form = ctx.Request.ReadFormAsync()
+            match BrokerId.parse rawName with
+            | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
+            | Ok target ->
+                let database = ctx.GetService<AppDatabase>()
+                let! form = ctx.Request.ReadFormAsync()
 
-            let outcome =
-                match Api.Import.readFile form with
-                | Error errors -> Error errors
-                | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection brokerId text
+                let outcome =
+                    match Api.Import.readFile form with
+                    | Error errors -> Error errors
+                    | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
 
-            return! htmlView (renderPage ctx (Some(Views.Banner.importOutcome outcome))) next ctx
+                let brokerExists =
+                    Overview.list (Connection.readDatabase database.Connection)
+                    |> List.exists (fun broker -> broker.Broker = target)
+
+                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome brokerExists outcome))) next ctx
         }
+
+/// Shows one broker's overview. A name that cannot be parsed is a missing page, not a new broker.
+let brokerPageHandler: string -> HttpHandler =
+    fun rawName ->
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        match BrokerId.parse rawName with
+        | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
+        | Ok opened ->
+            let database = ctx.GetService<AppDatabase>()
+            let overview: Broker = Overview.read (Connection.readDatabase database.Connection) opened
+            htmlView (Views.Broker.brokerPage (csrfToken ctx) overview None) next ctx
+
+/// Lists every broker that has activity.
+let brokersHandler: HttpHandler =
+    fun next ctx ->
+        let database = ctx.GetService<AppDatabase>()
+        let brokers = Overview.list (Connection.readDatabase database.Connection)
+        htmlView (Views.Brokers.brokersPage brokers None) next ctx
+
+/// Opens the broker named in the query string, or explains why the name cannot be opened.
+let newBrokerHandler: HttpHandler =
+    fun next ctx ->
+        let requested = ctx.TryGetQueryStringValue "new" |> Option.defaultValue ""
+
+        match BrokerId.parse requested with
+        | Ok opened -> redirectTo false (sprintf "/brokers/%s" (Uri.EscapeDataString(BrokerId.value opened))) next ctx
+        | Error _ ->
+            let database = ctx.GetService<AppDatabase>()
+            let brokers = Overview.list (Connection.readDatabase database.Connection)
+            htmlView (Views.Brokers.brokersPage brokers (Some "Enter a broker name.")) next ctx
+
+/// The route that addresses one broker by the name in its single path segment.
+let private brokerRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s"
+
+/// The route that addresses one broker's transaction log.
+let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s/transactions"
+
+/// Shows a broker's transaction log. The log route is matched before the broker route, because a
+/// broker name cannot contain a slash but the log path has one.
+let transactionsHandler (rawName: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        match BrokerId.parse rawName with
+        | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
+        | Ok target ->
+            let database = ctx.GetService<AppDatabase>()
+            let version, transactions = SavingsTracker.Broker.Transactions.read (Connection.readDatabase database.Connection) target
+            htmlView (Views.Transactions.transactionsPage target version transactions) next ctx
+
+/// The route that imports an export into one broker.
+let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s/import"
 
 /// The application's Giraffe pipeline. Public so the test project can host it in process.
 let webApp: HttpHandler =
     choose [
-        route "/" >=> Csrf.generateCsrfToken >=> homeHandler
-        POST >=> route "/import" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler
+        route "/" >=> brokersHandler
+        GET >=> route "/brokers" >=> newBrokerHandler
+        GET >=> routef transactionsRoute transactionsHandler
+        GET >=> routef brokerRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> brokerPageHandler rawName)
+        POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
     ]
 
 /// Registers the services the request pipeline reads.

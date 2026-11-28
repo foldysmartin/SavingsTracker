@@ -34,6 +34,15 @@
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Brokers/Features/Brokers.feature">
+      <LogicalName>SavingsTracker.Tests.Brokers.Features.Brokers.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Brokers/Features/BrokerDetail.feature">
+      <LogicalName>SavingsTracker.Tests.Brokers.Features.BrokerDetail.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Brokers/Features/BrokerScoping.feature">
+      <LogicalName>SavingsTracker.Tests.Brokers.Features.BrokerScoping.feature</LogicalName>
+    </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
   <ItemGroup>

@@ -228,7 +228,7 @@ module Transactions =
 
     /// The version a broker is at is the highest version stamped on one of its rows; zero
     /// when it has none, because versions are stamped contiguously from one.
-    let private readVersion (database: Database) (brokerId: BrokerId) =
+    let private readVersion (database: Query) (brokerId: BrokerId) =
         database.query (
             "select coalesce(max(version), 0) as version from tx_transaction where broker_id = @id",
             [ "@id", value (brokerName brokerId) ]
@@ -360,7 +360,7 @@ module Transactions =
                 Error(Duplicates rejected)
         | Error conflict -> Error conflict
 
-    let read (database: Database) (brokerId: BrokerId) : int * Transaction list =
+    let read (database: Query) (brokerId: BrokerId) : int * Transaction list =
         let rows =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee

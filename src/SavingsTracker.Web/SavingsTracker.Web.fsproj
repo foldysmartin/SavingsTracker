@@ -9,7 +9,9 @@
     <Compile Include="Views/Labels.fs" />
     <Compile Include="Views/Layout.fs" />
     <Compile Include="Views/Banner.fs" />
-    <Compile Include="Views/Home.fs" />
+    <Compile Include="Views/Broker.fs" />
+    <Compile Include="Views/Brokers.fs" />
+    <Compile Include="Views/Transactions.fs" />
     <Compile Include="Api/Import.fs" />
     <Compile Include="AppDatabase.fs" />
     <Compile Include="Program.fs" />
