@@ -2,7 +2,7 @@ Feature: AVANZA transaction import
   Transactions are parsed from the broker's semicolon-delimited export and stored.
 
   Scenario: A buy row becomes a buy transaction
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -14,7 +14,7 @@ Feature: AVANZA transaction import
     And it has quantity 8, price 45.25, cost 3622.46 and fee 9.98
 
   Scenario: A header-only file imports nothing
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -24,7 +24,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: An unknown transaction type names its line
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -37,7 +37,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: An unparseable number names its column
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -49,7 +49,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: A malformed ISIN names its column
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -61,7 +61,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: An unsupported currency names the value
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -73,7 +73,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: A missing required header names the column
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;ISIN
@@ -85,7 +85,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: Every failing row is reported
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -97,7 +97,7 @@ Feature: AVANZA transaction import
     And the parse errors are on lines 2 and 3
 
   Scenario: Two buys of one security on one day merge
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -110,7 +110,7 @@ Feature: AVANZA transaction import
     And it has quantity 11, price 45.25, cost 4922.46 and fee 19.96
 
   Scenario: Two deposits on one day merge
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -122,7 +122,7 @@ Feature: AVANZA transaction import
     And there is one deposit of 3500 on 2026-03-06
 
   Scenario: Buys on different days stay separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -133,7 +133,7 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
 
   Scenario: Buys of different securities on one day stay separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -144,7 +144,7 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
 
   Scenario: The merged price is the volume-weighted average
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -157,7 +157,7 @@ Feature: AVANZA transaction import
     And it has quantity 5, price 24.000000 and cost 120.00
 
   Scenario: The merged price rounds half away from zero to six places
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -169,7 +169,7 @@ Feature: AVANZA transaction import
     And it has quantity 2, price 1.000001 and cost 2.00
 
   Scenario: Tax folds into its dividend without adding shares
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -182,7 +182,7 @@ Feature: AVANZA transaction import
     And it has quantity 6, amount 19.47, tax 2.92 and adr fee 0.00
 
   Scenario: A tax-only group is a dividend with no shares and no amount
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -194,7 +194,7 @@ Feature: AVANZA transaction import
     And it has quantity 0, amount 0.00, tax 2.92 and adr fee 0.00
 
   Scenario: An ADR fee on the dividend's own day folds into it
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -207,7 +207,7 @@ Feature: AVANZA transaction import
     And it has quantity 6, amount 19.47, tax 0.00 and adr fee 0.97
 
   Scenario: An ADR fee on a later day folds into the earlier dividend
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -220,7 +220,7 @@ Feature: AVANZA transaction import
     And it has quantity 3, amount 24.58, tax 0.00 and adr fee 0.30
 
   Scenario: A later ADR fee attaches to the most recent earlier dividend
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -233,7 +233,7 @@ Feature: AVANZA transaction import
     And the dividend on 2026-08-20 has an adr fee of 0.28
 
   Scenario: An ADR fee is not attached to a later dividend
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -245,7 +245,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: The two rows of a redemption merge into one sell
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -259,7 +259,7 @@ Feature: AVANZA transaction import
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
   Scenario: Redemption rows that disagree on price fail the import
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -271,7 +271,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: Redemption rows that fill in different fields merge
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -284,7 +284,7 @@ Feature: AVANZA transaction import
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
   Scenario: Deposits on different days stay separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -295,7 +295,7 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
 
   Scenario: A deposit and a lending interest on one day stay separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -308,7 +308,7 @@ Feature: AVANZA transaction import
     And there is one lending interest stored
 
   Scenario: Importing the same file twice inserts nothing the second time
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -319,11 +319,11 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     When I import the file again
     Then the import reports 0 inserted
-    And the broker version is 2
+    And the account version is 2
     And there are 2 stored transactions
 
   Scenario: An overlapping file inserts only the new groups
-    Given a fresh broker
+    Given a fresh account
     When I import the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -341,7 +341,7 @@ Feature: AVANZA transaction import
     And there are 3 stored transactions
 
   Scenario: The merged price rounds down below the midpoint
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -353,7 +353,7 @@ Feature: AVANZA transaction import
     And it has quantity 2, price 1.000000 and cost 2.00
 
   Scenario: A dividend and a lending interest on one day stay separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -365,7 +365,7 @@ Feature: AVANZA transaction import
     And there is one dividend and one lending interest stored
 
   Scenario: Lending interest on different days stays separate
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -376,7 +376,7 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
 
   Scenario: A row with too few fields is an error
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -388,7 +388,7 @@ Feature: AVANZA transaction import
     And no transactions are stored
 
   Scenario: A sell row is stored with positive quantity and proceeds
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN

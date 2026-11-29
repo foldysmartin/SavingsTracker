@@ -1,10 +1,11 @@
-namespace SavingsTracker.Broker
+namespace SavingsTracker.Accounts
 
 open System
 open System.Globalization
 open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
+open SavingsTracker.Savings
 
 type Security =
     {
@@ -29,7 +30,7 @@ module Overview =
         let assembly = Assembly.GetExecutingAssembly()
 
         use stream =
-            assembly.GetManifestResourceStream("SavingsTracker.Broker.Overview.Schema.sql")
+            assembly.GetManifestResourceStream("SavingsTracker.Accounts.Overview.Schema.sql")
             |> Option.ofObj
             |> Option.defaultWith (fun () -> failwith "The Overview schema resource is missing.")
 
@@ -41,7 +42,7 @@ module Overview =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    let private brokerName (accountId: AccountId) = AccountId.value accountId
+    let private accountName (accountId: AccountId) = AccountId.value accountId
 
     /// Boxes a SQL parameter, using DBNull for a null value so the result is never a null obj.
     let private boxed (input: 'a) : obj =
@@ -75,7 +76,7 @@ module Overview =
             | Some _ -> Some(text name row)
 
     /// The cash a transaction adds. Amounts are magnitudes, so the direction comes from the case.
-    let private cashEffect (transaction: SavingsTracker.Broker.Transaction) =
+    let private cashEffect (transaction: Transaction) =
         match transaction with
         | Buy(_, _, _, cost, _, _) -> -Money.value cost
         | Sell(_, _, _, proceeds, _, _) -> Money.value proceeds
@@ -86,7 +87,7 @@ module Overview =
         | InterestPayment(_, amount) -> Money.value amount
         | CapitalGainsTax(_, amount) -> -Money.value amount
 
-    let private currencyOf (transaction: SavingsTracker.Broker.Transaction) =
+    let private currencyOf (transaction: Transaction) =
         match transaction with
         | Buy(_, _, _, cost, _, _) -> Money.currency cost
         | Sell(_, _, _, proceeds, _, _) -> Money.currency proceeds
@@ -98,13 +99,13 @@ module Overview =
 
     let private cashRow (database: Query) (name: string) =
         database.query (
-            "select amount, currency from ov_cash where broker_id = @id",
+            "select amount, currency from ov_cash where account_id = @id",
             [ "@id", boxed name ]
         )
         |> List.tryHead
 
     /// The share and money effect a transaction has on its security, if it has one at all.
-    let private securityEffect (transaction: SavingsTracker.Broker.Transaction) =
+    let private securityEffect (transaction: Transaction) =
         match transaction with
         | Buy(isin, _, _, cost, _, quantity) -> Some(isin, Quantity.value quantity, Money.value cost, 0m, 0m)
         | Sell(isin, _, _, proceeds, _, quantity) ->
@@ -116,16 +117,16 @@ module Overview =
         | InterestPayment _
         | CapitalGainsTax _ -> None
 
-    let private updateSecurities (database: Database) (name: string) (transactions: SavingsTracker.Broker.Transaction list) =
+    let private updateSecurities (database: Database) (name: string) (transactions: Transaction list) =
         transactions
         |> List.iter (fun transaction ->
             match securityEffect transaction with
             | None -> ()
             | Some(isin, owned, cost, sold, dividends) ->
                 database.execute (
-                    """insert into ov_security (broker_id, isin, owned, total_cost, total_sold, dividends, currency)
+                    """insert into ov_security (account_id, isin, owned, total_cost, total_sold, dividends, currency)
                        values (@id, @isin, @owned, @cost, @sold, @dividends, @currency)
-                       on conflict (broker_id, isin) do update set
+                       on conflict (account_id, isin) do update set
                            owned = owned + @owned,
                            total_cost = total_cost + @cost,
                            total_sold = total_sold + @sold,
@@ -145,9 +146,9 @@ module Overview =
     let update
         (database: Database)
         (accountId: AccountId)
-        (transactions: SavingsTracker.Broker.Transaction list)
+        (transactions: Transaction list)
         : Result<unit, OverviewError> =
-        let name = brokerName accountId
+        let name = accountName accountId
         let stored = cashRow database name
 
         let storedCurrency =
@@ -183,8 +184,8 @@ module Overview =
             let total = storedAmount + int (delta * 100m)
 
             database.execute (
-                """insert into ov_cash (broker_id, amount, currency) values (@id, @amount, @currency)
-                   on conflict (broker_id) do update set amount = @amount""",
+                """insert into ov_cash (account_id, amount, currency) values (@id, @amount, @currency)
+                   on conflict (account_id) do update set amount = @amount""",
                 [
                     "@id", boxed name
                     "@amount", boxed total
@@ -197,7 +198,7 @@ module Overview =
 
             Ok()
 
-    /// The cash a stored broker holds, read by the exact broker_id text the row carries.
+    /// The cash a stored account holds, read by the exact account_id text the row carries.
     let private cashOf (database: Query) (name: string) =
         match cashRow database name with
         | Some row ->
@@ -212,11 +213,11 @@ module Overview =
             | Ok money -> money
             | Error reason -> invalidOp reason
 
-    /// The securities a stored broker holds, read by the exact broker_id text the row carries.
+    /// The securities a stored account holds, read by the exact account_id text the row carries.
     let private securitiesOf (database: Query) (name: string) =
         database.query (
             """select isin, owned, total_cost, total_sold, dividends, currency
-               from ov_security where broker_id = @id order by isin""",
+               from ov_security where account_id = @id order by isin""",
             [ "@id", boxed name ]
         )
             |> List.map (fun row ->
@@ -244,16 +245,16 @@ module Overview =
                 })
 
     let read (database: Query) (accountId: AccountId) : Broker =
-        let name = brokerName accountId
+        let name = accountName accountId
         { Broker = accountId; Cash = cashOf database name; Securities = securitiesOf database name }
 
-    /// Lists the brokers that have activity. Every row is read by the broker_id text it stores and
+    /// Lists the accounts that have activity. Every row is read by the account_id text it stores and
     /// reported under that text's normalized form, so a row written under a non-canonical spelling
-    /// is reported as the broker it names rather than as a second broker.
+    /// is reported as the account it names rather than as a second account.
     let list (database: Query) : Broker list =
-        database.query ("select distinct broker_id from ov_cash order by broker_id", [])
+        database.query ("select distinct account_id from ov_cash order by account_id", [])
         |> List.choose (fun row ->
-            match AccountId.parse (Row.text "broker_id" row) with
+            match AccountId.parse (Row.text "account_id" row) with
             | Ok accountId -> Some(read database accountId)
             | Error _ -> None)
-        |> List.distinctBy (fun broker -> broker.Broker)
+        |> List.distinctBy (fun account -> account.Broker)

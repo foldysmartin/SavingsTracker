@@ -28,8 +28,8 @@ module internal SqlLiterals =
 module internal SchemaOwnership =
     let allowed =
         [
-            "SavingsTracker.Broker.Transactions", set [ "tx_" ]
-            "SavingsTracker.Broker.Overview", set [ "ov_" ]
+            "SavingsTracker.Savings.Transactions", set [ "tx_" ]
+            "SavingsTracker.Accounts.Overview", set [ "ov_" ]
             "SavingsTracker.Shared", Set.empty
             "SavingsTracker.Persistence", Set.empty
             "SavingsTracker.InMemoryBus", Set.empty
@@ -96,8 +96,8 @@ module SchemaOwnershipTests =
     let ``the prefix scan ignores column and index names`` () =
         let prefixes =
             SqlLiterals.tablePrefixes (
-                "create unique index if not exists ux_tx_natural on tx_transaction (broker_id);"
-                + " select adr_fee from tx_broker where broker_id = @id;"
+                "create unique index if not exists ux_tx_natural on tx_transaction (account_id);"
+                + " select adr_fee from tx_account where account_id = @id;"
             )
 
         Assert.Equal<string list>([ "tx_" ], prefixes)

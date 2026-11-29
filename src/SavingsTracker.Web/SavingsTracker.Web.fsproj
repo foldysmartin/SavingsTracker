@@ -9,8 +9,8 @@
     <Compile Include="Views/Labels.fs" />
     <Compile Include="Views/Layout.fs" />
     <Compile Include="Views/Banner.fs" />
-    <Compile Include="Views/Broker.fs" />
-    <Compile Include="Views/Brokers.fs" />
+    <Compile Include="Views/Account.fs" />
+    <Compile Include="Views/Accounts.fs" />
     <Compile Include="Views/Transactions.fs" />
     <Compile Include="AppDatabase.fs" />
     <Compile Include="Api/Import.fs" />
@@ -29,8 +29,8 @@
     <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <ProjectReference Include="../SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
-    <ProjectReference Include="../SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
-    <ProjectReference Include="../SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
   </ItemGroup>
 
   <PropertyGroup>

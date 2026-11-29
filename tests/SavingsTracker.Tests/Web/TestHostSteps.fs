@@ -15,7 +15,8 @@ open Microsoft.Extensions.DependencyInjection
 open TickSpec
 open SavingsTracker.Persistence
 open SavingsTracker.InMemoryBus
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
@@ -181,9 +182,9 @@ type TestHostSteps() =
     let web = new WebFixture()
 
     let mutable accountId =
-        AccountId.parse "Broker Steps" |> Result.defaultWith (fun reason -> failwith reason)
+        AccountId.parse "Account Steps" |> Result.defaultWith (fun reason -> failwith reason)
 
-    let brokerOf (name: string) =
+    let accountOf (name: string) =
         AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
 
     let money (text: string) =
@@ -201,15 +202,15 @@ type TestHostSteps() =
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
 
-    [<Given("a web broker named \"([^\"]+)\"")>]
-    member _.GivenAWebBroker(name: string) = accountId <- brokerOf name
+    [<Given("a web account named \"([^\"]+)\"")>]
+    member _.GivenAWebAccount(name: string) = accountId <- accountOf name
 
-    [<Given("the web broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
-    member _.GivenTheWebBrokerHasADeposit(amount: string, date: string) =
+    [<Given("the web account has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenTheWebAccountHasADeposit(amount: string, date: string) =
         apply [ Deposit(dateOf date, money amount) ]
 
-    [<Given("the web broker has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
-    member _.GivenTheWebBrokerHasABuy(isin: string, date: string, cost: string) =
+    [<Given("the web account has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
+    member _.GivenTheWebAccountHasABuy(isin: string, date: string, cost: string) =
         let parsedIsin = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
 
         apply [
@@ -223,43 +224,31 @@ type TestHostSteps() =
             )
         ]
 
-    [<When("I open the brokers list")>]
-    member _.WhenIOpenTheBrokersList() =
+    [<When("I open the accounts list")>]
+    member _.WhenIOpenTheAccountsList() =
         let status, html = (web.Get "/").Result
         Assert.Equal(200, status)
         web.LastPage <- html
 
-    [<When("I request a new broker named \"([^\"]+)\"")>]
-    member _.WhenIRequestANewBroker(name: string) =
-        let status, html, location = (web.GetWithLocation(sprintf "/brokers?new=%s" (Uri.EscapeDataString name))).Result
-        web.LastStatus <- status
-        web.LastLocation <- location
-        web.LastPage <- html
-
-    [<Then("the response redirects to \"([^\"]+)\"")>]
-    member _.ThenTheResponseRedirectsTo(location: string) =
-        Assert.InRange(web.LastStatus, 300, 399)
-        Assert.Equal(location, web.LastLocation)
-
     [<Then("the row for \"([^\"]+)\" shows (\\d+) securities")>]
     member _.ThenTheRowShows(name: string, count: int) =
-        // The row is the one carrying the broker's link; its last cell holds the security count.
-        let pattern = sprintf "<a[^>]*href=\"/brokers/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape name)
+        // The row is the one carrying the account's link; its last cell holds the security count.
+        let pattern = sprintf "<a[^>]*href=\"/accounts/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape name)
         let matched = Text.RegularExpressions.Regex.Match(web.LastPage, pattern, Text.RegularExpressions.RegexOptions.Singleline)
 
-        Assert.True(matched.Success, sprintf "No row for %s in the brokers list: %s" name web.LastPage)
+        Assert.True(matched.Success, sprintf "No row for %s in the accounts list: %s" name web.LastPage)
         Assert.Equal(count, Int32.Parse(matched.Groups.[1].Value, CultureInfo.InvariantCulture))
 
 
-    [<Given("the broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
-    member _.GivenTheBrokerHasADeposit(amount: string, date: string) =
+    [<Given("the account has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenTheAccountHasADeposit(amount: string, date: string) =
         let money =
             Money.parse SEK amount |> Result.defaultWith (fun reason -> failwith reason)
 
         apply [ Deposit(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture), money) ]
 
-    [<Given("the broker has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
-    member _.GivenTheBrokerHasABuy(isin: string, date: string, cost: string) =
+    [<Given("the account has a buy of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for cost ([\\d.]+)")>]
+    member _.GivenTheAccountHasABuy(isin: string, date: string, cost: string) =
         let parsed isin =
             Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
 
@@ -293,17 +282,17 @@ type TestHostSteps() =
         Assert.Equal(200, status)
         web.LastPage <- html
 
-    [<Given("a web broker named \"([^\"]+)\" exists and its page has been opened")>]
-    member _.GivenABrokerPageHasBeenOpened(name: string) =
-        accountId <- brokerOf name
-        let status, html = (web.Get(sprintf "/brokers/%s" (Uri.EscapeDataString name))).Result
+    [<Given("a web account named \"([^\"]+)\" exists and its page has been opened")>]
+    member _.GivenAnAccountPageHasBeenOpened(name: string) =
+        accountId <- accountOf name
+        let status, html = (web.Get(sprintf "/accounts/%s" (Uri.EscapeDataString name))).Result
         Assert.Equal(200, status)
         web.LastPage <- html
 
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
         let token = web.TokenOf web.LastPage
-        let path = sprintf "/brokers/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
+        let path = sprintf "/accounts/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
         let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
         Assert.Equal(200, status)
         web.LastPage <- html
@@ -318,11 +307,11 @@ type TestHostSteps() =
         let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
         Assert.DoesNotContain(text, rendered)
 
-    [<When("I open the broker page for \"([^\"]*)\"")>]
-    member _.WhenIOpenTheBrokerPage(name: string) =
+    [<When("I open the account page for \"([^\"]*)\"")>]
+    member _.WhenIOpenTheAccountPage(name: string) =
         let path =
-            if System.String.IsNullOrEmpty name then "/brokers/"
-            else sprintf "/brokers/%s" (Uri.EscapeDataString name)
+            if System.String.IsNullOrEmpty name then "/accounts/"
+            else sprintf "/accounts/%s" (Uri.EscapeDataString name)
 
         let status, html = (web.Get path).Result
         web.LastStatus <- status
@@ -346,19 +335,19 @@ type TestHostSteps() =
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
-        let status, html = (web.Get(sprintf "/brokers/%s/transactions" (Uri.EscapeDataString name))).Result
+        let status, html = (web.Get(sprintf "/accounts/%s/transactions" (Uri.EscapeDataString name))).Result
         web.LastStatus <- status
         web.LastPage <- html
 
-    /// Opens the broker's page, so the scenario has a token, then posts the CSV to that broker.
+    /// Opens the account's page, so the scenario has a token, then posts the CSV to that account.
     member private _.ImportInto(name: string, text: string) =
-        accountId <- brokerOf name
+        accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         Assert.Equal(200, status)
         web.LastPage <- page
         let token = web.TokenOf page
-        let postStatus, html = (web.PostFile(sprintf "/brokers/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
+        let postStatus, html = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
 
@@ -369,18 +358,18 @@ type TestHostSteps() =
     member this.WhenIImportAnEmptyFileInto(name: string) =
         this.ImportInto(name, "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n")
 
-    [<Then("the web broker \"([^\"]+)\" has cash ([-\\d.]+)")>]
-    member _.ThenTheWebBrokerHasCash(name: string, cash: string) =
+    [<Then("the web account \"([^\"]+)\" has cash ([-\\d.]+)")>]
+    member _.ThenTheWebAccountHasCash(name: string, cash: string) =
         let expected = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let broker = Overview.read (Connection.readDatabase web.Connection) (brokerOf name)
-        Assert.Equal(expected, Money.value broker.Cash)
+        let opened = Overview.read (Connection.readDatabase web.Connection) (accountOf name)
+        Assert.Equal(expected, Money.value opened.Cash)
 
     /// Posts the table's fields as a manual transaction, filling every field the table omits with
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
     member private _.AddTransactionInto(name: string, fields: (string * string) list) =
-        accountId <- brokerOf name
+        accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         Assert.Equal(200, status)
         web.LastPage <- page
         let token = web.TokenOf page
@@ -402,7 +391,7 @@ type TestHostSteps() =
             |> Option.defaultValue ""
 
         let complete = known |> List.map (fun key -> key, valueOf key)
-        let postStatus, html = (web.PostForm(sprintf "/brokers/%s/transactions" slug, complete)).Result
+        let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
 
@@ -418,38 +407,38 @@ type TestHostSteps() =
 
     [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
     member this.WhenIPostWithoutAToken(name: string) =
-        accountId <- brokerOf name
+        accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        (web.Get(sprintf "/brokers/%s" slug)).Result |> ignore
+        (web.Get(sprintf "/accounts/%s" slug)).Result |> ignore
         let fields = [ "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
-        let status, _ = (web.PostForm(sprintf "/brokers/%s/transactions" slug, fields)).Result
+        let status, _ = (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
         web.LastStatus <- status
 
     [<When("I post six manual transactions to \"([^\"]+)\"")>]
     member this.WhenIPostSixManualTransactions(name: string) =
-        accountId <- brokerOf name
+        accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         let token = web.TokenOf page
         let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
 
         let statuses =
-            [ for _ in 1 .. 6 -> (web.PostForm(sprintf "/brokers/%s/transactions" slug, fields)).Result |> fst ]
+            [ for _ in 1 .. 6 -> (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst ]
 
         web.LastStatus <- List.last statuses
 
     [<When("I post two imports to \"([^\"]+)\"")>]
     member this.WhenIPostTwoImports(name: string) =
-        accountId <- brokerOf name
+        accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         let token = web.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
 
         let statuses =
             [
                 for _ in 1 .. 2 ->
-                    (web.PostFile(sprintf "/brokers/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+                    (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
                     |> fst
             ]
 

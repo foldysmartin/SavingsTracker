@@ -51,12 +51,12 @@ module FeatureTests =
         member _.``Cash-only kind scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
-    type BrokerListFeature() =
+    type AccountListFeature() =
         static member Scenarios: seq<obj[]> =
-            theories "SavingsTracker.Tests.Overview.Features.BrokerList.feature"
+            theories "SavingsTracker.Tests.Overview.Features.AccountList.feature"
 
-        [<Theory; MemberData(nameof BrokerListFeature.Scenarios)>]
-        member _.``Broker list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+        [<Theory; MemberData(nameof AccountListFeature.Scenarios)>]
+        member _.``Account list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
     type OversellingFeature() =
@@ -67,28 +67,28 @@ module FeatureTests =
         member _.``Overselling scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
-    type BrokersFeature() =
+    type AccountsFeature() =
         static member Scenarios: seq<obj[]> =
-            theories "SavingsTracker.Tests.Brokers.Features.Brokers.feature"
+            theories "SavingsTracker.Tests.Accounts.Features.Accounts.feature"
 
-        [<Theory; MemberData(nameof BrokersFeature.Scenarios)>]
-        member _.``Brokers list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+        [<Theory; MemberData(nameof AccountsFeature.Scenarios)>]
+        member _.``Accounts list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
-    type BrokerDetailFeature() =
+    type AccountDetailFeature() =
         static member Scenarios: seq<obj[]> =
-            theories "SavingsTracker.Tests.Brokers.Features.BrokerDetail.feature"
+            theories "SavingsTracker.Tests.Accounts.Features.AccountDetail.feature"
 
-        [<Theory; MemberData(nameof BrokerDetailFeature.Scenarios)>]
-        member _.``Broker detail scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+        [<Theory; MemberData(nameof AccountDetailFeature.Scenarios)>]
+        member _.``Account detail scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
-    type BrokerScopingFeature() =
+    type AccountScopingFeature() =
         static member Scenarios: seq<obj[]> =
-            theories "SavingsTracker.Tests.Brokers.Features.BrokerScoping.feature"
+            theories "SavingsTracker.Tests.Accounts.Features.AccountScoping.feature"
 
-        [<Theory; MemberData(nameof BrokerScopingFeature.Scenarios)>]
-        member _.``Broker scoping scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+        [<Theory; MemberData(nameof AccountScopingFeature.Scenarios)>]
+        member _.``Account scoping scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
     type ManualEntryFeature() =

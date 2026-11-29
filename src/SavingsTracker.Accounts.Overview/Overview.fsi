@@ -1,7 +1,8 @@
-namespace SavingsTracker.Broker
+namespace SavingsTracker.Accounts
 
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
+open SavingsTracker.Savings
 
 /// One security's position in the overview.
 type Security =
@@ -18,14 +19,14 @@ type Security =
         Dividends: Money
     }
 
-/// A broker's current position: cash plus its securities.
+/// An account's current position: cash plus its securities.
 type Broker =
     {
-        /// The broker the overview belongs to.
+        /// The account the overview belongs to.
         Broker: AccountId
-        /// Cash held with the broker.
+        /// Cash held with the account.
         Cash: Money
-        /// Every security the broker has traded, including fully exited ones.
+        /// Every security the account has traded, including fully exited ones.
         Securities: Security list
     }
 
@@ -39,11 +40,11 @@ module Overview =
     val update:
         database: Database ->
         accountId: AccountId ->
-        transactions: SavingsTracker.Broker.Transaction list ->
+        transactions: Transaction list ->
             Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
     /// handle, including one from Connection.readDatabase, serves it.
     val read: database: Query -> accountId: AccountId -> Broker
-    /// Reads every broker that has activity, ordered by broker id. A broker has activity once it
-    /// owns a cash row, so a broker absent from the result has never had a transaction stored.
+    /// Reads every account that has activity, ordered by account id. An account has activity once
+    /// it owns a cash row, so an account absent from the result has never had a transaction stored.
     val list: database: Query -> Broker list

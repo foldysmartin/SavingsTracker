@@ -8,7 +8,8 @@ open Microsoft.AspNetCore.RateLimiting
 open Microsoft.Extensions.DependencyInjection
 open Giraffe
 open Giraffe.ViewEngine
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
@@ -19,20 +20,20 @@ let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     | true, (:? string as token) -> token
     | _ -> ""
 
-/// Renders a broker's overview, with an optional banner above it.
+/// Renders an account's overview, with an optional banner above it.
 let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
     let database = ctx.GetService<AppDatabase>()
     let overview = Overview.read (Connection.readDatabase database.Connection) target
     let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors
-    Views.Broker.brokerPage (csrfToken ctx) overview banner entryForm
+    Views.Account.accountPage (csrfToken ctx) overview banner entryForm
 
-/// Imports the uploaded export for one broker and renders its page with the outcome.
+/// Imports the uploaded export for one account and renders its page with the outcome.
 let importHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
             match AccountId.parse rawName with
-            | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
+            | Error _ -> return! RequestErrors.NOT_FOUND "Account not found" next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
                 let! form = ctx.Request.ReadFormAsync()
@@ -42,52 +43,40 @@ let importHandler: string -> HttpHandler =
                     | Error errors -> Error errors
                     | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
 
-                let brokerExists =
+                let accountExists =
                     Overview.list (Connection.readDatabase database.Connection)
-                    |> List.exists (fun broker -> broker.Broker = target)
+                    |> List.exists (fun account -> account.Broker = target)
 
-                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome brokerExists outcome)) []) next ctx
+                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome accountExists outcome)) []) next ctx
         }
 
-/// Shows one broker's overview. A name that cannot be parsed is a missing page, not a new broker.
-let brokerPageHandler: string -> HttpHandler =
+/// Shows one account's overview. A name that cannot be parsed is a missing page.
+let accountPageHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
-        | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
+        | Error _ -> RequestErrors.NOT_FOUND "Account not found" next ctx
         | Ok opened -> htmlView (renderPage ctx opened None []) next ctx
 
-/// Lists every broker that has activity.
-let brokersHandler: HttpHandler =
+/// Lists every account that has activity.
+let accountsHandler: HttpHandler =
     fun next ctx ->
         let database = ctx.GetService<AppDatabase>()
-        let brokers = Overview.list (Connection.readDatabase database.Connection)
-        htmlView (Views.Brokers.brokersPage brokers None) next ctx
+        let accounts = Overview.list (Connection.readDatabase database.Connection)
+        htmlView (Views.Accounts.accountsPage accounts None) next ctx
 
-/// Opens the broker named in the query string, or explains why the name cannot be opened.
-let newBrokerHandler: HttpHandler =
-    fun next ctx ->
-        let requested = ctx.TryGetQueryStringValue "new" |> Option.defaultValue ""
+/// The route that addresses one account by the name in its single path segment.
+let private accountRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
 
-        match AccountId.parse requested with
-        | Ok opened -> redirectTo false (sprintf "/brokers/%s" (Uri.EscapeDataString(AccountId.value opened))) next ctx
-        | Error _ ->
-            let database = ctx.GetService<AppDatabase>()
-            let brokers = Overview.list (Connection.readDatabase database.Connection)
-            htmlView (Views.Brokers.brokersPage brokers (Some "Enter a broker name.")) next ctx
+/// The route that addresses one account's transaction log.
+let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/transactions"
 
-/// The route that addresses one broker by the name in its single path segment.
-let private brokerRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s"
-
-/// The route that addresses one broker's transaction log.
-let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s/transactions"
-
-/// Records a manual transaction for one broker and re-renders its page with the outcome.
+/// Records a manual transaction for one account and re-renders its page with the outcome.
 let manualEntryHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
             match AccountId.parse rawName with
-            | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
+            | Error _ -> return! RequestErrors.NOT_FOUND "Account not found" next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
 
@@ -106,27 +95,27 @@ let manualEntryHandler (rawName: string) : HttpHandler =
                             return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) []) next ctx
         }
 
-/// Shows a broker's transaction log. The log route is matched before the broker route, because a
-/// broker name cannot contain a slash but the log path has one.
+/// Shows an account's transaction log. The log route is matched before the account route,
+/// because an account name cannot contain a slash but the log path has one.
 let transactionsHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
-        | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
+        | Error _ -> RequestErrors.NOT_FOUND "Account not found" next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
-            let version, transactions = SavingsTracker.Broker.Transactions.read (Connection.readDatabase database.Connection) target
+            let version, transactions = SavingsTracker.Savings.Transactions.read (Connection.readDatabase database.Connection) target
             htmlView (Views.Transactions.transactionsPage target version transactions) next ctx
 
-/// The route that imports an export into one broker.
-let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/brokers/%s/import"
+/// The route that imports an export into one account.
+let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/import"
 
 /// The application's Giraffe pipeline. Public so the test project can host it in process.
 let webApp: HttpHandler =
     choose [
-        route "/" >=> brokersHandler
-        GET >=> route "/brokers" >=> newBrokerHandler
+        route "/" >=> accountsHandler
+        
         GET >=> routef transactionsRoute transactionsHandler
-        GET >=> routef brokerRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> brokerPageHandler rawName)
+        GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
         POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
         POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
     ]
@@ -142,7 +131,7 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     let path = ctx.Request.Path.Value |> Option.ofObj |> Option.defaultValue ""
     let isPost = Microsoft.AspNetCore.Http.HttpMethods.IsPost ctx.Request.Method
 
-    if isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/brokers/[^/]+/import$") then
+    if isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/import$") then
         let key = "import:" + path + ":" + client
 
         System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
@@ -154,7 +143,7 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
                     QueueLimit = 0
                 )
         )
-    elif isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/brokers/[^/]+/transactions$") then
+    elif isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/transactions$") then
         let key = "manual:" + path + ":" + client
 
         System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(

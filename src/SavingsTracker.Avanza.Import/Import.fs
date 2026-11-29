@@ -4,7 +4,7 @@ open System
 open System.Globalization
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Broker
+open SavingsTracker.Savings
 open SavingsTracker.Messaging
 
 type ParseError = { Line: int; Reason: string }
@@ -568,7 +568,7 @@ module Import =
             work.rollback ()
             Error(errorOf error)
 
-    /// Parses, merges and stores the CSV text for the broker. The import opens its own units of
+    /// Parses, merges and stores the CSV text for the account. The import opens its own units of
     /// work and commits the one it finishes on, or rolls it back when anything failed.
     let parse
         (bus: MessageBus)

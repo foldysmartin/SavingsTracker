@@ -1,4 +1,4 @@
-namespace SavingsTracker.Broker
+namespace SavingsTracker.Savings
 
 open System
 open System.Globalization
@@ -210,14 +210,14 @@ module Transactions =
         let assembly = Assembly.GetExecutingAssembly()
 
         use stream =
-            assembly.GetManifestResourceStream("SavingsTracker.Broker.Transactions.Schema.sql")
+            assembly.GetManifestResourceStream("SavingsTracker.Savings.Transactions.Schema.sql")
             |> Option.ofObj
             |> Option.defaultWith (fun () -> failwith "The Transactions schema resource is missing.")
 
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    let private brokerName (accountId: AccountId) = AccountId.value accountId
+    let private accountName (accountId: AccountId) = AccountId.value accountId
 
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.
@@ -226,25 +226,25 @@ module Transactions =
         | null -> (DBNull.Value :> obj)
         | boxed -> boxed
 
-    /// The version a broker is at is the highest version stamped on one of its rows; zero
+    /// The version an account is at is the highest version stamped on one of its rows; zero
     /// when it has none, because versions are stamped contiguously from one.
     let private readVersion (database: Query) (accountId: AccountId) =
         database.query (
-            "select coalesce(max(version), 0) as version from tx_transaction where broker_id = @id",
-            [ "@id", value (brokerName accountId) ]
+            "select coalesce(max(version), 0) as version from tx_transaction where account_id = @id",
+            [ "@id", value (accountName accountId) ]
         )
         |> List.tryHead
         |> Option.map (Row.integer "version")
         |> Option.defaultValue 0
 
     /// Classifies a unique-index failure. When the row's natural key is already stored the
-    /// insert failed as a duplicate; otherwise it collided on (broker_id, version), meaning
-    /// another writer advanced the broker past the version this apply started from.
+    /// insert failed as a duplicate; otherwise it collided on (account_id, version), meaning
+    /// another writer advanced the account past the version this apply started from.
     let private existsWithNaturalKey (database: Database) (accountId: AccountId) (row: StoredRow) =
         database.query (
-            "select id from tx_transaction where broker_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
+            "select id from tx_transaction where account_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
             [
-                "@id", value (brokerName accountId)
+                "@id", value (accountName accountId)
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -265,10 +265,10 @@ module Transactions =
     let private insert (database: Database) (accountId: AccountId) version (row: StoredRow) =
         database.execute (
             """insert into tx_transaction
-                   (broker_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
-               values (@broker, @date, @kind, @isin, @quantity, @price, @amount, @currency, @fee, @tax, @adr, @version)""",
+                   (account_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
+               values (@account, @date, @kind, @isin, @quantity, @price, @amount, @currency, @fee, @tax, @adr, @version)""",
             [
-                "@broker", value (brokerName accountId)
+                "@account", value (accountName accountId)
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -292,14 +292,14 @@ module Transactions =
         let observed = readVersion database accountId
 
         // Shares held per security before this write, derived from this module's own rows so the
-        // guard needs no other module's tables. A sell may only take what the broker owns, so the
+        // guard needs no other module's tables. A sell may only take what the accountroker owns, so the
         // position can never go negative; buys earlier in the same batch count for later sells in
         // that batch.
         let positions =
             database.query (
                 """select isin, sum(case kind when 'Buy' then quantity when 'Sell' then -quantity else 0 end) as owned
-                   from tx_transaction where broker_id = @id group by isin""",
-                [ "@id", value (brokerName accountId) ]
+                   from tx_transaction where account_id = @id group by isin""",
+                [ "@id", value (accountName accountId) ]
             )
             |> List.map (fun row -> Row.text "isin" row, Row.integer "owned" row)
             |> Map.ofList
@@ -343,8 +343,8 @@ module Transactions =
                             // A duplicate changes nothing, so the position is unchanged too.
                             write position version written (transaction :: rejected) rest
                         else
-                            // The (broker_id, version) pair is already held, so another writer
-                            // advanced the broker between this apply's read and its insert.
+                            // The (account_id, version) pair is already held, so another writer
+                            // advanced the account between this apply's read and its insert.
                             Error(VersionConflict(observed, readVersion database accountId))
 
         match write positions (observed + 1) [] [] transactions with
@@ -364,8 +364,8 @@ module Transactions =
         let rows =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee
-                   from tx_transaction where broker_id = @id order by id""",
-                [ "@id", value (brokerName accountId) ]
+                   from tx_transaction where account_id = @id order by id""",
+                [ "@id", value (accountName accountId) ]
             )
             |> List.map (fun row ->
                 {

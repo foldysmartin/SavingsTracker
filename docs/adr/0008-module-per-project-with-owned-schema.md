@@ -7,7 +7,7 @@ Accepted
 ## Context
 
 The tracker stores data that several concerns touch: an import parses a broker's export, a
-transactions module stores what the broker holds, an overview module summarises it, and a bus
+transactions module stores what an account holds, an overview module summarises it, and a bus
 connects them. A single assembly would let any of them read or write any table, which makes
 the boundary between "what was imported" and "what the position is" easy to blur and hard to
 enforce.
@@ -22,10 +22,10 @@ Each concern is its own F# library project under `src/`, and the dependency dire
 them is fixed:
 
 ```
-Shared ← Persistence ← Messaging ← Broker.Transactions
+Shared ← Persistence ← Messaging ← Savings.Transactions
                      ← Messaging ← Avanza.Import
                      ← Messaging ← InMemoryBus
-Broker.Overview ← Shared, Persistence, Broker.Transactions
+Accounts.Overview ← Shared, Persistence, Savings.Transactions
 Web  → InMemoryBus, Messaging, Persistence, Avanza.Import
 ```
 
@@ -36,9 +36,9 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import
   composition root — the web app and the tests — constructs the bus and owns every
   subscription, so nothing below the edge knows which handlers exist.
 - `Avanza.Import` takes a `MessageBus` and publishes what it wrote; it does not reference
-  `InMemoryBus`. `Broker.Transactions` takes the curried `send`, so a handler failure surfaces
+  `InMemoryBus`. `Savings.Transactions` takes the curried `send`, so a handler failure surfaces
   as `TransactionError.BusFailed` and the import rolls its unit of work back.
-- `Broker.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
+- `Accounts.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
   updates through `Database`, returning its own error type; the composition root adapts that
   to a handler result.
 - Persistence hands out one connection per unit of work (`Connection.beginTransaction`), so

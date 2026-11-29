@@ -3,10 +3,11 @@ namespace Views
 open System
 open System.Globalization
 open Giraffe.ViewEngine
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Shared
 
-/// One broker's transaction log.
+/// One account's transaction log.
 module Transactions =
     /// A cell holding text, or nothing when the case has no such field.
     let private cell (text: string) : XmlNode =
@@ -37,7 +38,7 @@ module Transactions =
             cell currency
         ]
 
-    /// Renders the broker's log: the version it is at and one row per stored transaction.
+    /// Renders the account's log: the version it is at and one row per stored transaction.
     let transactionsPage (accountId: AccountId) (version: int) (transactions: Transaction list) : XmlNode =
         let body =
             if List.isEmpty transactions then
@@ -62,8 +63,8 @@ module Transactions =
 
         Layout.layout (sprintf "%s transactions" (AccountId.value accountId)) (
             [
-                Broker.header accountId
-                Broker.tabBar accountId "Transactions"
+                Account.header accountId
+                Account.tabBar accountId "Transactions"
                 p [ _class "mb-4 text-sm text-gray-600" ] [ str (sprintf "Version %d" version) ]
             ]
             @ body

@@ -1,17 +1,16 @@
 Feature: Home page
-  The home page lists the brokers and accepts an export upload.
+  The home page lists the accounts and accepts an export upload.
 
   Scenario: The home page renders
-    Given a web broker named "Home Page Broker"
-    And the web broker has a deposit of 100.00 on 2025-09-01
+    Given a web account named "Home Page Account"
+    And the web account has a deposit of 100.00 on 2025-09-01
     When I open the home page
     Then the page is titled "SavingsTracker"
-    And the page reports "New broker"
-    And the page reports "Broker"
+    And the page reports "Account"
     And the page reports "Securities"
 
   Scenario: Importing a file renders the count
-    Given a web broker named "Avanza" exists and its page has been opened
+    Given a web account named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -21,7 +20,7 @@ Feature: Home page
     Then the page reports "Imported 2 transactions."
 
   Scenario: A parse failure renders its reasons
-    Given a web broker named "Avanza" exists and its page has been opened
+    Given a web account named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -32,7 +31,7 @@ Feature: Home page
 
 
   Scenario: An unattachable ADR fee is reported in English
-    Given a web broker named "Avanza" exists and its page has been opened
+    Given a web account named "Avanza" exists and its page has been opened
     When I post the CSV file
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN

@@ -1,11 +1,12 @@
 namespace Views
 
 open Giraffe.ViewEngine
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Shared
 
-/// One broker's page: its position, and the way to its transaction log.
-module Broker =
+/// One account's page: its position, and the way to its transaction log.
+module Account =
     /// The tab bar shared by the overview and the log. The current tab is not a link.
     let tabBar (accountId: AccountId) (current: string) : XmlNode =
         let slug = System.Uri.EscapeDataString(AccountId.value accountId)
@@ -17,11 +18,11 @@ module Broker =
                 a [ _href href; _class "px-3 py-2 text-gray-600 hover:text-gray-900" ] [ str name ]
 
         nav [ _class "mb-6 flex gap-2 border-b border-gray-200 text-sm" ] [
-            tab "Overview" (sprintf "/brokers/%s" slug)
-            tab "Transactions" (sprintf "/brokers/%s/transactions" slug)
+            tab "Overview" (sprintf "/accounts/%s" slug)
+            tab "Transactions" (sprintf "/accounts/%s/transactions" slug)
         ]
 
-    /// The page heading naming the broker.
+    /// The page heading naming the account.
     let header (accountId: AccountId) : XmlNode =
         h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountId.value accountId) ]
 
@@ -43,7 +44,7 @@ module Broker =
             td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.Dividends) ]
         ]
 
-    /// The securities table, or the empty state when the broker has traded none.
+    /// The securities table, or the empty state when the account has traded none.
     let securitiesTable (securities: Security list) : XmlNode list =
         if List.isEmpty securities then
             [ p [ _class "text-gray-600" ] [ str "No securities yet." ] ]
@@ -63,7 +64,7 @@ module Broker =
                 ]
             ]
 
-    /// The broker's cash.
+    /// The account's cash.
     let cashLine (cash: Money) : XmlNode =
         div [ _class "mb-6 text-lg" ] [
             span [ _class "font-semibold" ] [ str "Cash: " ]
@@ -75,10 +76,10 @@ module Broker =
     let csrfField (token: string) : XmlNode =
         input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
 
-    /// The form that imports a broker export.
+    /// The form that imports an account's export.
     let importForm (token: string) (accountId: AccountId) : XmlNode =
         form [ _method "post"; _enctype "multipart/form-data"
-               _action (sprintf "/brokers/%s/import" (System.Uri.EscapeDataString(AccountId.value accountId)))
+               _action (sprintf "/accounts/%s/import" (System.Uri.EscapeDataString(AccountId.value accountId)))
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
@@ -92,14 +93,14 @@ module Broker =
             ]
         ]
 
-    /// Renders a broker's overview: heading and tabs, any banner, the import form, the cash line
+    /// Renders an account's overview: heading and tabs, any banner, the import form, the cash line
     /// and the securities.
-    let brokerPage (token: string) (broker: Broker) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
-        Layout.layout (AccountId.value broker.Broker) (
-            [ header broker.Broker; tabBar broker.Broker "Overview" ]
+    let accountPage (token: string) (account: Broker) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
+        Layout.layout (AccountId.value account.Broker) (
+            [ header account.Broker; tabBar account.Broker "Overview" ]
             @ (banner |> Option.toList)
-            @ [ importForm token broker.Broker; cashLine broker.Cash ]
-            @ securitiesTable broker.Securities
+            @ [ importForm token account.Broker; cashLine account.Cash ]
+            @ securitiesTable account.Securities
             @ [ entryForm ]
         )
 

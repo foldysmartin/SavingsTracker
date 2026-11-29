@@ -31,8 +31,8 @@
     <EmbeddedResource Include="Overview/Features/CashKinds.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.CashKinds.feature</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Overview/Features/BrokerList.feature">
-      <LogicalName>SavingsTracker.Tests.Overview.Features.BrokerList.feature</LogicalName>
+    <EmbeddedResource Include="Overview/Features/AccountList.feature">
+      <LogicalName>SavingsTracker.Tests.Overview.Features.AccountList.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/FormContract.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.FormContract.feature</LogicalName>
@@ -40,14 +40,14 @@
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Brokers/Features/Brokers.feature">
-      <LogicalName>SavingsTracker.Tests.Brokers.Features.Brokers.feature</LogicalName>
+    <EmbeddedResource Include="Accounts/Features/Accounts.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.Accounts.feature</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Brokers/Features/BrokerDetail.feature">
-      <LogicalName>SavingsTracker.Tests.Brokers.Features.BrokerDetail.feature</LogicalName>
+    <EmbeddedResource Include="Accounts/Features/AccountDetail.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountDetail.feature</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Brokers/Features/BrokerScoping.feature">
-      <LogicalName>SavingsTracker.Tests.Brokers.Features.BrokerScoping.feature</LogicalName>
+    <EmbeddedResource Include="Accounts/Features/AccountScoping.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountScoping.feature</LogicalName>
     </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
@@ -62,8 +62,8 @@
     <ProjectReference Include="../../src/SavingsTracker.Web/SavingsTracker.Web.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
-    <ProjectReference Include="../../src/SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
-    <ProjectReference Include="../../src/SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />

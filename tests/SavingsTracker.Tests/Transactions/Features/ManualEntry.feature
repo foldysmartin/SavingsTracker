@@ -1,103 +1,103 @@
 Feature: Manual transaction entry
-  Every transaction kind can be recorded from a broker's page, without JavaScript.
+  Every transaction kind can be recorded from an account's page, without JavaScript.
 
   Scenario: A deposit is stored through the form
-    Given a web broker named "Manual Deposit Broker"
-    When I add a transaction to "Manual Deposit Broker"
+    Given a web account named "Manual Deposit Account"
+    When I add a transaction to "Manual Deposit Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 750.50 |
     Then the page reports "Transaction added."
-    And the web broker "Manual Deposit Broker" has cash 750.50
+    And the web account "Manual Deposit Account" has cash 750.50
 
   Scenario: An invalid ISIN is a field error and stores nothing
-    When I add a transaction to "Manual Invalid Isin Broker"
+    When I add a transaction to "Manual Invalid Isin Account"
       | kind | isin      | date       | quantity | price | amount |
       | Buy  | IE00B77D4 | 2025-09-01 | 5        | 10.00 | 50.00  |
     Then the page reports "ISIN must be 12 characters"
-    And the web broker "Manual Invalid Isin Broker" has cash 0.00
+    And the web account "Manual Invalid Isin Account" has cash 0.00
 
   Scenario: A deposit is stored through the form
-    Given a web broker named "Manual Kinds Broker"
-    When I add a transaction to "Manual Kinds Broker"
+    Given a web account named "Manual Kinds Account"
+    When I add a transaction to "Manual Kinds Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Kinds Broker"
+    When I open the transactions page for "Manual Kinds Account"
     Then the page reports "Deposit"
 
   Scenario: A buy is stored through the form
-    When I add a transaction to "Manual Buy Broker"
+    When I add a transaction to "Manual Buy Account"
       | kind | isin         | date       | quantity | price | amount |
       | Buy  | IE00B77D4428 | 2025-09-01 | 5        | 10.00 | 50.00  |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Buy Broker"
+    When I open the transactions page for "Manual Buy Account"
     Then the page reports "Buy"
 
   Scenario: A sell is stored through the form
-    Given a web broker named "Manual Sell Broker"
-    And the web broker has a buy of ISIN IE00B77D4428 on 2025-09-01 for cost 50.00
-    When I add a transaction to "Manual Sell Broker"
+    Given a web account named "Manual Sell Account"
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-01 for cost 50.00
+    When I add a transaction to "Manual Sell Account"
       | kind | isin         | date       | quantity | price | amount |
       | Sell | IE00B77D4428 | 2025-09-02 | 1        | 12.00 | 12.00  |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Sell Broker"
+    When I open the transactions page for "Manual Sell Account"
     Then the page reports "Sell"
 
   Scenario: A dividend is stored through the form
-    When I add a transaction to "Manual Dividend Broker"
+    When I add a transaction to "Manual Dividend Account"
       | kind     | isin         | date       | quantity | amount |
       | Dividend | IE00B77D4428 | 2025-09-01 | 5        | 12.00  |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Dividend Broker"
+    When I open the transactions page for "Manual Dividend Account"
     Then the page reports "Dividend"
 
   Scenario: A lending interest is stored through the form
-    When I add a transaction to "Manual Lending Broker"
+    When I add a transaction to "Manual Lending Account"
       | kind            | date       | amount |
       | LendingInterest | 2025-09-01 | 1.00   |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Lending Broker"
+    When I open the transactions page for "Manual Lending Account"
     Then the page reports "Lending interest"
 
   Scenario: An interest payment is stored through the form
-    When I add a transaction to "Manual Interest Broker"
+    When I add a transaction to "Manual Interest Account"
       | kind            | date       | amount |
       | InterestPayment | 2025-09-01 | 2.00   |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Interest Broker"
+    When I open the transactions page for "Manual Interest Account"
     Then the page reports "Interest payment"
 
   Scenario: A capital gains tax is stored through the form
-    When I add a transaction to "Manual Tax Broker"
+    When I add a transaction to "Manual Tax Account"
       | kind            | date       | amount |
       | CapitalGainsTax | 2025-09-01 | 3.00   |
     Then the page reports "Transaction added."
-    When I open the transactions page for "Manual Tax Broker"
+    When I open the transactions page for "Manual Tax Account"
     Then the page reports "Capital gains tax"
 
   Scenario: The amount feeds the field its kind uses
-    When I add a transaction to "Manual Amount Broker"
+    When I add a transaction to "Manual Amount Account"
       | kind | isin         | date       | quantity | price  | amount |
       | Buy  | IE00B77D4428 | 2025-09-01 | 2        | 999.00 | 40.00  |
     Then the page reports "Transaction added."
-    And the web broker "Manual Amount Broker" has cash -40.00
+    And the web account "Manual Amount Account" has cash -40.00
 
   Scenario: Adding the same deposit twice shows the duplicate message
-    When I add a transaction to "Manual Duplicate Broker"
+    When I add a transaction to "Manual Duplicate Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
-    And I add a transaction to "Manual Duplicate Broker"
+    And I add a transaction to "Manual Duplicate Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
     Then the page reports "This transaction already exists."
-    When I open the transactions page for "Manual Duplicate Broker"
+    When I open the transactions page for "Manual Duplicate Account"
     Then the page reports "Version 1"
 
-  Scenario: A currency the broker does not hold is refused
-    When I add a transaction to "Manual Currency Broker"
+  Scenario: A currency the account does not hold is refused
+    When I add a transaction to "Manual Currency Account"
       | kind    | date       | amount | currency |
       | Deposit | 2025-09-01 | 100.00 | SEK      |
-    And I add a transaction to "Manual Currency Broker"
+    And I add a transaction to "Manual Currency Account"
       | kind    | date       | amount | currency |
       | Deposit | 2025-09-02 | 100.00 | USD      |
-    Then the page reports "This broker holds a different currency."
+    Then the page reports "This account holds a different currency."

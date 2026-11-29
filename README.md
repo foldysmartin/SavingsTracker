@@ -5,14 +5,14 @@ stores the transactions in SQLite, and shows the resulting position — cash and
 holdings — on its home page.
 
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
-  styled with Tailwind CSS v4. Serves the overview and the import form on `/` and accepts uploads
-  on `POST /import`.
+  styled with Tailwind CSS v4. Serves the account list on `/`, and each account's overview and
+  import form on `/accounts/{name}` with uploads on `POST /accounts/{name}/import`.
 - `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
-- `src/SavingsTracker.Broker.Transactions` — stores transactions and stamps broker versions.
-- `src/SavingsTracker.Broker.Overview` — maintains and reads the position.
+- `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
+- `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
 - `src/SavingsTracker.InMemoryBus` — routes accepted transactions to the overview.
-- `src/SavingsTracker.Avanza.Import` — parses and imports the broker's CSV export.
+- `src/SavingsTracker.Avanza.Import` — parses and imports the Avanza CSV export.
 - `tests/SavingsTracker.Tests` — TickSpec behavior tests.
 - `tests/SavingsTracker.ArchitectureTests` — structural checks over the F# source projects.
 
@@ -46,11 +46,12 @@ The build generates `src/SavingsTracker.Web/wwwroot/css/app.css` from
 dotnet run --project src/SavingsTracker.Web
 ```
 
-The app serves on <http://localhost:5000>. The home page shows the current cash, a table of
-holdings per ISIN (fully exited positions stay listed, greyed out), and a form that imports a
-broker transaction export. The outcome of the last import — how many transactions were stored,
-or the errors with line numbers — is shown above the table. Re-importing the same file stores
-nothing new.
+The app serves on <http://localhost:5000>. The home page lists every account that has activity
+with its cash and security count. An account's page shows its current cash, a table of holdings
+per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
+transaction export. The outcome of the last import — how many transactions were stored, or the
+errors with line numbers — is shown above the table. Re-importing the same file stores nothing
+new.
 
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.

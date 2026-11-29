@@ -4,12 +4,13 @@ open System
 open Giraffe
 open Giraffe.ViewEngine
 open Microsoft.AspNetCore.Http
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Messaging
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
-/// The manual entry form on a broker's page, and the handler that stores what it posts.
+/// The manual entry form on an account's page, and the handler that stores what it posts.
 module ManualEntry =
     /// The kind options, as stored case name and the label a person reads.
     let kindOptions =
@@ -45,7 +46,7 @@ module ManualEntry =
             |> fun nodes -> div [] nodes
 
         form [ _method "post"
-               _action (sprintf "/brokers/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
+               _action (sprintf "/accounts/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
                _class "mt-10 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4" ] [
             h2 [ _class "text-lg font-semibold text-gray-900" ] [ str "Add transaction" ]
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
@@ -104,13 +105,13 @@ module ManualEntry =
             Error Views.Labels.duplicateMessage
         | Error(TransactionError.VersionConflict _) ->
             work.rollback ()
-            Error "The broker changed while saving; try again."
+            Error "The account changed while saving; try again."
         | Error(TransactionError.CurrencyMismatch _) ->
             work.rollback ()
-            Error "This broker holds a different currency."
+            Error "This account holds a different currency."
         | Error(TransactionError.Oversell(isin, owned, shortfall)) ->
             work.rollback ()
-            Error(sprintf "The sell of %s takes %d more shares than the broker holds (%d)." (Isin.value isin) shortfall (Quantity.value owned))
+            Error(sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned))
         | Error(TransactionError.BusFailed(_, HandlerError boxed)) ->
             work.rollback ()
 
@@ -119,5 +120,5 @@ module ManualEntry =
             match boxed with
             | :? OverviewError as overviewError ->
                 match overviewError with
-                | OverviewError.CurrencyMismatch _ -> Error "This broker holds a different currency."
+                | OverviewError.CurrencyMismatch _ -> Error "This account holds a different currency."
             | _ -> Error "The transaction could not be saved."

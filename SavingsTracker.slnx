@@ -1,8 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
-    <Project Path="src/SavingsTracker.Broker.Overview/SavingsTracker.Broker.Overview.fsproj" />
-    <Project Path="src/SavingsTracker.Broker.Transactions/SavingsTracker.Broker.Transactions.fsproj" />
+    <Project Path="src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
+    <Project Path="src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
     <Project Path="src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <Project Path="src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <Project Path="src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />

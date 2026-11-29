@@ -1,9 +1,9 @@
 Feature: Overselling
-  A broker can never hold a negative number of shares: a sell may not take more shares than the
-  broker currently owns, and the whole write is refused when one does.
+  An account can never hold a negative number of shares: a sell may not take more shares than the
+  account currently owns, and the whole write is refused when one does.
 
   Scenario: A sell without a matching buy is refused
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -14,7 +14,7 @@ Feature: Overselling
     And no transactions are stored
 
   Scenario: A sell larger than the position is refused
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -26,7 +26,7 @@ Feature: Overselling
     And no transactions are stored
 
   Scenario: Selling exactly what is owned is allowed
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -38,7 +38,7 @@ Feature: Overselling
     And the security IE00B77D4428 has owned 0, cost 3622.46 and sold 400.00
 
   Scenario: A buy replays against an existing position before a sell
-    Given a fresh broker
+    Given a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN

@@ -6,7 +6,8 @@ open global.Xunit
 open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Avanza.Import
 
 /// The step definitions for every feature. TickSpec resolves steps across the whole assembly,
@@ -16,7 +17,7 @@ type ScenarioSteps() =
     let database = new DatabaseFixture()
     let bus = database.Bus
 
-    // Every scenario gets a broker of its own, so parallel scenarios sharing one database and one
+    // Every scenario gets an account of its own, so parallel scenarios sharing one database and one
     // bus never see each other's rows.
     let mutable accountId =
         AccountId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
@@ -38,7 +39,7 @@ type ScenarioSteps() =
         let _, transactions = database.ReadTransactions accountId
         transactions
 
-    let brokerVersion () =
+    let accountVersion () =
         let current, _ = database.ReadTransactions accountId
         current
 
@@ -88,8 +89,8 @@ type ScenarioSteps() =
 
     // Shared setup
 
-    [<Given("a fresh broker")>]
-    member _.GivenAFreshBroker() =
+    [<Given("a fresh account")>]
+    member _.GivenAFreshAccount() =
         accountId <-
             AccountId.parse (Guid.NewGuid().ToString("N"))
             |> Result.defaultWith (fun reason -> failwith reason)
@@ -448,8 +449,8 @@ type ScenarioSteps() =
         | Some(Error error) -> failwithf "Expected a successful apply but got %A" error
         | None -> failwith "No apply ran. Add a 'When I apply ...' step."
 
-    [<Then("the broker version is (\\d+)")>]
-    member _.ThenTheBrokerVersionIs(expected: int) = Assert.Equal(expected, brokerVersion ())
+    [<Then("the account version is (\\d+)")>]
+    member _.ThenTheAccountVersionIs(expected: int) = Assert.Equal(expected, accountVersion ())
 
     [<Then("the stored transaction list is empty")>]
     member _.ThenTheStoredListIsEmpty() = Assert.Empty(storedTransactions ())

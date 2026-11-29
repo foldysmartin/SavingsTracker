@@ -4,13 +4,14 @@ open System
 open System.IO
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Broker
+open SavingsTracker.Savings
+open SavingsTracker.Accounts
 open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
 
 /// The database and bus every scenario shares. One temporary file per test process; the schema is
 /// committed once at startup and the bus is subscribed once. Scenarios isolate themselves by
-/// using a broker id of their own rather than a database of their own.
+/// using an account id of their own rather than a database of their own.
 module private Shared =
     let path =
         Path.Combine(Path.GetTempPath(), sprintf "savingstracker-shared-%s.db" (Guid.NewGuid().ToString("N")))
@@ -45,7 +46,7 @@ type DatabaseFixture() =
     /// The read surface every scenario reads the overview through.
     member _.ReadDatabase: Query = Connection.readDatabase Shared.connection
 
-    /// Reads the broker's stored transactions through a unit that is rolled back afterwards, so
+    /// Reads the account's stored transactions through a unit that is rolled back afterwards, so
     /// the read leaves nothing open and sees the committed state.
     member _.ReadTransactions(accountId: AccountId) : int * Transaction list =
         let work = Shared.connection.beginTransaction ()
@@ -61,7 +62,7 @@ type DatabaseFixture() =
     member _.CurrentWork =
         match current with
         | Some value -> value
-        | None -> failwith "The scenario has no unit of work. Add a 'Given a fresh broker' step."
+        | None -> failwith "The scenario has no unit of work. Add a 'Given a fresh account' step."
 
     member this.Commit() = this.CurrentWork.commit ()
 
