@@ -69,6 +69,9 @@ type WebFixture() =
         bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
             Overview.update database written.AccountId written.Transactions)
 
+        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
+            Overview.register database created.AccountId created.Currency)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
@@ -90,8 +93,8 @@ type WebFixture() =
         app
 
     let client =
-        let handler = new CookieHandler(application.GetTestServer().CreateHandler())
-        let client = new HttpClient(handler)
+        let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler())
+        let client = new HttpClient(cookieHandler)
         client.BaseAddress <- Uri "http://localhost/"
         client.Timeout <- TimeSpan.FromSeconds 30.0
         client
@@ -193,7 +196,23 @@ type TestHostSteps() =
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
+    let mutable accountCreated = false
+
+    let ensureAccount () =
+        if not accountCreated then
+            let work = web.Connection.beginTransaction ()
+            let send message = web.Bus.send work.Database message
+
+            match Transactions.create send work.Database accountId SEK with
+            | Ok() ->
+                work.commit ()
+                accountCreated <- true
+            | Error error ->
+                work.rollback ()
+                failwithf "The account could not be created: %A" error
+
     let apply (transactions: Transaction list) =
+        ensureAccount ()
         let work = web.Connection.beginTransaction ()
 
         match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database accountId transactions with
@@ -202,8 +221,63 @@ type TestHostSteps() =
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
 
+    [<Given("a savings account named \"([^\"]+)\"")>]
+    member _.GivenASavingsAccountNamed(name: string) =
+        accountId <- accountOf name
+        accountCreated <- false
+        ensureAccount ()
+
+    [<When("I post the CSV file to \"([^\"]+)\"")>]
+    member this.WhenIPostTheCsvFileTo(name: string, text: string) =
+        accountId <- accountOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let token = web.TokenOf page
+        let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
+        web.LastStatus <- postStatus
+
+    [<When("I post an empty file to \"([^\"]+)\"")>]
+    member this.WhenIPostAnEmptyFileTo(name: string) =
+        accountId <- accountOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let token = web.TokenOf page
+        let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
+        let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+        web.LastStatus <- postStatus
+
+    [<When("I add a transaction to the uncreated account \"([^\"]+)\"")>]
+    member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
+        accountId <- accountOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let token = web.TokenOf page
+
+        let supplied =
+            match table.Rows with
+            | [| row |] -> Array.zip table.Header row |> List.ofArray
+            | _ -> failwith "The transaction table must hold exactly one row of values."
+
+        let known = [ "__RequestVerificationToken"; "kind"; "isin"; "date"; "quantity"; "price"; "amount"; "fee"; "tax"; "adrFee"; "currency" ]
+
+        let valueOf key =
+            if key = "__RequestVerificationToken" then
+                token
+            else
+                supplied
+                |> List.tryFind (fun (fieldName, _) -> System.String.Equals(fieldName, key, StringComparison.OrdinalIgnoreCase))
+                |> Option.map snd
+                |> Option.defaultValue ""
+
+        let fields = known |> List.map (fun key -> key, valueOf key)
+        let postStatus, _ = (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
+        web.LastStatus <- postStatus
+
     [<Given("a web account named \"([^\"]+)\"")>]
-    member _.GivenAWebAccount(name: string) = accountId <- accountOf name
+    member _.GivenAWebAccount(name: string) =
+        accountId <- accountOf name
+        accountCreated <- false
+        ensureAccount ()
 
     [<Given("the web account has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.GivenTheWebAccountHasADeposit(amount: string, date: string) =
@@ -285,6 +359,8 @@ type TestHostSteps() =
     [<Given("a web account named \"([^\"]+)\" exists and its page has been opened")>]
     member _.GivenAnAccountPageHasBeenOpened(name: string) =
         accountId <- accountOf name
+        accountCreated <- false
+        ensureAccount ()
         let status, html = (web.Get(sprintf "/accounts/%s" (Uri.EscapeDataString name))).Result
         Assert.Equal(200, status)
         web.LastPage <- html
@@ -368,6 +444,7 @@ type TestHostSteps() =
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
     member private _.AddTransactionInto(name: string, fields: (string * string) list) =
         accountId <- accountOf name
+        ensureAccount ()
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         Assert.Equal(200, status)

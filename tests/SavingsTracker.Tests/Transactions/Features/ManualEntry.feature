@@ -91,7 +91,7 @@ Feature: Manual transaction entry
       | Deposit | 2025-09-01 | 100.00 |
     Then the page reports "This transaction already exists."
     When I open the transactions page for "Manual Duplicate Account"
-    Then the page reports "Version 1"
+    Then the page reports "Version 2"
 
   Scenario: A currency the account does not hold is refused
     When I add a transaction to "Manual Currency Account"

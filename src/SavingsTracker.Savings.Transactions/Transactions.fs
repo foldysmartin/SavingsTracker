@@ -39,6 +39,13 @@ type TransactionError =
     | VersionConflict of expected: int * actual: int
     | CurrencyMismatch of MoneyError
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
+    | UnknownAccount of AccountId
+    | BusFailed of messageType: Type * error: HandlerError
+
+type SavingsAccountCreated = { AccountId: AccountId; Currency: Currency }
+
+type CreateError =
+    | AlreadyExists of AccountId
     | BusFailed of messageType: Type * error: HandlerError
 
 type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list }
@@ -283,7 +290,44 @@ module Transactions =
             ]
         )
 
-    let apply
+    /// The kind marker of the row that brings an account into existence.
+    let private creationKind = "AccountCreated"
+
+    /// Whether the account has a creation row, which is what lets anything else be written to it.
+    let private isCreated (database: Query) (accountId: AccountId) =
+        database.query (
+            "select id from tx_transaction where account_id = @id and kind = @kind",
+            [ "@id", value (accountName accountId); "@kind", value creationKind ]
+        )
+        |> function [] -> false | _ -> true
+
+    let create
+        (send: SavingsAccountCreated -> Result<unit, SendError>)
+        (database: Database)
+        (accountId: AccountId)
+        (currency: Currency)
+        : Result<unit, CreateError> =
+        if isCreated database accountId then
+            Error(CreateError.AlreadyExists accountId)
+        else
+            database.execute (
+                """insert into tx_transaction
+                       (account_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
+                   values (@account, @date, @kind, '', null, null, 0, @currency, null, null, null, 1)""",
+                [
+                    "@account", value (accountName accountId)
+                    "@date", value (Units.dateText (DateOnly.FromDateTime DateTime.Today))
+                    "@kind", value creationKind
+                    "@currency", value (Currency.code currency)
+                ]
+            )
+            |> ignore
+
+            match send { AccountId = accountId; Currency = currency } with
+            | Ok() -> Ok()
+            | Error(HandlerFailed(messageType, error)) -> Error(CreateError.BusFailed(messageType, error))
+
+    let private applyCreated
         (send: TransactionsWritten -> Result<unit, SendError>)
         (database: Database)
         (accountId: AccountId)
@@ -355,17 +399,28 @@ module Transactions =
                 else
                     match send { AccountId = accountId; Transactions = written } with
                     | Ok() -> Ok(List.length written)
-                    | Error(HandlerFailed(messageType, error)) -> Error(BusFailed(messageType, error))
+                    | Error(HandlerFailed(messageType, error)) -> Error(TransactionError.BusFailed(messageType, error))
             else
-                Error(Duplicates rejected)
+                Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
+
+    let apply
+        (send: TransactionsWritten -> Result<unit, SendError>)
+        (database: Database)
+        (accountId: AccountId)
+        (transactions: Transaction list)
+        : Result<int, TransactionError> =
+        if isCreated database accountId then
+            applyCreated send database accountId transactions
+        else
+            Error(TransactionError.UnknownAccount accountId)
 
     let read (database: Query) (accountId: AccountId) : int * Transaction list =
         let rows =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee
-                   from tx_transaction where account_id = @id order by id""",
-                [ "@id", value (accountName accountId) ]
+                   from tx_transaction where account_id = @id and kind <> @creation order by id""",
+                [ "@id", value (accountName accountId); "@creation", value creationKind ]
             )
             |> List.map (fun row ->
                 {

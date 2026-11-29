@@ -19,8 +19,31 @@ module Accounts =
             td [ _class "py-2 pr-4" ] [ str (string (List.length account.Securities)) ]
         ]
 
+    /// The form that creates a savings account by name and currency.
+    let private createForm (token: string) : XmlNode =
+        form [ _method "post"; _action "/savings"
+               _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
+            input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
+            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                span [] [ str "New account" ]
+                input [ _type "text"; _name "name"; _placeholder "Account name"
+                        _class "rounded border border-gray-300 px-2 py-1" ]
+            ]
+            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                span [] [ str "Currency" ]
+                select [ _name "currency"; _class "rounded border border-gray-300 px-2 py-1" ] [
+                    for currency in [ "SEK"; "USD"; "EUR"; "GBP" ] do
+                        option [ _value currency ] [ str currency ]
+                ]
+            ]
+            button [ _type "submit"; _name "kind"; _value "savings"
+                     _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
+                str "Create savings"
+            ]
+        ]
+
     /// Renders the accounts list, with an optional error above the table.
-    let accountsPage (accounts: Broker list) (error: string option) : XmlNode =
+    let accountsPage (token: string) (accounts: Broker list) (error: string option) : XmlNode =
         let table =
             if List.isEmpty accounts then
                 [
@@ -51,5 +74,6 @@ module Accounts =
         Layout.layout "SavingsTracker" (
             [ h1 [ _class "mb-6 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str "SavingsTracker" ] ]
             @ errorLine
+            @ [ createForm token ]
             @ table
         )

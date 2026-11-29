@@ -319,7 +319,7 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     When I import the file again
     Then the import reports 0 inserted
-    And the account version is 2
+    And the account version is 3
     And there are 2 stored transactions
 
   Scenario: An overlapping file inserts only the new groups

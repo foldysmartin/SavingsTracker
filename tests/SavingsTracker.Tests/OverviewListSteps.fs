@@ -23,9 +23,19 @@ type OverviewListSteps() =
 
     let accountList () = Overview.list database.ReadDatabase
 
+    let createAccount (accountId: AccountId) =
+        let work = database.BeginWork ()
+
+        match Transactions.create (fun message -> bus.send work.Database message) work.Database accountId SEK with
+        | Ok() -> database.Commit ()
+        | Error error ->
+            database.Rollback ()
+            failwithf "The account could not be created: %A" error
+
     /// Writes one deposit for the named account and commits it, so the account has activity.
     let applyDeposit (name: string) (amount: string) (date: string) =
         let accountId = AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+        createAccount accountId
         let work = database.BeginWork ()
 
         match Transactions.apply (fun message -> bus.send work.Database message) work.Database accountId [ Deposit(dateOf date, money amount) ] with
@@ -38,7 +48,7 @@ type OverviewListSteps() =
 
     [<Given("an account named \"([^\"]+)\"")>]
     member _.GivenAnAccountNamed(name: string) =
-        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason) |> ignore
+        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason) |> createAccount
 
     [<When("I list the accounts")>]
     member _.WhenIListTheAccounts() = ()

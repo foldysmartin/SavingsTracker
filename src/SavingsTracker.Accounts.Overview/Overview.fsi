@@ -42,6 +42,9 @@ module Overview =
         accountId: AccountId ->
         transactions: Transaction list ->
             Result<unit, OverviewError>
+    /// Registers an account at zero cash in its currency. Subscribed to SavingsAccountCreated, so
+    /// a created account is listed before it has any transaction. Does not commit.
+    val register: database: Database -> accountId: AccountId -> currency: Currency -> Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
     /// handle, including one from Connection.readDatabase, serves it.
     val read: database: Query -> accountId: AccountId -> Broker

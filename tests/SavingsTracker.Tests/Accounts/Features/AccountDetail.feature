@@ -24,7 +24,7 @@ Feature: Account overview
     And the web account has a deposit of 500.00 on 2025-09-01
     And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 100.00
     When I open the transactions page for "Log Account"
-    Then the page reports "Version 2"
+    Then the page reports "Version 3"
     And the page reports "2025-09-01"
     And the page reports "Deposit"
     And the page reports "IE00B77D4428"

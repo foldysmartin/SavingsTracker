@@ -28,6 +28,9 @@ module private Shared =
         bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
             Overview.update writtenTo written.AccountId written.Transactions)
 
+        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
+            Overview.register database created.AccountId created.Currency)
+
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
@@ -42,6 +45,17 @@ type DatabaseFixture() =
     member _.Connection = Shared.connection
 
     member _.Bus = Shared.bus
+
+    /// Creates the account through the module that owns it, in its own committed unit of work.
+    member this.CreateAccount(accountId: AccountId, currency: Currency) =
+        let work = Shared.connection.beginTransaction ()
+        let send message = Shared.bus.send work.Database message
+
+        match Transactions.create send work.Database accountId currency with
+        | Ok() -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The account could not be created: %A" error
 
     /// The read surface every scenario reads the overview through.
     member _.ReadDatabase: Query = Connection.readDatabase Shared.connection

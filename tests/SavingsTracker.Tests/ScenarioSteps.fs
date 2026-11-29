@@ -22,6 +22,8 @@ type ScenarioSteps() =
     let mutable accountId =
         AccountId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
 
+    let mutable accountCreated = false
+
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
@@ -79,8 +81,14 @@ type ScenarioSteps() =
             Buy(isin, DateOnly(2025, 7, day), price, cost, None, quantity)
         | _ -> failwith "The sample transaction could not be built."
 
+    let ensureAccount () =
+        if not accountCreated then
+            database.CreateAccount(accountId, SEK)
+            accountCreated <- true
+
     let applyMany count =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
+        ensureAccount ()
         let work = database.BeginWork ()
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
@@ -95,6 +103,9 @@ type ScenarioSteps() =
             AccountId.parse (Guid.NewGuid().ToString("N"))
             |> Result.defaultWith (fun reason -> failwith reason)
 
+        database.CreateAccount(accountId, SEK)
+        accountCreated <- true
+
     // Import feature
 
     [<Given("the CSV")>]
@@ -102,6 +113,7 @@ type ScenarioSteps() =
 
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
+        ensureAccount ()
         // Import.parse opens, commits and rolls back its own units of work on the connection.
         importOutcome <- Some(Import.parse bus database.Connection accountId csv)
 
@@ -448,6 +460,25 @@ type ScenarioSteps() =
         | Some(Ok written) -> Assert.Equal(count, written)
         | Some(Error error) -> failwithf "Expected a successful apply but got %A" error
         | None -> failwith "No apply ran. Add a 'When I apply ...' step."
+
+    [<Given("an account that was never created")>]
+    member _.GivenAnAccountThatWasNeverCreated() =
+        accountId <-
+            AccountId.parse (Guid.NewGuid().ToString("N"))
+            |> Result.defaultWith (fun reason -> failwith reason)
+        accountCreated <- false
+
+    [<When("I apply a deposit to it")>]
+    member _.WhenIApplyADepositToIt() =
+        let work = database.BeginWork ()
+        applyOutcome <- Some(Transactions.apply (fun _ -> Ok()) work.Database accountId [ Deposit(DateOnly(2025, 9, 1), money "100") ])
+        database.Rollback ()
+
+    [<Then("apply reports an unknown account")>]
+    member _.ThenApplyReportsAnUnknownAccount() =
+        match applyOutcome with
+        | Some(Error(TransactionError.UnknownAccount _)) -> ()
+        | other -> failwithf "Expected an unknown-account failure but got %A" other
 
     [<Then("the account version is (\\d+)")>]
     member _.ThenTheAccountVersionIs(expected: int) = Assert.Equal(expected, accountVersion ())

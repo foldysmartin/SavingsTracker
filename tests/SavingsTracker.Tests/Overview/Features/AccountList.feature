@@ -1,11 +1,10 @@
 Feature: Account list
-  Every account with activity is listed, in account id order. The list spans the whole database,
-  so scenarios assert on the accounts they create rather than on the list's exact contents.
+  Every created account is listed, in account id order.
 
-  Scenario: An account with no activity is not listed
+  Scenario: A created account is listed before it has any transaction
     Given an account named "Overview Empty Account"
     When I list the accounts
-    Then the account list does not hold "Overview Empty Account"
+    Then the account list holds "Overview Empty Account"
 
   Scenario: One account appears after a deposit
     Given an account named "Overview One Account" with a deposit of 500.00 on 2025-09-01

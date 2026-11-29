@@ -244,6 +244,20 @@ module Overview =
                     Dividends = moneyOfMinor (Row.integer "dividends" row) currency
                 })
 
+    let register
+        (database: Database)
+        (accountId: AccountId)
+        (currency: Currency)
+        : Result<unit, OverviewError> =
+        database.execute (
+            """insert into ov_cash (account_id, amount, currency) values (@id, 0, @currency)
+               on conflict (account_id) do nothing""",
+            [ "@id", boxed (accountName accountId); "@currency", boxed (Currency.code currency) ]
+        )
+        |> ignore
+
+        Ok()
+
     let read (database: Query) (accountId: AccountId) : Broker =
         let name = accountName accountId
         { Broker = accountId; Cash = cashOf database name; Securities = securitiesOf database name }

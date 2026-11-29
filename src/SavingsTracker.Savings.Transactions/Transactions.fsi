@@ -45,6 +45,23 @@ type TransactionError =
     /// held at that point, and how many more were sold than owned, so no position can go below
     /// zero.
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
+    /// The account has no creation row, so nothing may be written to it.
+    | UnknownAccount of AccountId
+    | BusFailed of messageType: Type * error: HandlerError
+
+/// Sent when a savings account is created.
+type SavingsAccountCreated =
+    {
+        /// The account that was created.
+        AccountId: AccountId
+        /// The currency the account is fixed to.
+        Currency: Currency
+    }
+
+/// The ways creating a savings account can fail.
+type CreateError =
+    /// The account already has a creation row.
+    | AlreadyExists of AccountId
     | BusFailed of messageType: Type * error: HandlerError
 
 /// The message sent when transactions were written.
@@ -59,15 +76,24 @@ type TransactionsWritten =
 module Transactions =
     /// The SQL that creates the tx_ tables and indexes when absent. Idempotent.
     val schemaScript: string
+    /// Stores a savings account's creation row and sends SavingsAccountCreated. The row occupies
+    /// version 1 and is hidden from read. Does not commit; the caller owns the unit of work.
+    val create:
+        send: (SavingsAccountCreated -> Result<unit, SendError>) ->
+        database: Database ->
+        accountId: AccountId ->
+        currency: Currency ->
+            Result<unit, CreateError>
     /// Inserts each transaction, stamping it with a fresh account version and sending the
-    /// TransactionsWritten message with the transactions that were written. Does not commit; the
-    /// caller owns the database transaction.
+    /// TransactionsWritten message with the transactions that were written. UnknownAccount when
+    /// create has never run for the id. Does not commit; the caller owns the database transaction.
     val apply:
         send: (TransactionsWritten -> Result<unit, SendError>) ->
         database: Database ->
         accountId: AccountId ->
         transactions: Transaction list ->
             Result<int, TransactionError>
-    /// Reads the account's current version and its transactions in insertion order. Read-only: any
-    /// Query handle, including one from Connection.readDatabase, serves it.
+    /// Reads the account's current version and its transactions in insertion order, excluding the
+    /// creation row. Read-only: any Query handle, including one from Connection.readDatabase,
+    /// serves it.
     val read: database: Query -> accountId: AccountId -> int * Transaction list

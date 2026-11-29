@@ -100,6 +100,9 @@ module ManualEntry =
         | Ok written ->
             work.commit ()
             Ok written
+        | Error(TransactionError.UnknownAccount _) ->
+            work.rollback ()
+            Error "The account has not been created."
         | Error(TransactionError.Duplicates _) ->
             work.rollback ()
             Error Views.Labels.duplicateMessage

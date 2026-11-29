@@ -34,6 +34,9 @@
     <EmbeddedResource Include="Overview/Features/AccountList.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.AccountList.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Savings/Features/SavingsCreation.feature">
+      <LogicalName>SavingsTracker.Tests.Savings.Features.SavingsCreation.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/FormContract.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.FormContract.feature</LogicalName>
     </EmbeddedResource>

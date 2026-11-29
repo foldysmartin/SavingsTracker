@@ -533,6 +533,8 @@ module Import =
         | TransactionError.VersionConflict(expected, actual) -> [ VersionConflict(expected, actual) ]
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
         | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
+        | TransactionError.UnknownAccount accountId ->
+            [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
         | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a

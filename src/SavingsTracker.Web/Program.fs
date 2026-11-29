@@ -20,6 +20,18 @@ let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     | true, (:? string as token) -> token
     | _ -> ""
 
+/// A plain 404 that writes no body. Giraffe's RequestErrors.NOT_FOUND negotiates a response,
+/// which needs AddGiraffe and so fails in a host that only registers the services this app uses.
+let private notFound: HttpHandler =
+    fun (_: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        ctx.Response.StatusCode <- 404
+        System.Threading.Tasks.Task.FromResult(Some ctx)
+
+/// Whether the account has ever been created, which every write path requires.
+let private accountExists (database: AppDatabase) (accountId: AccountId) =
+    Overview.list (Connection.readDatabase database.Connection)
+    |> List.exists (fun account -> account.Broker = accountId)
+
 /// Renders an account's overview, with an optional banner above it.
 let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
     let database = ctx.GetService<AppDatabase>()
@@ -33,9 +45,14 @@ let importHandler: string -> HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
             match AccountId.parse rawName with
-            | Error _ -> return! RequestErrors.NOT_FOUND "Account not found" next ctx
+            | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
+
+                if not (accountExists database target) then
+                    return! notFound next ctx
+                else
+
                 let! form = ctx.Request.ReadFormAsync()
 
                 let outcome =
@@ -43,11 +60,7 @@ let importHandler: string -> HttpHandler =
                     | Error errors -> Error errors
                     | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
 
-                let accountExists =
-                    Overview.list (Connection.readDatabase database.Connection)
-                    |> List.exists (fun account -> account.Broker = target)
-
-                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome accountExists outcome)) []) next ctx
+                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) []) next ctx
         }
 
 /// Shows one account's overview. A name that cannot be parsed is a missing page.
@@ -55,15 +68,64 @@ let accountPageHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
-        | Error _ -> RequestErrors.NOT_FOUND "Account not found" next ctx
+        | Error _ -> notFound next ctx
         | Ok opened -> htmlView (renderPage ctx opened None []) next ctx
+
+/// The kind a creation form posts, or savings when the form carries none.
+type private AccountKind =
+    | Savings
+
+/// Creates an account from the posted name and currency, then renders its page or the list.
+let private createAccountHandler: HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            let database = ctx.GetService<AppDatabase>()
+            let! form = ctx.Request.ReadFormAsync()
+
+            let text (name: string) =
+                match form.TryGetValue name with
+                | true, values when values.Count > 0 -> string values.[0]
+                | _ -> ""
+
+            let listed (error: string option) =
+                let accounts = Overview.list (Connection.readDatabase database.Connection)
+                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts error) next ctx
+
+            match AccountId.parse (text "name") with
+            | Error reason -> return! listed (Some reason)
+            | Ok accountId ->
+                match Currency.parse (text "currency") with
+                | Error reason -> return! listed (Some reason)
+                | Ok currency ->
+                    let work = database.Connection.beginTransaction ()
+
+                    let outcome =
+                        match Transactions.create (fun message -> database.Bus.send work.Database message) work.Database accountId currency with
+                        | Ok() ->
+                            work.commit ()
+                            Ok()
+                        | Error error ->
+                            work.rollback ()
+                            Error error
+
+                    match outcome with
+                    | Ok() ->
+                        let target = accountId
+                        let overview = Overview.read (Connection.readDatabase database.Connection) target
+                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) []
+                        return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
+                    | Error(CreateError.AlreadyExists _) ->
+                        return! listed (Some "An account with that name already exists.")
+                    | Error(CreateError.BusFailed _) ->
+                        return! listed (Some "The account could not be created.")
+        }
 
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =
     fun next ctx ->
         let database = ctx.GetService<AppDatabase>()
         let accounts = Overview.list (Connection.readDatabase database.Connection)
-        htmlView (Views.Accounts.accountsPage accounts None) next ctx
+        htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None) next ctx
 
 /// The route that addresses one account by the name in its single path segment.
 let private accountRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
@@ -76,9 +138,13 @@ let manualEntryHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
             match AccountId.parse rawName with
-            | Error _ -> return! RequestErrors.NOT_FOUND "Account not found" next ctx
+            | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
+
+                if not (accountExists database target) then
+                    return! notFound next ctx
+                else
 
                 match! ctx.TryBindFormAsync<Api.TransactionForm>() with
                 | Error reason ->
@@ -100,7 +166,7 @@ let manualEntryHandler (rawName: string) : HttpHandler =
 let transactionsHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
-        | Error _ -> RequestErrors.NOT_FOUND "Account not found" next ctx
+        | Error _ -> notFound next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
             let version, transactions = SavingsTracker.Savings.Transactions.read (Connection.readDatabase database.Connection) target
@@ -112,8 +178,9 @@ let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpH
 /// The application's Giraffe pipeline. Public so the test project can host it in process.
 let webApp: HttpHandler =
     choose [
-        route "/" >=> accountsHandler
+        route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
         
+        POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler
         GET >=> routef transactionsRoute transactionsHandler
         GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
         POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
@@ -196,6 +263,9 @@ let private openDatabase (path: string) =
 
     bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
         Overview.update database written.AccountId written.Transactions)
+
+    bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
+        Overview.register database created.AccountId created.Currency)
 
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore
