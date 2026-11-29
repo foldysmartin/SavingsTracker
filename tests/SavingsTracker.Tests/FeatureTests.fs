@@ -83,6 +83,14 @@ module FeatureTests =
         member _.``Account detail scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type CurrentAccountFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Accounts.Features.CurrentAccount.feature"
+
+        [<Theory; MemberData(nameof CurrentAccountFeature.Scenarios)>]
+        member _.``Current account scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type AccountScopingFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Accounts.Features.AccountScoping.feature"

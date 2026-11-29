@@ -292,6 +292,31 @@ module Overview =
         : Result<unit, OverviewError> =
         registerAs AccountKind.SavingsKind database accountId currency
 
+    let registerCurrentAccount
+        (database: Database)
+        (accountId: AccountId)
+        (currency: Currency)
+        : Result<unit, OverviewError> =
+        registerAs AccountKind.CurrentKind database accountId currency
+
+    let updateCurrent
+        (database: Database)
+        (update: SavingsTracker.Accounts.CashUpdate)
+        : Result<unit, OverviewError> =
+        database.execute (
+            """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, @amount, @currency)
+               on conflict (account_id) do update set amount = @amount""",
+            [
+                "@id", boxed (accountName update.AccountId)
+                "@kind", boxed AccountKind.CurrentKind.Text
+                "@amount", boxed (int (Money.value update.Cash * 100m))
+                "@currency", boxed (Currency.code (Money.currency update.Cash))
+            ]
+        )
+        |> ignore
+
+        Ok()
+
     /// Builds the account the stored row names, or None when no cash row exists.
     let private readRow (database: Query) (row: Row) : Account option =
         match AccountId.parse (Row.text "account_id" row) with

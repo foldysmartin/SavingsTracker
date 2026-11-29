@@ -6,6 +6,7 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+module CurrentModule = SavingsTracker.Accounts.Current
 open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
 
@@ -31,9 +32,16 @@ module private Shared =
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
+        bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, OverviewError> (fun database created ->
+            Overview.registerCurrentAccount database created.AccountId created.Currency)
+
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
+            Overview.updateCurrent database update)
+
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
+        work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.commit ()
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 

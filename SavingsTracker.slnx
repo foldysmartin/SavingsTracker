@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
+    <Project Path="src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <Project Path="src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <Project Path="src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
     <Project Path="src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />

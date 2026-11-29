@@ -11,6 +11,8 @@ holdings — on its home page.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
+- `src/SavingsTracker.Accounts.Current` — stores the cash a current account holds.
+- `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Serves the rates table at `/rates`, with an
   on-demand refresh on `POST /rates/refresh` and a daily refresh in the background.

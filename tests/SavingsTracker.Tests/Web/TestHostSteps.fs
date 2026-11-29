@@ -21,6 +21,7 @@ open SavingsTracker.Persistence
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+module CurrentModule = SavingsTracker.Accounts.Current
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
@@ -97,10 +98,17 @@ type WebFixture() =
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
+        bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, OverviewError> (fun database created ->
+            Overview.registerCurrentAccount database created.AccountId created.Currency)
+
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
+            Overview.updateCurrent database update)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
+        work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.commit ()
 
         opened, bus
@@ -272,6 +280,39 @@ type TestHostSteps() =
         | Error error ->
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
+
+    /// Posts the accounts list's create form to path and returns the response status.
+    [<When("I create a savings account named \"([^\"]+)\"")>]
+    member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
+
+    member private this.CreateAccountAt(path: string, name: string, currency: string) =
+        let _, page = (web.Get "/").Result
+        let token = web.TokenOf page
+        let fields = [ "__RequestVerificationToken", token; "name", name; "currency", currency ]
+        let status, html = (web.PostForm(path, fields)).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    [<When("I create a current account named \"([^\"]+)\"")>]
+    member this.WhenICreateACurrentAccount(name: string) = this.CreateAccountAt("/current", name, "SEK")
+
+    [<Given("a current account named \"([^\"]+)\"")>]
+    member this.GivenACurrentAccountNamed(name: string) =
+        accountId <- accountOf name
+        this.CreateAccountAt("/current", name, "SEK")
+
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
+    member _.WhenISetTheCashOf(name: string, amount: string) =
+        let slug = Uri.EscapeDataString name
+        let _, page = (web.Get "/").Result
+        let token = web.TokenOf page
+        let fields = [ "__RequestVerificationToken", token; "amount", amount ]
+        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" slug, fields)).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    [<Given("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
+    member this.GivenISetTheCashOf(name: string, amount: string) = this.WhenISetTheCashOf(name, amount)
 
     [<Given("a savings account named \"([^\"]+)\"")>]
     member _.GivenASavingsAccountNamed(name: string) =

@@ -48,7 +48,7 @@ module Accounts =
 
     /// The form that creates a savings account by name and currency.
     let private createForm (token: string) : XmlNode =
-        form [ _method "post"; _action "/savings"
+        form [ _method "post"; _action "/current"
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
@@ -63,9 +63,13 @@ module Accounts =
                         option [ _value currency ] [ str currency ]
                 ]
             ]
-            button [ _type "submit"; _name "kind"; _value "savings"
+            button [ _type "submit"; _formaction "/savings"
                      _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
                 str "Create savings"
+            ]
+            button [ _type "submit"; _formaction "/current"
+                     _class "rounded border border-gray-900 px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-100" ] [
+                str "Create current"
             ]
         ]
 

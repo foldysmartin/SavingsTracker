@@ -92,12 +92,13 @@ let accountPageHandler: string -> HttpHandler =
             else
                 notFound next ctx
 
-/// The kind a creation form posts, or savings when the form carries none.
+/// The kind a creation form posts, chosen by the route it submits to.
 type private AccountKind =
-    | Savings
+    | SavingsAccount
+    | CurrentAccountKind
 
 /// Creates an account from the posted name and currency, then renders its page or the list.
-let private createAccountHandler: HttpHandler =
+let private createAccountHandler (kind: AccountKind) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
             let database = ctx.GetService<AppDatabase>()
@@ -120,17 +121,24 @@ let private createAccountHandler: HttpHandler =
                 | Ok currency ->
                     let work = database.Connection.beginTransaction ()
 
+                    let send message = database.Bus.send work.Database message
+
                     let outcome =
-                        match Transactions.create (fun message -> database.Bus.send work.Database message) work.Database accountId currency with
-                        | Ok() ->
-                            work.commit ()
-                            Ok()
-                        | Error error ->
-                            work.rollback ()
-                            Error error
+                        match kind with
+                        | SavingsAccount ->
+                            match Transactions.create send work.Database accountId currency with
+                            | Ok() -> Ok()
+                            | Error(SavingsTracker.Savings.CreateError.AlreadyExists _) -> Error "exists"
+                            | Error(SavingsTracker.Savings.CreateError.BusFailed _) -> Error "failed"
+                        | CurrentAccountKind ->
+                            match Current.create send work.Database accountId currency with
+                            | Ok() -> Ok()
+                            | Error(SavingsTracker.Accounts.CreateError.AlreadyExists _) -> Error "exists"
+                            | Error(SavingsTracker.Accounts.CreateError.BusFailed _) -> Error "failed"
 
                     match outcome with
                     | Ok() ->
+                        work.commit ()
                         let target = accountId
                         let overview =
                             Overview.read (Connection.readDatabase database.Connection) target
@@ -138,9 +146,11 @@ let private createAccountHandler: HttpHandler =
 
                         let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None None
                         return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
-                    | Error(CreateError.AlreadyExists _) ->
+                    | Error "exists" ->
+                        work.rollback ()
                         return! listed (Some "An account with that name already exists.")
-                    | Error(CreateError.BusFailed _) ->
+                    | Error _ ->
+                        work.rollback ()
                         return! listed (Some "The account could not be created.")
         }
 
@@ -250,6 +260,50 @@ let transactionsHandler (rawName: string) : HttpHandler =
             else
                 notFound next ctx
 
+/// The route that sets one current account's cash.
+let private cashRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/cash"
+
+/// Sets one current account's cash in one unit of work and re-renders its page.
+let cashHandler (rawName: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            match AccountId.parse rawName with
+            | Error _ -> return! notFound next ctx
+            | Ok target ->
+                let database = ctx.GetService<AppDatabase>()
+
+                if not (accountExists database target) then
+                    return! notFound next ctx
+                else
+
+                let! form = ctx.Request.ReadFormAsync()
+
+                let posted =
+                    match form.TryGetValue "amount" with
+                    | true, values when values.Count > 0 -> string values.[0]
+                    | _ -> ""
+
+                match Decimal.TryParse(posted, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture) with
+                | false, _ ->
+                    return! htmlView (renderPage ctx target (Some(Views.Banner.success "Enter an amount.")) [ "amount", "Enter an amount." ] None) next ctx
+                | true, amount ->
+                    let work = database.Connection.beginTransaction ()
+
+                    let outcome =
+                        Current.updateCashAccount (fun message -> database.Bus.send work.Database message) work.Database target amount
+
+                    match outcome with
+                    | Ok() ->
+                        work.commit ()
+                        return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
+                    | Error(CashError.UnknownAccount _) ->
+                        work.rollback ()
+                        return! notFound next ctx
+                    | Error(CashError.BusFailed _) ->
+                        work.rollback ()
+                        return! htmlView (renderPage ctx target (Some(Views.Banner.success "The transaction could not be saved.")) [] None) next ctx
+        }
+
 /// The route that imports an export into one account.
 let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/import"
 
@@ -258,7 +312,9 @@ let webApp: HttpHandler =
     choose [
         route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
 
-        POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler
+        POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
+        POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
+        POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
 
         GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
         POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
@@ -348,10 +404,17 @@ let private openDatabase (path: string) =
     bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
         Overview.registerSavingsAccount database created.AccountId created.Currency)
 
+    bus.subscribe<CurrentAccountCreated, OverviewError> (fun database created ->
+        Overview.registerCurrentAccount database created.AccountId created.Currency)
+
+    bus.subscribe<CashUpdate, OverviewError> (fun database update ->
+        Overview.updateCurrent database update)
+
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore
     work.Database.execute (Overview.schemaScript, []) |> ignore
     work.Database.execute (Rates.schemaScript, []) |> ignore
+    work.Database.execute (Current.schemaScript, []) |> ignore
     work.commit ()
 
     AppDatabase(connection, bus)

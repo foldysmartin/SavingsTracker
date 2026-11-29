@@ -93,6 +93,25 @@ module Account =
             ]
         ]
 
+    /// The form that sets a current account's cash. The currency is fixed at creation, so it is
+    /// shown as text rather than posted.
+    let cashForm (token: string) (accountId: AccountId) (currency: Currency) : XmlNode =
+        form [ _method "post"
+               _action (sprintf "/accounts/%s/cash" (System.Uri.EscapeDataString(AccountId.value accountId)))
+               _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
+            csrfField token
+            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                span [] [ str "Cash" ]
+                input [ _type "text"; _name "amount"; _placeholder "0.00"
+                        _class "rounded border border-gray-300 px-2 py-1" ]
+            ]
+            span [ _class "text-sm text-gray-700" ] [ str (Currency.code currency) ]
+            button [ _type "submit"
+                     _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
+                str "Set cash"
+            ]
+        ]
+
     /// Renders an account's overview: heading and tabs, any banner, the import form, the cash line
     /// and the securities.
     let accountPage (token: string) (account: Account) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
@@ -109,7 +128,6 @@ module Account =
             Layout.layout (AccountId.value current.AccountId) (
                 [ header current.AccountId; tabBar current.AccountId "Overview" ]
                 @ (banner |> Option.toList)
-                @ [ cashLine current.Cash ]
-                @ [ entryForm ]
+                @ [ cashLine current.Cash; cashForm token current.AccountId (Money.currency current.Cash) ]
             )
 

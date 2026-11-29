@@ -64,6 +64,19 @@ module Overview =
         accountId: AccountId ->
         currency: Currency ->
             Result<unit, OverviewError>
+    /// Registers a current account at zero cash in its currency. Subscribed to
+    /// CurrentAccountCreated. Does not commit.
+    val registerCurrentAccount:
+        database: Database ->
+        accountId: AccountId ->
+        currency: Currency ->
+            Result<unit, OverviewError>
+    /// Mirrors the cash a CashUpdate carried into the overview. Subscribed to CashUpdate. Does not
+    /// commit.
+    val updateCurrent:
+        database: Database ->
+        update: SavingsTracker.Accounts.CashUpdate ->
+            Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
     /// handle, including one from Connection.readDatabase, serves it. None when the account was
     /// never created.

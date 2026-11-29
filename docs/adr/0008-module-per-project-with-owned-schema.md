@@ -23,10 +23,13 @@ them is fixed:
 
 ```
 Shared ← Persistence ← Messaging ← Savings.Transactions
+                     ← Messaging ← Accounts.Current
+                     ← Messaging ← Rates
                      ← Messaging ← Avanza.Import
                      ← Messaging ← InMemoryBus
-Accounts.Overview ← Shared, Persistence, Savings.Transactions
-Web  → InMemoryBus, Messaging, Persistence, Avanza.Import
+Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current
+Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Accounts.Overview,
+       Accounts.Current
 ```
 
 - `Messaging` is the bus contract and nothing else: `MessageBus`, `SendError`, `HandlerError`.
@@ -38,6 +41,8 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import
 - `Avanza.Import` takes a `MessageBus` and publishes what it wrote; it does not reference
   `InMemoryBus`. `Savings.Transactions` takes the curried `send`, so a handler failure surfaces
   as `TransactionError.BusFailed` and the import rolls its unit of work back.
+- `Accounts.Overview` references `Accounts.Current` to subscribe to `CurrentAccountCreated` and
+  `CashUpdate`; record types stay in the module that owns them rather than in `Shared`.
 - `Accounts.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
   updates through `Database`, returning its own error type; the composition root adapts that
   to a handler result.

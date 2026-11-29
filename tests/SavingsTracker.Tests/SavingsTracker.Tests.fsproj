@@ -50,6 +50,9 @@
     <EmbeddedResource Include="Accounts/Features/AccountDetail.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountDetail.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Accounts/Features/CurrentAccount.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.CurrentAccount.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/AccountScoping.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountScoping.feature</LogicalName>
     </EmbeddedResource>
@@ -71,6 +74,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
