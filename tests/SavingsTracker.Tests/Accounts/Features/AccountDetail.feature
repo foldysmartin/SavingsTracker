@@ -1,11 +1,9 @@
 Feature: Account overview
   Each account's page shows its own position and links to its transaction log.
 
-  Scenario: An unknown account renders an empty overview
+  Scenario: An account that was never created is a missing page
     When I open the account page for "Ghost Account"
-    Then the page reports "Ghost Account"
-    And the page reports "0.00 SEK"
-    And the page reports "No securities yet."
+    Then the response is 404
 
   Scenario: A known account shows its position and its tabs
     Given a web account named "Northwind Trading"
@@ -30,6 +28,6 @@ Feature: Account overview
     And the page reports "IE00B77D4428"
     And the page reports "Buy"
 
-  Scenario: The log of an unknown account is empty
+  Scenario: The log of an account that was never created is a missing page
     When I open the transactions page for "Ghost Log Account"
-    Then the page reports "No transactions yet."
+    Then the response is 404

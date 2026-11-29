@@ -37,6 +37,13 @@ type ScenarioSteps() =
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
+    /// The scenario's account as the overview reports it, failing when it was never created.
+    let overviewOf accountId =
+        match Overview.read database.ReadDatabase accountId with
+        | Some(Account.Savings savings) -> savings
+        | Some(Account.Current _) -> failwith "Expected a savings account but the overview reports a current one."
+        | None -> failwith "The account was never created."
+
     let storedTransactions () =
         let _, transactions = database.ReadTransactions accountId
         transactions
@@ -128,12 +135,9 @@ type ScenarioSteps() =
     [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
     member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
         let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase accountId
+        let overview = overviewOf accountId
 
-        match
-            overview.Securities
-            |> List.tryFind (fun security -> Isin.value security.Isin = isin)
-        with
+        match overview.Securities |> List.tryFind (fun security -> Isin.value security.Isin = isin) with
         | Some security -> Assert.Equal(expected, Money.value security.Dividends)
         | None -> failwithf "The overview has no security %s. Stored: %A" isin overview.Securities
 
@@ -141,12 +145,9 @@ type ScenarioSteps() =
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)
         let expectedSold = Decimal.Parse(sold, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase accountId
+        let overview = overviewOf accountId
 
-        match
-            overview.Securities
-            |> List.tryFind (fun security -> Isin.value security.Isin = isin)
-        with
+        match overview.Securities |> List.tryFind (fun security -> Isin.value security.Isin = isin) with
         | Some security ->
             Assert.Equal(owned, Quantity.value security.Owned)
             Assert.Equal(expectedCost, Money.value security.TotalCost)
@@ -156,13 +157,11 @@ type ScenarioSteps() =
     [<Then("the overview cash is ([-\\d.]+)")>]
     member _.ThenTheOverviewCashIs(amount: string) =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase accountId
-        Assert.Equal(expected, Money.value overview.Cash)
+        Assert.Equal(expected, Money.value (overviewOf accountId).Cash)
 
     [<Then("the overview has no securities")>]
     member _.ThenTheOverviewHasNoSecurities() =
-        let overview = Overview.read database.ReadDatabase accountId
-        Assert.Empty overview.Securities
+        Assert.Empty (overviewOf accountId).Securities
 
     [<Then("there are (\\d+) stored transactions")>]
     member _.ThenThereAreStoredTransactions(count: int) =

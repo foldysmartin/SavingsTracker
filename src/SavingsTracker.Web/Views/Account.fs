@@ -95,12 +95,21 @@ module Account =
 
     /// Renders an account's overview: heading and tabs, any banner, the import form, the cash line
     /// and the securities.
-    let accountPage (token: string) (account: Broker) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
-        Layout.layout (AccountId.value account.Broker) (
-            [ header account.Broker; tabBar account.Broker "Overview" ]
-            @ (banner |> Option.toList)
-            @ [ importForm token account.Broker; cashLine account.Cash ]
-            @ securitiesTable account.Securities
-            @ [ entryForm ]
-        )
+    let accountPage (token: string) (account: Account) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
+        match account with
+        | Account.Savings savings ->
+            Layout.layout (AccountId.value savings.AccountId) (
+                [ header savings.AccountId; tabBar savings.AccountId "Overview" ]
+                @ (banner |> Option.toList)
+                @ [ importForm token savings.AccountId; cashLine savings.Cash ]
+                @ securitiesTable savings.Securities
+                @ [ entryForm ]
+            )
+        | Account.Current current ->
+            Layout.layout (AccountId.value current.AccountId) (
+                [ header current.AccountId; tabBar current.AccountId "Overview" ]
+                @ (banner |> Option.toList)
+                @ [ cashLine current.Cash ]
+                @ [ entryForm ]
+            )
 

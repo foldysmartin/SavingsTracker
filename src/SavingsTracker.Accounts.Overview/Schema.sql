@@ -1,7 +1,9 @@
+-- kind is 'savings' or 'current' and is written only by this module's register methods.
 create table if not exists ov_cash (
-    account_id text primary key,
-    amount    integer not null,
-    currency  text    not null
+    account_id text    primary key,
+    kind       text    not null,
+    amount     integer not null,
+    currency   text    not null
 );
 
 create table if not exists ov_security (

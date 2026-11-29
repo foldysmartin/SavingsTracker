@@ -16,12 +16,32 @@ type Security =
         Dividends: Money
     }
 
-type Broker =
+type SavingsAccount =
     {
-        Broker: AccountId
+        AccountId: AccountId
         Cash: Money
         Securities: Security list
     }
+
+type CurrentAccount =
+    {
+        AccountId: AccountId
+        Cash: Money
+    }
+
+type Account =
+    | Current of CurrentAccount
+    | Savings of SavingsAccount
+
+/// The kind a stored account row carries. Internal: nothing outside the module reads it.
+type internal AccountKind =
+    | SavingsKind
+    | CurrentKind
+
+    member this.Text =
+        match this with
+        | SavingsKind -> "savings"
+        | CurrentKind -> "current"
 
 type OverviewError = CurrencyMismatch of MoneyError
 
@@ -143,7 +163,7 @@ module Overview =
                 )
                 |> ignore)
 
-    let update
+    let updateSavings
         (database: Database)
         (accountId: AccountId)
         (transactions: Transaction list)
@@ -184,10 +204,11 @@ module Overview =
             let total = storedAmount + int (delta * 100m)
 
             database.execute (
-                """insert into ov_cash (account_id, amount, currency) values (@id, @amount, @currency)
+                """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, @amount, @currency)
                    on conflict (account_id) do update set amount = @amount""",
                 [
                     "@id", boxed name
+                    "@kind", boxed AccountKind.SavingsKind.Text
                     "@amount", boxed total
                     "@currency", boxed (Currency.code currentCurrency)
                 ]
@@ -244,31 +265,56 @@ module Overview =
                     Dividends = moneyOfMinor (Row.integer "dividends" row) currency
                 })
 
-    let register
-        (database: Database)
-        (accountId: AccountId)
-        (currency: Currency)
-        : Result<unit, OverviewError> =
+    /// Reads the kind a stored account row carries, defaulting to savings when absent.
+    let private kindOf (row: Row) =
+        match Row.text "kind" row with
+        | "current" -> AccountKind.CurrentKind
+        | _ -> AccountKind.SavingsKind
+
+    let private registerAs (kind: AccountKind) (database: Database) (accountId: AccountId) (currency: Currency) : Result<unit, OverviewError> =
         database.execute (
-            """insert into ov_cash (account_id, amount, currency) values (@id, 0, @currency)
-               on conflict (account_id) do nothing""",
-            [ "@id", boxed (accountName accountId); "@currency", boxed (Currency.code currency) ]
+            """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, 0, @currency)
+               on conflict (account_id) do update set kind = @kind""",
+            [
+                "@id", boxed (accountName accountId)
+                "@kind", boxed kind.Text
+                "@currency", boxed (Currency.code currency)
+            ]
         )
         |> ignore
 
         Ok()
 
-    let read (database: Query) (accountId: AccountId) : Broker =
+    let registerSavingsAccount
+        (database: Database)
+        (accountId: AccountId)
+        (currency: Currency)
+        : Result<unit, OverviewError> =
+        registerAs AccountKind.SavingsKind database accountId currency
+
+    /// Builds the account the stored row names, or None when no cash row exists.
+    let private readRow (database: Query) (row: Row) : Account option =
+        match AccountId.parse (Row.text "account_id" row) with
+        | Error _ -> None
+        | Ok accountId ->
+            let name = accountName accountId
+            let cash = cashOf database name
+
+            match kindOf row with
+            | AccountKind.CurrentKind -> Some(Account.Current { AccountId = accountId; Cash = cash })
+            | AccountKind.SavingsKind ->
+                Some(Account.Savings { AccountId = accountId; Cash = cash; Securities = securitiesOf database name })
+
+    let read (database: Query) (accountId: AccountId) : Account option =
         let name = accountName accountId
-        { Broker = accountId; Cash = cashOf database name; Securities = securitiesOf database name }
+
+        database.query ("select account_id, kind from ov_cash where account_id = @id", [ "@id", boxed name ])
+        |> List.tryHead
+        |> Option.bind (readRow database)
 
     /// Lists the accounts that have activity. Every row is read by the account_id text it stores and
     /// reported under that text's normalized form, so a row written under a non-canonical spelling
     /// is reported as the account it names rather than as a second account.
-    let list (database: Query) : Broker list =
-        database.query ("select distinct account_id from ov_cash order by account_id", [])
-        |> List.choose (fun row ->
-            match AccountId.parse (Row.text "account_id" row) with
-            | Ok accountId -> Some(read database accountId)
-            | Error _ -> None)
-        |> List.distinctBy (fun account -> account.Broker)
+    let list (database: Query) : Account list =
+        database.query ("select distinct account_id, kind from ov_cash order by account_id", [])
+        |> List.choose (readRow database)

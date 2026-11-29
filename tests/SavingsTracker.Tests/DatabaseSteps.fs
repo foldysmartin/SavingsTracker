@@ -26,10 +26,10 @@ module private Shared =
 
     do
         bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
-            Overview.update writtenTo written.AccountId written.Transactions)
+            Overview.updateSavings writtenTo written.AccountId written.Transactions)
 
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.register database created.AccountId created.Currency)
+            Overview.registerSavingsAccount database created.AccountId created.Currency)
 
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore

@@ -19,16 +19,30 @@ type Security =
         Dividends: Money
     }
 
-/// An account's current position: cash plus its securities.
-type Broker =
+/// A savings account's current position: cash derived from its transactions, plus its securities.
+type SavingsAccount =
     {
         /// The account the overview belongs to.
-        Broker: AccountId
-        /// Cash held with the account.
+        AccountId: AccountId
+        /// Cash held with the account, derived from its transactions.
         Cash: Money
         /// Every security the account has traded, including fully exited ones.
         Securities: Security list
     }
+
+/// A current account's position: the cash the user last set.
+type CurrentAccount =
+    {
+        /// The account the overview belongs to.
+        AccountId: AccountId
+        /// Cash held with the account.
+        Cash: Money
+    }
+
+/// Any account the overview knows.
+type Account =
+    | Current of CurrentAccount
+    | Savings of SavingsAccount
 
 /// The ways reading or updating an overview can fail.
 type OverviewError = CurrencyMismatch of MoneyError
@@ -37,17 +51,23 @@ module Overview =
     /// The SQL that creates the ov_ tables when absent. Idempotent.
     val schemaScript: string
     /// Applies the cash and per-security effects of the given transactions. Does not commit.
-    val update:
+    val updateSavings:
         database: Database ->
         accountId: AccountId ->
         transactions: Transaction list ->
             Result<unit, OverviewError>
-    /// Registers an account at zero cash in its currency. Subscribed to SavingsAccountCreated, so
-    /// a created account is listed before it has any transaction. Does not commit.
-    val register: database: Database -> accountId: AccountId -> currency: Currency -> Result<unit, OverviewError>
+    /// Registers a savings account at zero cash in its currency. Subscribed to
+    /// SavingsAccountCreated, so a created account is listed before it has any transaction. Does
+    /// not commit.
+    val registerSavingsAccount:
+        database: Database ->
+        accountId: AccountId ->
+        currency: Currency ->
+            Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
-    /// handle, including one from Connection.readDatabase, serves it.
-    val read: database: Query -> accountId: AccountId -> Broker
-    /// Reads every account that has activity, ordered by account id. An account has activity once
-    /// it owns a cash row, so an account absent from the result has never had a transaction stored.
-    val list: database: Query -> Broker list
+    /// handle, including one from Connection.readDatabase, serves it. None when the account was
+    /// never created.
+    val read: database: Query -> accountId: AccountId -> Account option
+    /// Lists every created account, ordered by account id. An account is created once it owns a
+    /// cash row, so an account absent from the result was never created.
+    val list: database: Query -> Account list

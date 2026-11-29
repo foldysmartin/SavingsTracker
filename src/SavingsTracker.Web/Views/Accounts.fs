@@ -6,17 +6,44 @@ open SavingsTracker.Shared
 
 /// The list of accounts that have activity.
 module Accounts =
-    /// One row of the list: the account's name, its cash and how many securities it holds.
-    let private accountRow (account: Broker) : XmlNode =
+    /// The name an account is addressed by.
+    let private accountName account =
+        match account with
+        | Account.Current current -> current.AccountId
+        | Account.Savings savings -> savings.AccountId
+
+    /// The cash the account holds.
+    let private accountCash account =
+        match account with
+        | Account.Current current -> current.Cash
+        | Account.Savings savings -> savings.Cash
+
+    /// The kind the list shows for the account.
+    let private kindText account =
+        match account with
+        | Account.Current _ -> "Current"
+        | Account.Savings _ -> "Savings"
+
+    /// The number of securities the account holds, or a dash for a kind that cannot hold any.
+    let private securityText account =
+        match account with
+        | Account.Current _ -> "—"
+        | Account.Savings savings -> string (List.length savings.Securities)
+
+    /// One row of the list: the account's name, its kind, its cash and its security count.
+    let private accountRow (account: Account) : XmlNode =
+        let name = AccountId.value (accountName account)
+
         tr [ _class "border-b border-gray-200" ] [
             td [ _class "py-2 pr-4" ] [
-                a [ _href (sprintf "/accounts/%s" (System.Uri.EscapeDataString(AccountId.value account.Broker)))
+                a [ _href (sprintf "/accounts/%s" (System.Uri.EscapeDataString name))
                     _class "font-semibold underline" ] [
-                    str (AccountId.value account.Broker)
+                    str name
                 ]
             ]
-            td [ _class "py-2 pr-4" ] [ str (Labels.cashText account.Cash) ]
-            td [ _class "py-2 pr-4" ] [ str (string (List.length account.Securities)) ]
+            td [ _class "py-2 pr-4" ] [ str (kindText account) ]
+            td [ _class "py-2 pr-4" ] [ str (Labels.cashText (accountCash account)) ]
+            td [ _class "py-2 pr-4" ] [ str (securityText account) ]
         ]
 
     /// The form that creates a savings account by name and currency.
@@ -43,7 +70,7 @@ module Accounts =
         ]
 
     /// Renders the accounts list, with an optional error above the table.
-    let accountsPage (token: string) (accounts: Broker list) (error: string option) : XmlNode =
+    let accountsPage (token: string) (accounts: Account list) (error: string option) : XmlNode =
         let table =
             if List.isEmpty accounts then
                 [
@@ -57,6 +84,7 @@ module Accounts =
                         thead [] [
                             tr [ _class "border-b border-gray-300 text-gray-700" ] [
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Account" ]
+                                th [ _class "py-2 pr-4 font-semibold" ] [ str "Kind" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Cash" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Securities" ]
                             ]

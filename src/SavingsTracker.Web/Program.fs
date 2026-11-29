@@ -33,13 +33,22 @@ let private notFound: HttpHandler =
 /// Whether the account has ever been created, which every write path requires.
 let private accountExists (database: AppDatabase) (accountId: AccountId) =
     Overview.list (Connection.readDatabase database.Connection)
-    |> List.exists (fun account -> account.Broker = accountId)
+    |> List.exists (fun account ->
+        let name =
+            match account with
+            | Account.Current current -> current.AccountId
+            | Account.Savings savings -> savings.AccountId
+
+        name = accountId)
 
 /// Renders an account's overview, with an optional banner above it. A field error keeps the posted
 /// kind and currency on the form, so the fields that kind uses stay visible after a failed POST.
 let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) (posted: Api.TransactionForm option) =
     let database = ctx.GetService<AppDatabase>()
-    let overview = Overview.read (Connection.readDatabase database.Connection) target
+    let overview =
+        Overview.read (Connection.readDatabase database.Connection) target
+        |> Option.defaultWith (fun () -> invalidOp "An account page is rendered only for a created account.")
+
     let chosenKind = posted |> Option.map (fun form -> form.Kind)
     let currency = posted |> Option.map (fun form -> form.Currency)
     let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors chosenKind currency
@@ -75,7 +84,13 @@ let accountPageHandler: string -> HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
         | Error _ -> notFound next ctx
-        | Ok opened -> htmlView (renderPage ctx opened None [] None) next ctx
+        | Ok opened ->
+            let database = ctx.GetService<AppDatabase>()
+
+            if accountExists database opened then
+                htmlView (renderPage ctx opened None [] None) next ctx
+            else
+                notFound next ctx
 
 /// The kind a creation form posts, or savings when the form carries none.
 type private AccountKind =
@@ -117,7 +132,10 @@ let private createAccountHandler: HttpHandler =
                     match outcome with
                     | Ok() ->
                         let target = accountId
-                        let overview = Overview.read (Connection.readDatabase database.Connection) target
+                        let overview =
+                            Overview.read (Connection.readDatabase database.Connection) target
+                            |> Option.defaultWith (fun () -> invalidOp "A created account must be readable.")
+
                         let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None None
                         return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
                     | Error(CreateError.AlreadyExists _) ->
@@ -225,8 +243,12 @@ let transactionsHandler (rawName: string) : HttpHandler =
         | Error _ -> notFound next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
-            let version, transactions = SavingsTracker.Savings.Transactions.read (Connection.readDatabase database.Connection) target
-            htmlView (Views.Transactions.transactionsPage target version transactions) next ctx
+
+            if accountExists database target then
+                let version, transactions = SavingsTracker.Savings.Transactions.read (Connection.readDatabase database.Connection) target
+                htmlView (Views.Transactions.transactionsPage target version transactions) next ctx
+            else
+                notFound next ctx
 
 /// The route that imports an export into one account.
 let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/import"
@@ -321,10 +343,10 @@ let private openDatabase (path: string) =
     let bus = InMemoryBus.create ()
 
     bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-        Overview.update database written.AccountId written.Transactions)
+        Overview.updateSavings database written.AccountId written.Transactions)
 
     bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-        Overview.register database created.AccountId created.Currency)
+        Overview.registerSavingsAccount database created.AccountId created.Currency)
 
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore

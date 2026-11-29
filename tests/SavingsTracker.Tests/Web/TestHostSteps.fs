@@ -92,10 +92,10 @@ type WebFixture() =
         let bus = InMemoryBus.create ()
 
         bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-            Overview.update database written.AccountId written.Transactions)
+            Overview.updateSavings database written.AccountId written.Transactions)
 
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.register database created.AccountId created.Currency)
+            Overview.registerSavingsAccount database created.AccountId created.Currency)
 
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
@@ -283,7 +283,7 @@ type TestHostSteps() =
     member this.WhenIPostTheCsvFileTo(name: string, text: string) =
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let _, page = (web.Get "/").Result
         let token = web.TokenOf page
         let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
         web.LastStatus <- postStatus
@@ -292,7 +292,7 @@ type TestHostSteps() =
     member this.WhenIPostAnEmptyFileTo(name: string) =
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let _, page = (web.Get "/").Result
         let token = web.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
         let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
@@ -302,7 +302,7 @@ type TestHostSteps() =
     member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let _, page = (web.Get "/").Result
         let token = web.TokenOf page
 
         let supplied =
@@ -489,8 +489,16 @@ type TestHostSteps() =
     [<Then("the web account \"([^\"]+)\" has cash ([-\\d.]+)")>]
     member _.ThenTheWebAccountHasCash(name: string, cash: string) =
         let expected = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let opened = Overview.read (Connection.readDatabase web.Connection) (accountOf name)
-        Assert.Equal(expected, Money.value opened.Cash)
+        let opened =
+            Overview.read (Connection.readDatabase web.Connection) (accountOf name)
+            |> Option.defaultWith (fun () -> failwithf "The account %s was never created." name)
+
+        let cash =
+            match opened with
+            | Account.Current current -> current.Cash
+            | Account.Savings savings -> savings.Cash
+
+        Assert.Equal(expected, Money.value cash)
 
     /// Posts the table's fields as a manual transaction, filling every field the table omits with
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
@@ -651,7 +659,7 @@ type TestHostSteps() =
     member this.WhenIPostTwoImports(name: string) =
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let _, page = (web.Get "/").Result
         let token = web.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
 
