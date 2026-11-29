@@ -73,6 +73,9 @@ module Accounts =
 
         Layout.layout "SavingsTracker" (
             [ h1 [ _class "mb-6 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str "SavingsTracker" ] ]
+            @ [ p [ _class "mb-6 text-sm" ] [
+                    a [ _href "/rates"; _class "underline" ] [ str "Exchange rates" ]
+                ] ]
             @ errorLine
             @ [ createForm token ]
             @ table

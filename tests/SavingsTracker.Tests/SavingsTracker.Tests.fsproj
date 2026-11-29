@@ -7,6 +7,7 @@
     <Compile Include="DatabaseSteps.fs" />
     <Compile Include="BusTests.fs" />
     <Compile Include="AccountIdTests.fs" />
+    <Compile Include="RatesTests.fs" />
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
@@ -52,6 +53,9 @@
     <EmbeddedResource Include="Accounts/Features/AccountScoping.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountScoping.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Rates/Features/ExchangeRates.feature">
+      <LogicalName>SavingsTracker.Tests.Rates.Features.ExchangeRates.feature</LogicalName>
+    </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -60,6 +64,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageReference Include="TickSpec.Xunit" Version="2.0.5" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
+    <PackageReference Include="WireMock.Net" Version="2.35.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SavingsTracker.Web/SavingsTracker.Web.fsproj" />
@@ -69,6 +74,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
   </ItemGroup>
 </Project>

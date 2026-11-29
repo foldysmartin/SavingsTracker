@@ -19,3 +19,4 @@ not changed; changing a decision still requires a new ADR that supersedes the ol
 | [0008](0008-module-per-project-with-owned-schema.md) | Module per project with owned schema | Accepted |
 | [0009](0009-sqlite-shared-file-schema-prefixes.md) | SQLite shared file with schema prefixes | Accepted |
 | [0010](0010-giraffe-web-app.md) | Giraffe web app | Accepted |
+| [0011](0011-tests-via-public-surface-not-internals.md) | Tests use the public surface | Accepted |

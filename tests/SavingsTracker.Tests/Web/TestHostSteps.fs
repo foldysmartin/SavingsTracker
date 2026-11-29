@@ -11,8 +11,12 @@ open global.Xunit
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.TestHost
+open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
 open TickSpec
+open WireMock.Server
+open WireMock.RequestBuilders
+open WireMock.ResponseBuilders
 open SavingsTracker.Persistence
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Savings
@@ -56,6 +60,27 @@ type private CookieHandler(inner: HttpMessageHandler) =
                 response
         )
 
+/// The ECB daily feed the test host answers with. It carries one supported quote the tracker does
+/// not read and the four it does, so a stub can prove unsupported codes are ignored.
+module private Feed =
+    let eurofxref: string =
+        """<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+  <gesmes:subject>Reference rates</gesmes:subject>
+  <gesmes:Sender>
+    <gesmes:name>European Central Bank</gesmes:name>
+  </gesmes:Sender>
+  <Cube>
+    <Cube time="2026-11-27">
+      <Cube currency="USD" rate="1.0850"/>
+      <Cube currency="SEK" rate="11.5000"/>
+      <Cube currency="GBP" rate="0.8500"/>
+      <Cube currency="EUR" rate="1.0"/>
+      <Cube currency="JPY" rate="160.00"/>
+    </Cube>
+  </Cube>
+</gesmes:Envelope>"""
+
 /// Builds the web application in process over a database of its own, so a scenario's writes and
 /// its rate limiter state are both isolated.
 type WebFixture() =
@@ -75,14 +100,31 @@ type WebFixture() =
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.commit ()
 
         opened, bus
 
     let database = AppDatabase(connection, bus)
 
+    /// A stub the app fetches the ECB feed from. It answers GET any path with the canned feed, so
+    /// no scenario reaches the real network.
+    let stub = WireMockServer.Start()
+
+    do
+        stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(Feed.eurofxref: string))
+        |> ignore
+
     let application =
         let builder = WebApplication.CreateBuilder()
+
+        let settings = Collections.Generic.Dictionary<string, string>()
+
+        settings.["Rates:Url"] <-
+            stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+        builder.Configuration.AddInMemoryCollection(settings) |> ignore
+
         builder.WebHost.UseTestServer() |> ignore
         Program.configureServices builder.Services database
         builder.Services.AddAntiforgery() |> ignore
@@ -108,6 +150,16 @@ type WebFixture() =
     member _.Connection = connection
 
     member _.Bus = bus
+
+    /// The number of requests the rate-feed stub has received, so a scenario can prove a refresh
+    /// did not reach the network.
+    member _.StubRequestCount = stub.LogEntries.Count
+
+    /// Replaces the stub's response with a 500, so a scenario can drive the fetch-failure path.
+    member _.StubFailure() =
+        stub.ResetMappings()
+        stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
+        |> ignore
 
     member _.LastPage
         with get () = lastPage
@@ -617,3 +669,32 @@ type TestHostSteps() =
 
     [<Then("the last import response is 429")>]
     member _.ThenTheLastImportResponseIs429() = Assert.Equal(429, web.LastStatus)
+
+    [<Given("the rate feed fails")>]
+    member _.GivenTheRateFeedFails() = web.StubFailure()
+
+    [<When("I open the rates page")>]
+    member _.WhenIOpenTheRatesPage() =
+        let status, html = (web.Get "/rates").Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    /// Opens the rates page to obtain a token, then posts the refresh and keeps the response.
+    member private _.RefreshRates() =
+        let _, page = (web.Get "/rates").Result
+        let token = web.TokenOf page
+        let status, html = (web.PostForm("/rates/refresh", [ "__RequestVerificationToken", token ])).Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<When("I refresh the rates")>]
+    member this.WhenIRefreshTheRates() = this.RefreshRates()
+
+    [<Then("the page shows today's refresh date")>]
+    member _.ThenThePageReportsTodayRefresh() =
+        let today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
+        Assert.Contains(sprintf "Last refreshed: %s" today, rendered)
+
+    [<Then("the rate feed was fetched once")>]
+    member _.ThenTheRateFeedWasFetchedOnce() = Assert.Equal(1, web.StubRequestCount)

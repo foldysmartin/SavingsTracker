@@ -6,6 +6,7 @@
     <Project Path="src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <Project Path="src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <Project Path="src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
+    <Project Path="src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />
     <Project Path="src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
     <Project Path="src/SavingsTracker.Web/SavingsTracker.Web.fsproj" />
   </Folder>

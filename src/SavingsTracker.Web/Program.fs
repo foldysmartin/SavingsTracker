@@ -6,10 +6,13 @@ open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.RateLimiting
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
+open Microsoft.Extensions.Logging
 open Giraffe
 open Giraffe.ViewEngine
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+open SavingsTracker.Rates
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
@@ -130,6 +133,56 @@ let accountsHandler: HttpHandler =
         let accounts = Overview.list (Connection.readDatabase database.Connection)
         htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None) next ctx
 
+/// Renders the rates page from the stored snapshot, with an optional banner above the table.
+let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+    let database = ctx.GetService<AppDatabase>()
+    let query = Connection.readDatabase database.Connection
+    let rates = Rates.exchangeRates query EUR |> Result.toOption
+    Views.Rates.ratesPage rates (csrfToken ctx) banner
+
+/// Shows the stored exchange rates and the refresh form.
+let ratesHandler: HttpHandler =
+    fun next ctx -> htmlView (renderRates ctx None) next ctx
+
+/// The number of the refresh the page reports as a failure, if any.
+let private refreshFailure (outcome: Result<ExchangeRates, RefreshError>) : XmlNode option =
+    match outcome with
+    | Ok _ -> None
+    | Error(FetchFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be fetched: %s" reason))
+    | Error(ParseFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be read: %s" reason))
+    | Error(StorageFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be stored: %s" reason))
+
+/// Refreshes the rates in one unit of work and re-renders the page with the outcome. A snapshot
+/// that was already the day's reports "Already up to date." rather than a second fetch.
+let ratesRefreshHandler: HttpHandler =
+    fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        let database = ctx.GetService<AppDatabase>()
+        let url = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>().["Rates:Url"]
+
+        let url =
+            url |> Option.ofObj |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+
+        let today = DateOnly.FromDateTime DateTime.Today
+        let work = database.Connection.beginTransaction ()
+
+        let outcome =
+            try
+                Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database
+            with error ->
+                Error(StorageFailed error.Message)
+
+        let banner =
+            match outcome with
+            | Ok rates ->
+                work.commit ()
+
+                if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
+            | Error _ ->
+                work.rollback ()
+                refreshFailure outcome
+
+        htmlView (renderRates ctx banner) next ctx
+
 /// The route that addresses one account by the name in its single path segment.
 let private accountRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
 
@@ -182,8 +235,11 @@ let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpH
 let webApp: HttpHandler =
     choose [
         route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
-        
+
         POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler
+
+        GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
+        POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
         GET >=> routef transactionsRoute transactionsHandler
         GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
         POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
@@ -273,9 +329,50 @@ let private openDatabase (path: string) =
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore
     work.Database.execute (Overview.schemaScript, []) |> ignore
+    work.Database.execute (Rates.schemaScript, []) |> ignore
     work.commit ()
 
     AppDatabase(connection, bus)
+
+/// Refreshes the exchange rates once per day in its own unit of work, logging any failure and
+/// waiting 24 hours before the next attempt. Registered only by main, so an in-process host used
+/// by tests never starts it.
+type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensions.Configuration.IConfiguration, logger: Microsoft.Extensions.Logging.ILogger<RatesRefreshService>) =
+    inherit Microsoft.Extensions.Hosting.BackgroundService()
+
+    let url =
+        configuration.["Rates:Url"]
+        |> Option.ofObj
+        |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+
+    let refreshOnce () =
+        let work = database.Connection.beginTransaction ()
+
+        try
+            match Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database with
+            | Ok rates ->
+                work.commit ()
+                logger.LogInformation("Refreshed exchange rates into {BaseCurrency}.", Currency.code rates.BaseCurrency)
+            | Error error ->
+                work.rollback ()
+                logger.LogWarning("Exchange rates could not be refreshed: {Reason}", sprintf "%A" error)
+        with error ->
+            work.rollback ()
+            logger.LogWarning(error, "Exchange rates could not be refreshed.")
+
+    override _.ExecuteAsync(stoppingToken: System.Threading.CancellationToken) =
+        task {
+            // Wait a full day before the first refresh, then keep a daily cadence; the on-demand
+            // button covers the first fetch.
+            while not stoppingToken.IsCancellationRequested do
+                try
+                    do! System.Threading.Tasks.Task.Delay(TimeSpan.FromHours 24.0, stoppingToken)
+                with :? System.OperationCanceledException ->
+                    ()
+
+                if not stoppingToken.IsCancellationRequested then
+                    refreshOnce ()
+        }
 
 [<EntryPoint>]
 let main args =
@@ -284,6 +381,7 @@ let main args =
 
     configureServices builder.Services database
     builder.Services.AddAntiforgery() |> ignore
+    builder.Services.AddHostedService<RatesRefreshService>() |> ignore
 
     let app = builder.Build()
 

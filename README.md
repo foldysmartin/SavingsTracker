@@ -11,6 +11,9 @@ holdings — on its home page.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
+- `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
+  and converts between SEK, USD, EUR and GBP. Serves the rates table at `/rates`, with an
+  on-demand refresh on `POST /rates/refresh` and a daily refresh in the background.
 - `src/SavingsTracker.InMemoryBus` — routes accepted transactions to the overview.
 - `src/SavingsTracker.Avanza.Import` — parses and imports the Avanza CSV export.
 - `tests/SavingsTracker.Tests` — TickSpec behavior tests.

@@ -57,4 +57,6 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
   requires an ADR update (ADR 0001).
 - **Public F# surface lives in `.fsi`.** See ADR 0002; the architecture tests enforce it.
 - **Behavior goes in a `.feature` file.** See ADR 0004.
+- **Tests use the public surface.** No `InternalsVisibleTo`; reach a helper through the public
+  function that calls it. See ADR 0011.
 - **One schema prefix per module.** See ADRs 0008 and 0009; the architecture tests enforce it.

@@ -30,6 +30,7 @@ module internal SchemaOwnership =
         [
             "SavingsTracker.Savings.Transactions", set [ "tx_" ]
             "SavingsTracker.Accounts.Overview", set [ "ov_" ]
+            "SavingsTracker.Rates", set [ "er_" ]
             "SavingsTracker.Shared", Set.empty
             "SavingsTracker.Persistence", Set.empty
             "SavingsTracker.InMemoryBus", Set.empty
