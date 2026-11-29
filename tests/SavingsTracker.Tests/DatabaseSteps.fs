@@ -25,7 +25,7 @@ module private Shared =
 
     do
         bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
-            Overview.update writtenTo written.BrokerId written.Transactions)
+            Overview.update writtenTo written.AccountId written.Transactions)
 
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
@@ -47,9 +47,9 @@ type DatabaseFixture() =
 
     /// Reads the broker's stored transactions through a unit that is rolled back afterwards, so
     /// the read leaves nothing open and sees the committed state.
-    member _.ReadTransactions(brokerId: BrokerId) : int * Transaction list =
+    member _.ReadTransactions(accountId: AccountId) : int * Transaction list =
         let work = Shared.connection.beginTransaction ()
-        try Transactions.read work.Database brokerId
+        try Transactions.read work.Database accountId
         finally work.rollback ()
 
     /// Begins a unit of work and keeps it for Commit or Rollback.

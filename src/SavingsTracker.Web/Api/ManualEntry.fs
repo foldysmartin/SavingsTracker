@@ -37,7 +37,7 @@ module ManualEntry =
 
     /// The form that records one transaction. Every field is rendered; the kind selects which
     /// ones apply, so nothing depends on scripting.
-    let form (brokerId: BrokerId) (token: string) (errors: (string * string) list) : XmlNode =
+    let form (accountId: AccountId) (token: string) (errors: (string * string) list) : XmlNode =
         let errorFor name =
             errors
             |> List.filter (fun (field, _) -> field = name)
@@ -45,7 +45,7 @@ module ManualEntry =
             |> fun nodes -> div [] nodes
 
         form [ _method "post"
-               _action (sprintf "/brokers/%s/transactions" (Uri.EscapeDataString(BrokerId.value brokerId)))
+               _action (sprintf "/brokers/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
                _class "mt-10 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4" ] [
             h2 [ _class "text-lg font-semibold text-gray-900" ] [ str "Add transaction" ]
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
@@ -92,10 +92,10 @@ module ManualEntry =
         ]
 
     /// Stores the posted transaction in one unit of work and reports what happened.
-    let store (database: AppDatabase) (brokerId: BrokerId) (transaction: Transaction) : Result<int, string> =
+    let store (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
         let work = database.Connection.beginTransaction ()
 
-        match Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database brokerId [ transaction ] with
+        match Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database accountId [ transaction ] with
         | Ok written ->
             work.commit ()
             Ok written

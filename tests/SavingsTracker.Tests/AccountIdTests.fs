@@ -3,11 +3,11 @@ namespace SavingsTracker.Tests
 open global.Xunit
 open SavingsTracker.Shared
 
-/// Contract checks for BrokerId parsing (ADR 0006).
-module BrokerIdTests =
+/// Contract checks for AccountId parsing (ADR 0006).
+module AccountIdTests =
     let private parseOk (text: string) =
-        match BrokerId.parse text with
-        | Ok brokerId -> BrokerId.value brokerId
+        match AccountId.parse text with
+        | Ok accountId -> AccountId.value accountId
         | Error reason -> failwithf "Expected %s to parse but got: %s" text reason
 
     [<Theory>]
@@ -23,7 +23,11 @@ module BrokerIdTests =
     [<InlineData("")>]
     [<InlineData("   ")>]
     [<InlineData("\t\n")>]
-    let ``parse rejects a blank broker id`` (text: string) =
-        match BrokerId.parse text with
-        | Ok brokerId -> failwithf "Expected %A to be rejected but it became %s" text (BrokerId.value brokerId)
+    let ``parse rejects a blank account id`` (text: string) =
+        match AccountId.parse text with
+        | Ok accountId -> failwithf "Expected %A to be rejected but it became %s" text (AccountId.value accountId)
         | Error _ -> ()
+
+    [<Fact>]
+    let ``a blank account id reports the reason`` () =
+        Assert.Equal("account id is blank", (match AccountId.parse "   " with Error reason -> reason | Ok _ -> "parsed"))

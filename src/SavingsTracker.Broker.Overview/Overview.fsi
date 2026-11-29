@@ -22,7 +22,7 @@ type Security =
 type Broker =
     {
         /// The broker the overview belongs to.
-        Broker: BrokerId
+        Broker: AccountId
         /// Cash held with the broker.
         Cash: Money
         /// Every security the broker has traded, including fully exited ones.
@@ -38,12 +38,12 @@ module Overview =
     /// Applies the cash and per-security effects of the given transactions. Does not commit.
     val update:
         database: Database ->
-        brokerId: BrokerId ->
+        accountId: AccountId ->
         transactions: SavingsTracker.Broker.Transaction list ->
             Result<unit, OverviewError>
     /// Reads the current overview; securities with Owned = 0 are included. Read-only: any Query
     /// handle, including one from Connection.readDatabase, serves it.
-    val read: database: Query -> brokerId: BrokerId -> Broker
+    val read: database: Query -> accountId: AccountId -> Broker
     /// Reads every broker that has activity, ordered by broker id. A broker has activity once it
     /// owns a cash row, so a broker absent from the result has never had a transaction stored.
     val list: database: Query -> Broker list

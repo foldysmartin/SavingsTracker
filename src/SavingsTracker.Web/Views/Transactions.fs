@@ -38,7 +38,7 @@ module Transactions =
         ]
 
     /// Renders the broker's log: the version it is at and one row per stored transaction.
-    let transactionsPage (brokerId: BrokerId) (version: int) (transactions: Transaction list) : XmlNode =
+    let transactionsPage (accountId: AccountId) (version: int) (transactions: Transaction list) : XmlNode =
         let body =
             if List.isEmpty transactions then
                 [ p [ _class "text-gray-600" ] [ str "No transactions yet." ] ]
@@ -60,10 +60,10 @@ module Transactions =
                     ]
                 ]
 
-        Layout.layout (sprintf "%s transactions" (BrokerId.value brokerId)) (
+        Layout.layout (sprintf "%s transactions" (AccountId.value accountId)) (
             [
-                Broker.header brokerId
-                Broker.tabBar brokerId "Transactions"
+                Broker.header accountId
+                Broker.tabBar accountId "Transactions"
                 p [ _class "mb-4 text-sm text-gray-600" ] [ str (sprintf "Version %d" version) ]
             ]
             @ body

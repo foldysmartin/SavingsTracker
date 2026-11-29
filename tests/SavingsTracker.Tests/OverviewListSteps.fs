@@ -24,10 +24,10 @@ type OverviewListSteps() =
 
     /// Writes one deposit for the named broker and commits it, so the broker has activity.
     let applyDeposit (name: string) (amount: string) (date: string) =
-        let brokerId = BrokerId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+        let accountId = AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
         let work = database.BeginWork ()
 
-        match Transactions.apply (fun message -> bus.send work.Database message) work.Database brokerId [ Deposit(dateOf date, money amount) ] with
+        match Transactions.apply (fun message -> bus.send work.Database message) work.Database accountId [ Deposit(dateOf date, money amount) ] with
         | Ok _ -> database.Commit ()
         | Error error -> failwithf "The deposit could not be applied: %A" error
 
@@ -37,7 +37,7 @@ type OverviewListSteps() =
 
     [<Given("a broker named \"([^\"]+)\"")>]
     member _.GivenABrokerNamed(name: string) =
-        BrokerId.parse name |> Result.defaultWith (fun reason -> failwith reason) |> ignore
+        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason) |> ignore
 
     [<When("I list the brokers")>]
     member _.WhenIListTheBrokers() = ()
@@ -47,17 +47,17 @@ type OverviewListSteps() =
 
     [<Then("the broker list holds \"([^\"]+)\"")>]
     member _.ThenTheBrokerListHolds(name: string) =
-        let names = brokerList () |> List.map (fun broker -> BrokerId.value broker.Broker)
+        let names = brokerList () |> List.map (fun broker -> AccountId.value broker.Broker)
         Assert.Contains(name, names)
 
     [<Then("the broker list does not hold \"([^\"]+)\"")>]
     member _.ThenTheBrokerListDoesNotHold(name: string) =
-        let names = brokerList () |> List.map (fun broker -> BrokerId.value broker.Broker)
+        let names = brokerList () |> List.map (fun broker -> AccountId.value broker.Broker)
         Assert.DoesNotContain(name, names)
 
     [<Then("the broker list holds \"([^\"]+)\" before \"([^\"]+)\"")>]
     member _.ThenTheBrokerListHoldsBefore(first: string, second: string) =
-        let names = brokerList () |> List.map (fun broker -> BrokerId.value broker.Broker)
+        let names = brokerList () |> List.map (fun broker -> AccountId.value broker.Broker)
 
         let indexOf name =
             match List.tryFindIndex ((=) name) names with
@@ -70,7 +70,7 @@ type OverviewListSteps() =
     member _.ThenTheBrokerHas(name: string, cash: string, securities: int) =
         let expectedCash = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-        match brokerList () |> List.tryFind (fun broker -> BrokerId.value broker.Broker = name) with
+        match brokerList () |> List.tryFind (fun broker -> AccountId.value broker.Broker = name) with
         | Some broker ->
             Assert.Equal(expectedCash, Money.value broker.Cash)
             Assert.Equal(securities, List.length broker.Securities)

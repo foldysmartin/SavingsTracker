@@ -18,8 +18,8 @@ type ScenarioSteps() =
 
     // Every scenario gets a broker of its own, so parallel scenarios sharing one database and one
     // bus never see each other's rows.
-    let mutable brokerId =
-        BrokerId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
+    let mutable accountId =
+        AccountId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
 
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
@@ -35,11 +35,11 @@ type ScenarioSteps() =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
     let storedTransactions () =
-        let _, transactions = database.ReadTransactions brokerId
+        let _, transactions = database.ReadTransactions accountId
         transactions
 
     let brokerVersion () =
-        let current, _ = database.ReadTransactions brokerId
+        let current, _ = database.ReadTransactions accountId
         current
 
     let parseErrors () =
@@ -84,14 +84,14 @@ type ScenarioSteps() =
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
         applyOutcome <-
-            Some(Transactions.apply (fun _ -> Ok()) work.Database brokerId transactions)
+            Some(Transactions.apply (fun _ -> Ok()) work.Database accountId transactions)
 
     // Shared setup
 
     [<Given("a fresh broker")>]
     member _.GivenAFreshBroker() =
-        brokerId <-
-            BrokerId.parse (Guid.NewGuid().ToString("N"))
+        accountId <-
+            AccountId.parse (Guid.NewGuid().ToString("N"))
             |> Result.defaultWith (fun reason -> failwith reason)
 
     // Import feature
@@ -102,7 +102,7 @@ type ScenarioSteps() =
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
         // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <- Some(Import.parse bus database.Connection brokerId csv)
+        importOutcome <- Some(Import.parse bus database.Connection accountId csv)
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
@@ -115,7 +115,7 @@ type ScenarioSteps() =
     [<Then("the security (\\S+) has dividends ([-\\d.]+)")>]
     member _.ThenTheSecurityHasDividends(isin: string, dividends: string) =
         let expected = Decimal.Parse(dividends, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase brokerId
+        let overview = Overview.read database.ReadDatabase accountId
 
         match
             overview.Securities
@@ -128,7 +128,7 @@ type ScenarioSteps() =
     member _.ThenTheSecurityHas(isin: string, owned: int, cost: string, sold: string) =
         let expectedCost = Decimal.Parse(cost, NumberStyles.Number, CultureInfo.InvariantCulture)
         let expectedSold = Decimal.Parse(sold, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase brokerId
+        let overview = Overview.read database.ReadDatabase accountId
 
         match
             overview.Securities
@@ -143,12 +143,12 @@ type ScenarioSteps() =
     [<Then("the overview cash is ([-\\d.]+)")>]
     member _.ThenTheOverviewCashIs(amount: string) =
         let expected = Decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let overview = Overview.read database.ReadDatabase brokerId
+        let overview = Overview.read database.ReadDatabase accountId
         Assert.Equal(expected, Money.value overview.Cash)
 
     [<Then("the overview has no securities")>]
     member _.ThenTheOverviewHasNoSecurities() =
-        let overview = Overview.read database.ReadDatabase brokerId
+        let overview = Overview.read database.ReadDatabase accountId
         Assert.Empty overview.Securities
 
     [<Then("there are (\\d+) stored transactions")>]
@@ -396,7 +396,7 @@ type ScenarioSteps() =
         // overview handler runs inside it, then keep both by committing.
         let work = database.BeginWork ()
         let send message = bus.send work.Database message
-        applyOutcome <- Some(Transactions.apply send work.Database brokerId planned)
+        applyOutcome <- Some(Transactions.apply send work.Database accountId planned)
         database.Commit ()
 
     [<Then("the stored transaction is an interest payment of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]

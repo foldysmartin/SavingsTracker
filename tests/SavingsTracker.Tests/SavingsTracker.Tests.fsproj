@@ -6,7 +6,7 @@
   <ItemGroup>
     <Compile Include="DatabaseSteps.fs" />
     <Compile Include="BusTests.fs" />
-    <Compile Include="BrokerIdTests.fs" />
+    <Compile Include="AccountIdTests.fs" />
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />

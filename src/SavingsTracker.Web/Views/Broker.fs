@@ -7,8 +7,8 @@ open SavingsTracker.Shared
 /// One broker's page: its position, and the way to its transaction log.
 module Broker =
     /// The tab bar shared by the overview and the log. The current tab is not a link.
-    let tabBar (brokerId: BrokerId) (current: string) : XmlNode =
-        let slug = System.Uri.EscapeDataString(BrokerId.value brokerId)
+    let tabBar (accountId: AccountId) (current: string) : XmlNode =
+        let slug = System.Uri.EscapeDataString(AccountId.value accountId)
 
         let tab name href =
             if name = current then
@@ -22,8 +22,8 @@ module Broker =
         ]
 
     /// The page heading naming the broker.
-    let header (brokerId: BrokerId) : XmlNode =
-        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (BrokerId.value brokerId) ]
+    let header (accountId: AccountId) : XmlNode =
+        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountId.value accountId) ]
 
     /// One securities row. A fully exited position is greyed out.
     let securityRow (security: Security) : XmlNode =
@@ -76,9 +76,9 @@ module Broker =
         input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
 
     /// The form that imports a broker export.
-    let importForm (token: string) (brokerId: BrokerId) : XmlNode =
+    let importForm (token: string) (accountId: AccountId) : XmlNode =
         form [ _method "post"; _enctype "multipart/form-data"
-               _action (sprintf "/brokers/%s/import" (System.Uri.EscapeDataString(BrokerId.value brokerId)))
+               _action (sprintf "/brokers/%s/import" (System.Uri.EscapeDataString(AccountId.value accountId)))
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
@@ -95,7 +95,7 @@ module Broker =
     /// Renders a broker's overview: heading and tabs, any banner, the import form, the cash line
     /// and the securities.
     let brokerPage (token: string) (broker: Broker) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
-        Layout.layout (BrokerId.value broker.Broker) (
+        Layout.layout (AccountId.value broker.Broker) (
             [ header broker.Broker; tabBar broker.Broker "Overview" ]
             @ (banner |> Option.toList)
             @ [ importForm token broker.Broker; cashLine broker.Cash ]

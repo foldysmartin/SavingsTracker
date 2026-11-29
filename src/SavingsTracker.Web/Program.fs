@@ -20,7 +20,7 @@ let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     | _ -> ""
 
 /// Renders a broker's overview, with an optional banner above it.
-let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: BrokerId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
+let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
     let database = ctx.GetService<AppDatabase>()
     let overview = Overview.read (Connection.readDatabase database.Connection) target
     let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors
@@ -31,7 +31,7 @@ let importHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match BrokerId.parse rawName with
+            match AccountId.parse rawName with
             | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -53,7 +53,7 @@ let importHandler: string -> HttpHandler =
 let brokerPageHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match BrokerId.parse rawName with
+        match AccountId.parse rawName with
         | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
         | Ok opened -> htmlView (renderPage ctx opened None []) next ctx
 
@@ -69,8 +69,8 @@ let newBrokerHandler: HttpHandler =
     fun next ctx ->
         let requested = ctx.TryGetQueryStringValue "new" |> Option.defaultValue ""
 
-        match BrokerId.parse requested with
-        | Ok opened -> redirectTo false (sprintf "/brokers/%s" (Uri.EscapeDataString(BrokerId.value opened))) next ctx
+        match AccountId.parse requested with
+        | Ok opened -> redirectTo false (sprintf "/brokers/%s" (Uri.EscapeDataString(AccountId.value opened))) next ctx
         | Error _ ->
             let database = ctx.GetService<AppDatabase>()
             let brokers = Overview.list (Connection.readDatabase database.Connection)
@@ -86,7 +86,7 @@ let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string,
 let manualEntryHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match BrokerId.parse rawName with
+            match AccountId.parse rawName with
             | Error _ -> return! RequestErrors.NOT_FOUND "Broker not found" next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -110,7 +110,7 @@ let manualEntryHandler (rawName: string) : HttpHandler =
 /// broker name cannot contain a slash but the log path has one.
 let transactionsHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match BrokerId.parse rawName with
+        match AccountId.parse rawName with
         | Error _ -> RequestErrors.NOT_FOUND "Broker not found" next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
@@ -206,7 +206,7 @@ let private openDatabase (path: string) =
     let bus = InMemoryBus.create ()
 
     bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-        Overview.update database written.BrokerId written.Transactions)
+        Overview.update database written.AccountId written.Transactions)
 
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore

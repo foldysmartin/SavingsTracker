@@ -34,6 +34,6 @@ module Import =
     val parse:
         bus: MessageBus ->
         connection: Connection ->
-        brokerId: BrokerId ->
+        accountId: AccountId ->
         text: string ->
             Result<int, ImportError list>

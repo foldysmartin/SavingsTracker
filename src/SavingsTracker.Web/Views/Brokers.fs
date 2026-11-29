@@ -25,9 +25,9 @@ module Brokers =
     let private brokerRow (broker: Broker) : XmlNode =
         tr [ _class "border-b border-gray-200" ] [
             td [ _class "py-2 pr-4" ] [
-                a [ _href (sprintf "/brokers/%s" (System.Uri.EscapeDataString(BrokerId.value broker.Broker)))
+                a [ _href (sprintf "/brokers/%s" (System.Uri.EscapeDataString(AccountId.value broker.Broker)))
                     _class "font-semibold underline" ] [
-                    str (BrokerId.value broker.Broker)
+                    str (AccountId.value broker.Broker)
                 ]
             ]
             td [ _class "py-2 pr-4" ] [ str (Labels.cashText broker.Cash) ]

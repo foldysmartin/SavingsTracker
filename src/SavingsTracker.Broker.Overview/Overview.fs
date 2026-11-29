@@ -17,7 +17,7 @@ type Security =
 
 type Broker =
     {
-        Broker: BrokerId
+        Broker: AccountId
         Cash: Money
         Securities: Security list
     }
@@ -41,7 +41,7 @@ module Overview =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    let private brokerName (brokerId: BrokerId) = BrokerId.value brokerId
+    let private brokerName (accountId: AccountId) = AccountId.value accountId
 
     /// Boxes a SQL parameter, using DBNull for a null value so the result is never a null obj.
     let private boxed (input: 'a) : obj =
@@ -144,10 +144,10 @@ module Overview =
 
     let update
         (database: Database)
-        (brokerId: BrokerId)
+        (accountId: AccountId)
         (transactions: SavingsTracker.Broker.Transaction list)
         : Result<unit, OverviewError> =
-        let name = brokerName brokerId
+        let name = brokerName accountId
         let stored = cashRow database name
 
         let storedCurrency =
@@ -243,9 +243,9 @@ module Overview =
                     Dividends = moneyOfMinor (Row.integer "dividends" row) currency
                 })
 
-    let read (database: Query) (brokerId: BrokerId) : Broker =
-        let name = brokerName brokerId
-        { Broker = brokerId; Cash = cashOf database name; Securities = securitiesOf database name }
+    let read (database: Query) (accountId: AccountId) : Broker =
+        let name = brokerName accountId
+        { Broker = accountId; Cash = cashOf database name; Securities = securitiesOf database name }
 
     /// Lists the brokers that have activity. Every row is read by the broker_id text it stores and
     /// reported under that text's normalized form, so a row written under a non-canonical spelling
@@ -253,7 +253,7 @@ module Overview =
     let list (database: Query) : Broker list =
         database.query ("select distinct broker_id from ov_cash order by broker_id", [])
         |> List.choose (fun row ->
-            match BrokerId.parse (Row.text "broker_id" row) with
-            | Ok brokerId -> Some(read database brokerId)
+            match AccountId.parse (Row.text "broker_id" row) with
+            | Ok accountId -> Some(read database accountId)
             | Error _ -> None)
         |> List.distinctBy (fun broker -> broker.Broker)

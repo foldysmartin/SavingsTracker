@@ -50,8 +50,8 @@ type TransactionError =
 /// The message sent when transactions were written.
 type TransactionsWritten =
     {
-        /// The broker the transactions were written for.
-        BrokerId: BrokerId
+        /// The account the transactions were written for.
+        AccountId: AccountId
         /// The transactions accepted by the write.
         Transactions: Transaction list
     }
@@ -65,9 +65,9 @@ module Transactions =
     val apply:
         send: (TransactionsWritten -> Result<unit, SendError>) ->
         database: Database ->
-        brokerId: BrokerId ->
+        accountId: AccountId ->
         transactions: Transaction list ->
             Result<int, TransactionError>
     /// Reads the broker's current version and its transactions in insertion order. Read-only: any
     /// Query handle, including one from Connection.readDatabase, serves it.
-    val read: database: Query -> brokerId: BrokerId -> int * Transaction list
+    val read: database: Query -> accountId: AccountId -> int * Transaction list

@@ -41,7 +41,7 @@ type TransactionError =
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | BusFailed of messageType: Type * error: HandlerError
 
-type TransactionsWritten = { BrokerId: BrokerId; Transactions: Transaction list }
+type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list }
 
 module private Units =
     let moneyToMinor (money: Money) = int (Money.value money * 100m)
@@ -217,7 +217,7 @@ module Transactions =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    let private brokerName (brokerId: BrokerId) = BrokerId.value brokerId
+    let private brokerName (accountId: AccountId) = AccountId.value accountId
 
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.
@@ -228,10 +228,10 @@ module Transactions =
 
     /// The version a broker is at is the highest version stamped on one of its rows; zero
     /// when it has none, because versions are stamped contiguously from one.
-    let private readVersion (database: Query) (brokerId: BrokerId) =
+    let private readVersion (database: Query) (accountId: AccountId) =
         database.query (
             "select coalesce(max(version), 0) as version from tx_transaction where broker_id = @id",
-            [ "@id", value (brokerName brokerId) ]
+            [ "@id", value (brokerName accountId) ]
         )
         |> List.tryHead
         |> Option.map (Row.integer "version")
@@ -240,11 +240,11 @@ module Transactions =
     /// Classifies a unique-index failure. When the row's natural key is already stored the
     /// insert failed as a duplicate; otherwise it collided on (broker_id, version), meaning
     /// another writer advanced the broker past the version this apply started from.
-    let private existsWithNaturalKey (database: Database) (brokerId: BrokerId) (row: StoredRow) =
+    let private existsWithNaturalKey (database: Database) (accountId: AccountId) (row: StoredRow) =
         database.query (
             "select id from tx_transaction where broker_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
             [
-                "@id", value (brokerName brokerId)
+                "@id", value (brokerName accountId)
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -262,13 +262,13 @@ module Transactions =
         | Some text -> value text
         | None -> (DBNull.Value :> obj)
 
-    let private insert (database: Database) (brokerId: BrokerId) version (row: StoredRow) =
+    let private insert (database: Database) (accountId: AccountId) version (row: StoredRow) =
         database.execute (
             """insert into tx_transaction
                    (broker_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
                values (@broker, @date, @kind, @isin, @quantity, @price, @amount, @currency, @fee, @tax, @adr, @version)""",
             [
-                "@broker", value (brokerName brokerId)
+                "@broker", value (brokerName accountId)
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -286,10 +286,10 @@ module Transactions =
     let apply
         (send: TransactionsWritten -> Result<unit, SendError>)
         (database: Database)
-        (brokerId: BrokerId)
+        (accountId: AccountId)
         (transactions: Transaction list)
         : Result<int, TransactionError> =
-        let observed = readVersion database brokerId
+        let observed = readVersion database accountId
 
         // Shares held per security before this write, derived from this module's own rows so the
         // guard needs no other module's tables. A sell may only take what the broker owns, so the
@@ -299,7 +299,7 @@ module Transactions =
             database.query (
                 """select isin, sum(case kind when 'Buy' then quantity when 'Sell' then -quantity else 0 end) as owned
                    from tx_transaction where broker_id = @id group by isin""",
-                [ "@id", value (brokerName brokerId) ]
+                [ "@id", value (brokerName accountId) ]
             )
             |> List.map (fun row -> Row.text "isin" row, Row.integer "owned" row)
             |> Map.ofList
@@ -335,17 +335,17 @@ module Transactions =
                         | None -> position
 
                     try
-                        insert database brokerId version (StoredRow.ofTransaction transaction) |> ignore
+                        insert database accountId version (StoredRow.ofTransaction transaction) |> ignore
                         write advanced (version + 1) (transaction :: written) rejected rest
                     with
                     | :? Microsoft.Data.Sqlite.SqliteException as error when error.SqliteErrorCode = 19 ->
-                        if existsWithNaturalKey database brokerId (StoredRow.ofTransaction transaction) then
+                        if existsWithNaturalKey database accountId (StoredRow.ofTransaction transaction) then
                             // A duplicate changes nothing, so the position is unchanged too.
                             write position version written (transaction :: rejected) rest
                         else
                             // The (broker_id, version) pair is already held, so another writer
                             // advanced the broker between this apply's read and its insert.
-                            Error(VersionConflict(observed, readVersion database brokerId))
+                            Error(VersionConflict(observed, readVersion database accountId))
 
         match write positions (observed + 1) [] [] transactions with
         | Ok(written, rejected) ->
@@ -353,19 +353,19 @@ module Transactions =
                 if List.isEmpty written then
                     Ok 0
                 else
-                    match send { BrokerId = brokerId; Transactions = written } with
+                    match send { AccountId = accountId; Transactions = written } with
                     | Ok() -> Ok(List.length written)
                     | Error(HandlerFailed(messageType, error)) -> Error(BusFailed(messageType, error))
             else
                 Error(Duplicates rejected)
         | Error conflict -> Error conflict
 
-    let read (database: Query) (brokerId: BrokerId) : int * Transaction list =
+    let read (database: Query) (accountId: AccountId) : int * Transaction list =
         let rows =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee
                    from tx_transaction where broker_id = @id order by id""",
-                [ "@id", value (brokerName brokerId) ]
+                [ "@id", value (brokerName accountId) ]
             )
             |> List.map (fun row ->
                 {
@@ -381,4 +381,4 @@ module Transactions =
                     AdrFee = Row.optionalInteger "adr_fee" row
                 })
 
-        readVersion database brokerId, rows |> List.map StoredRow.toTransaction
+        readVersion database accountId, rows |> List.map StoredRow.toTransaction

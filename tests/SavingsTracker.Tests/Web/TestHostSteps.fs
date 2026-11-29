@@ -66,7 +66,7 @@ type WebFixture() =
         let bus = InMemoryBus.create ()
 
         bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-            Overview.update database written.BrokerId written.Transactions)
+            Overview.update database written.AccountId written.Transactions)
 
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
@@ -180,11 +180,11 @@ type WebFixture() =
 type TestHostSteps() =
     let web = new WebFixture()
 
-    let mutable brokerId =
-        BrokerId.parse "Broker Steps" |> Result.defaultWith (fun reason -> failwith reason)
+    let mutable accountId =
+        AccountId.parse "Broker Steps" |> Result.defaultWith (fun reason -> failwith reason)
 
     let brokerOf (name: string) =
-        BrokerId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
 
     let money (text: string) =
         Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
@@ -195,14 +195,14 @@ type TestHostSteps() =
     let apply (transactions: Transaction list) =
         let work = web.Connection.beginTransaction ()
 
-        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database brokerId transactions with
+        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database accountId transactions with
         | Ok _ -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
 
     [<Given("a web broker named \"([^\"]+)\"")>]
-    member _.GivenAWebBroker(name: string) = brokerId <- brokerOf name
+    member _.GivenAWebBroker(name: string) = accountId <- brokerOf name
 
     [<Given("the web broker has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.GivenTheWebBrokerHasADeposit(amount: string, date: string) =
@@ -295,7 +295,7 @@ type TestHostSteps() =
 
     [<Given("a web broker named \"([^\"]+)\" exists and its page has been opened")>]
     member _.GivenABrokerPageHasBeenOpened(name: string) =
-        brokerId <- brokerOf name
+        accountId <- brokerOf name
         let status, html = (web.Get(sprintf "/brokers/%s" (Uri.EscapeDataString name))).Result
         Assert.Equal(200, status)
         web.LastPage <- html
@@ -303,7 +303,7 @@ type TestHostSteps() =
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
         let token = web.TokenOf web.LastPage
-        let path = sprintf "/brokers/%s/import" (Uri.EscapeDataString(BrokerId.value brokerId))
+        let path = sprintf "/brokers/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
         let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
         Assert.Equal(200, status)
         web.LastPage <- html
@@ -352,8 +352,8 @@ type TestHostSteps() =
 
     /// Opens the broker's page, so the scenario has a token, then posts the CSV to that broker.
     member private _.ImportInto(name: string, text: string) =
-        brokerId <- brokerOf name
-        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        accountId <- brokerOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
         let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
         Assert.Equal(200, status)
         web.LastPage <- page
@@ -378,8 +378,8 @@ type TestHostSteps() =
     /// Posts the table's fields as a manual transaction, filling every field the table omits with
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
     member private _.AddTransactionInto(name: string, fields: (string * string) list) =
-        brokerId <- brokerOf name
-        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        accountId <- brokerOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
         let status, page = (web.Get(sprintf "/brokers/%s" slug)).Result
         Assert.Equal(200, status)
         web.LastPage <- page
@@ -418,8 +418,8 @@ type TestHostSteps() =
 
     [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
     member this.WhenIPostWithoutAToken(name: string) =
-        brokerId <- brokerOf name
-        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        accountId <- brokerOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
         (web.Get(sprintf "/brokers/%s" slug)).Result |> ignore
         let fields = [ "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
         let status, _ = (web.PostForm(sprintf "/brokers/%s/transactions" slug, fields)).Result
@@ -427,8 +427,8 @@ type TestHostSteps() =
 
     [<When("I post six manual transactions to \"([^\"]+)\"")>]
     member this.WhenIPostSixManualTransactions(name: string) =
-        brokerId <- brokerOf name
-        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        accountId <- brokerOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
         let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
         let token = web.TokenOf page
         let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
@@ -440,8 +440,8 @@ type TestHostSteps() =
 
     [<When("I post two imports to \"([^\"]+)\"")>]
     member this.WhenIPostTwoImports(name: string) =
-        brokerId <- brokerOf name
-        let slug = Uri.EscapeDataString(BrokerId.value brokerId)
+        accountId <- brokerOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
         let _, page = (web.Get(sprintf "/brokers/%s" slug)).Result
         let token = web.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"

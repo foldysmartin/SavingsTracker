@@ -10,26 +10,26 @@ type Currency =
     | EUR
     | GBP
 
-type BrokerId = Broker of string
+type AccountId = Account of string
 
-module BrokerId =
-    /// Parses a broker id: trims, collapses whitespace to one space, and title-cases each word.
-    let parse (text: string) : Result<BrokerId, string> =
+module AccountId =
+    /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.
+    let parse (text: string) : Result<AccountId, string> =
         if String.IsNullOrWhiteSpace text then
-            Error "broker id is blank"
+            Error "account id is blank"
         else
             text.Split([| ' '; '\t'; '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
             |> Array.map (fun word ->
                 let rest = word.Substring(1).ToLowerInvariant()
                 Char.ToUpperInvariant(word.[0]).ToString() + rest)
             |> String.concat " "
-            |> Broker
+            |> Account
             |> Ok
 
     /// Returns the normalized text.
-    let value (brokerId: BrokerId) : string =
-        match brokerId with
-        | Broker text -> text
+    let value (accountId: AccountId) : string =
+        match accountId with
+        | Account text -> text
 
 type Isin = Isin of string
 
