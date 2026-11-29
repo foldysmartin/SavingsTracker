@@ -442,7 +442,8 @@ type TestHostSteps() =
 
     /// Posts the table's fields as a manual transaction, filling every field the table omits with
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
-    member private _.AddTransactionInto(name: string, fields: (string * string) list) =
+    /// Returns the posted form's response, so a caller can inspect the page it rendered.
+    member private _.PostTransactionInto(name: string, table: TickSpec.Table) : string =
         accountId <- accountOf name
         ensureAccount ()
         let slug = Uri.EscapeDataString(AccountId.value accountId)
@@ -451,6 +452,12 @@ type TestHostSteps() =
         web.LastPage <- page
         let token = web.TokenOf page
         let known = [ "__RequestVerificationToken"; "kind"; "isin"; "date"; "quantity"; "price"; "amount"; "fee"; "tax"; "adrFee"; "currency" ]
+
+        // The table names its fields across the header and gives their values in the first row.
+        let fields =
+            match table.Rows with
+            | [| row |] -> Array.zip table.Header row |> List.ofArray
+            | _ -> failwith "The transaction table must hold exactly one row of values."
 
         // The table's header spelling is the scenario's, so fields are matched ignoring case.
         // The scenario's own values come first, so a table entry overrides a default.
@@ -463,7 +470,7 @@ type TestHostSteps() =
 
         let valueOf key =
             supplied
-            |> List.tryFind (fun (name, _) -> System.String.Equals(name, key, StringComparison.OrdinalIgnoreCase))
+            |> List.tryFind (fun (fieldName, _) -> System.String.Equals(fieldName, key, StringComparison.OrdinalIgnoreCase))
             |> Option.map snd
             |> Option.defaultValue ""
 
@@ -471,16 +478,100 @@ type TestHostSteps() =
         let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
+        html
 
     [<When("I add a transaction to \"([^\"]+)\"")>]
     member this.WhenIAddATransactionTo(name: string, table: TickSpec.Table) =
-        // The table names its fields across the header and gives their values in the first row.
-        let fields =
-            match table.Rows with
-            | [| row |] -> Array.zip table.Header row |> List.ofArray
-            | _ -> failwith "The transaction table must hold exactly one row of values."
+        this.PostTransactionInto(name, table) |> ignore
 
-        this.AddTransactionInto(name, fields)
+    [<When("I post an invalid manual transaction to \"([^\"]+)\"")>]
+    member this.WhenIPostAnInvalidManualTransactionTo(name: string, table: TickSpec.Table) =
+        // The scenario's table is invalid on purpose, so a rendered field error is the expected
+        // response and the page that comes back is the form with the posted kind selected.
+        this.PostTransactionInto(name, table) |> ignore
+
+    /// The names of the manual-entry form's inputs split by whether they sit in a container
+    /// carrying `hidden`.
+    member private _.FormFields() : Set<string> * Set<string> =
+        // The page also renders the import form, whose file input is not a transaction field, so
+        // inspection stays inside the form that posts to the account's transaction route.
+        let opened = Regex.Match(web.LastPage, "<form\\b[^>]*/transactions\"[^>]*>")
+
+        Assert.True(opened.Success, "The page rendered no manual-entry form.")
+
+        let start = opened.Index + opened.Length
+        let closing = web.LastPage.IndexOf("</form>", start)
+
+        Assert.True(closing > start, "The manual-entry form is not closed.")
+
+        let page = web.LastPage.Substring(start, closing - start)
+
+        // The containers still open before an input determine its visibility: `hidden` on any
+        // one of them hides the input too, as a browser does.
+        let enclosingHidden (inputStart: int) =
+            let before = page.Substring(0, inputStart)
+            let openerPattern = "<(?:div|label|span|fieldset)\\b[^>]*>"
+            let closerPattern = "</(?:div|label|span|fieldset)>"
+
+            // Walk the containers in order, keeping the ones whose closing tag has not passed.
+            let unclosed =
+                Regex.Matches(before, openerPattern + "|" + closerPattern)
+                |> Seq.cast<Match>
+                |> Seq.fold
+                    (fun (stack: string list) node ->
+                        if node.Value.StartsWith "</" then
+                            match stack with
+                            | _ :: rest -> rest
+                            | [] -> []
+                        else
+                            node.Value :: stack)
+                    []
+
+            unclosed |> List.exists (fun tag -> tag.Contains(" hidden"))
+
+        let inputs =
+            Regex.Matches(page, "<input\\b[^>]*>")
+            |> Seq.cast<Match>
+            |> Seq.filter (fun node -> node.Value.Contains("name=\""))
+            |> List.ofSeq
+
+        let fieldName (node: Match) =
+            (Regex.Match(node.Value, "name=\"([^\"]+)\"")).Groups.[1].Value
+
+        let visible, hidden =
+            inputs |> List.partition (fun node -> not (enclosingHidden node.Index))
+
+        let namesOf nodes =
+            nodes
+            |> List.map fieldName
+            |> List.filter (fun name -> not (name.StartsWith "__"))
+            |> Set.ofList
+
+        namesOf visible, namesOf hidden
+
+    /// The fields a scenario names, read from its comma-separated list.
+    member private _.NamedFields(names: string) : Set<string> =
+        names.Split(',')
+        |> Array.map (fun name -> name.Trim())
+        |> Array.filter (fun name -> not (System.String.IsNullOrEmpty name))
+        |> Set.ofArray
+
+    [<Then("the form selects the kind \"([^\"]+)\"")>]
+    member _.ThenTheFormSelectsTheKind(kind: string) =
+        let selected = Regex.Match(web.LastPage, "<option value=\"([^\"]+)\" selected>")
+
+        Assert.True(selected.Success, sprintf "The form selected no kind. It rendered: %s" web.LastPage)
+        Assert.Equal(kind, selected.Groups.[1].Value)
+
+    [<Then("the visible form fields are \"([^\"]*)\"")>]
+    member this.ThenTheVisibleFormFieldsAre(names: string) =
+        let visible, _ = this.FormFields()
+        Assert.Equal<Set<string>>(this.NamedFields names, visible)
+
+    [<Then("the hidden form fields are \"([^\"]*)\"")>]
+    member this.ThenTheHiddenFormFieldsAre(names: string) =
+        let _, hidden = this.FormFields()
+        Assert.Equal<Set<string>>(this.NamedFields names, hidden)
 
     [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
     member this.WhenIPostWithoutAToken(name: string) =

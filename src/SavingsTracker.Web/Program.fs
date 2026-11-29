@@ -32,11 +32,14 @@ let private accountExists (database: AppDatabase) (accountId: AccountId) =
     Overview.list (Connection.readDatabase database.Connection)
     |> List.exists (fun account -> account.Broker = accountId)
 
-/// Renders an account's overview, with an optional banner above it.
-let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) =
+/// Renders an account's overview, with an optional banner above it. A field error keeps the posted
+/// kind and currency on the form, so the fields that kind uses stay visible after a failed POST.
+let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) (posted: Api.TransactionForm option) =
     let database = ctx.GetService<AppDatabase>()
     let overview = Overview.read (Connection.readDatabase database.Connection) target
-    let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors
+    let chosenKind = posted |> Option.map (fun form -> form.Kind)
+    let currency = posted |> Option.map (fun form -> form.Currency)
+    let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors chosenKind currency
     Views.Account.accountPage (csrfToken ctx) overview banner entryForm
 
 /// Imports the uploaded export for one account and renders its page with the outcome.
@@ -60,7 +63,7 @@ let importHandler: string -> HttpHandler =
                     | Error errors -> Error errors
                     | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
 
-                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) []) next ctx
+                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) [] None) next ctx
         }
 
 /// Shows one account's overview. A name that cannot be parsed is a missing page.
@@ -69,7 +72,7 @@ let accountPageHandler: string -> HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match AccountId.parse rawName with
         | Error _ -> notFound next ctx
-        | Ok opened -> htmlView (renderPage ctx opened None []) next ctx
+        | Ok opened -> htmlView (renderPage ctx opened None [] None) next ctx
 
 /// The kind a creation form posts, or savings when the form carries none.
 type private AccountKind =
@@ -112,7 +115,7 @@ let private createAccountHandler: HttpHandler =
                     | Ok() ->
                         let target = accountId
                         let overview = Overview.read (Connection.readDatabase database.Connection) target
-                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) []
+                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None None
                         return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
                     | Error(CreateError.AlreadyExists _) ->
                         return! listed (Some "An account with that name already exists.")
@@ -148,17 +151,17 @@ let manualEntryHandler (rawName: string) : HttpHandler =
 
                 match! ctx.TryBindFormAsync<Api.TransactionForm>() with
                 | Error reason ->
-                    return! htmlView (renderPage ctx target (Some(Views.Banner.success reason)) [ "kind", reason ]) next ctx
+                    return! htmlView (renderPage ctx target (Some(Views.Banner.success reason)) [ "kind", reason ] None) next ctx
                 | Ok posted ->
                     match Api.TransactionForm.toTransaction posted with
                     | Error fieldErrors ->
-                        return! htmlView (renderPage ctx target None fieldErrors) next ctx
+                        return! htmlView (renderPage ctx target None fieldErrors (Some posted)) next ctx
                     | Ok transaction ->
                         match Api.ManualEntry.store database target transaction with
                         | Ok _ ->
-                            return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) []) next ctx
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) [] None) next ctx
                         | Error message ->
-                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) []) next ctx
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) [] None) next ctx
         }
 
 /// Shows an account's transaction log. The log route is matched before the account route,

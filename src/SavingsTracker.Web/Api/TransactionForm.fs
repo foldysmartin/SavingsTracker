@@ -54,6 +54,18 @@ module TransactionForm =
             with _ ->
                 Error("date", sprintf "date must be yyyy-MM-dd: %s" present)
 
+    /// The form fields a kind reads. It mirrors toTransaction: a kind ignores the fields its case
+    /// does not carry, so those are the only fields its form needs to show. An unrecognised kind
+    /// reports the trade fields, which are what the kind select falls back to.
+    let fieldsFor (kind: string) : Set<string> =
+        match kind with
+        | "Dividend" ->
+            Set.ofList [ "isin"; "date"; "quantity"; "amount"; "tax"; "adrFee"; "currency" ]
+        | "Deposit" | "LendingInterest" | "InterestPayment" | "CapitalGainsTax" ->
+            Set.ofList [ "date"; "amount"; "currency" ]
+        | _ ->
+            Set.ofList [ "isin"; "date"; "quantity"; "price"; "amount"; "fee"; "currency" ]
+
     let toTransaction (form: TransactionForm) : Result<Transaction, FieldError list> =
         match Currency.parse (text (Some form.Currency)) with
         | Error reason -> Error [ "currency", reason ]

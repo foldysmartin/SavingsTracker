@@ -46,6 +46,16 @@ The web app is F# on Giraffe, using compiled `Giraffe.ViewEngine` nodes for its 
 - The web project is a `Microsoft.NET.Sdk.Web` `Exe`. It holds the composition root and views, so
   it is outside the signature-file rule of [0002](0002-fsharp-signature-contracts.md); the
   architecture tests skip `Exe` projects.
+- The manual-entry form renders every transaction kind's inputs, but only the chosen kind's are
+  visible. Each field sits in a container carrying the `hidden` attribute unless the chosen kind
+  uses it, and the containers stay enabled so a POST without scripting still carries every field.
+  The server renders the posted kind selected, so the form is correct before any script runs. One
+  small inline script listens for the kind select's `change` event and toggles each container's
+  `hidden` attribute from the kinds it lists, so a browser without scripting still sees a complete
+  form and one with scripting sees only the fields that apply. The account's currency is shown as
+  read-only text beside a hidden input, since it is fixed by the account rather than chosen per
+  transaction. Which fields a kind uses comes from the same module that parses a posted form, so
+  the visible inputs and the read fields cannot drift apart.
 
 ## Consequences
 

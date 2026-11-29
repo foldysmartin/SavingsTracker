@@ -36,14 +36,50 @@ module ManualEntry =
             fieldInput name inputType placeholder
         ]
 
+    /// The kinds whose form shows a field, as the select values the inline script compares against.
+    let private kindsSharing (name: string) : string =
+        kindOptions
+        |> List.map fst
+        |> List.filter (fun kind -> TransactionForm.fieldsFor kind |> Set.contains name)
+        |> String.concat " "
+
+    /// One field inside a container the inline script shows or hides. The container stays in the
+    /// DOM with its input enabled, so a POST without scripting still carries the field. It carries
+    /// `hidden` unless the chosen kind uses it, which keeps the server-rendered form correct
+    /// before the script runs.
+    let private fieldGroup (chosenKind: string) labelText name inputType placeholder =
+        let used = TransactionForm.fieldsFor chosenKind |> Set.contains name
+
+        div
+            ([ attr "data-fields" (kindsSharing name) ]
+             @ (if used then [] else [ _hidden ]))
+            [ label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                  span [] [ str labelText ]
+                  fieldInput name inputType placeholder
+              ] ]
+
+    /// The currency the form shows, which the posted form keeps so a failed POST does not reset it.
+    let private chosenCurrency (currency: string option) =
+        match currency |> Option.defaultValue "" with
+        | "" -> "SEK"
+        | posted -> posted
+
     /// The form that records one transaction. Every field is rendered; the kind selects which
-    /// ones apply, so nothing depends on scripting.
-    let form (accountId: AccountId) (token: string) (errors: (string * string) list) : XmlNode =
+    /// ones apply, and a small inline script hides the rest when the kind changes. The posted
+    /// kind is visible without the script.
+    let form (accountId: AccountId) (token: string) (errors: (string * string) list) (chosenKind: string option) (currency: string option) : XmlNode =
         let errorFor name =
             errors
             |> List.filter (fun (field, _) -> field = name)
             |> List.map (fun (_, reason) -> p [ _class "text-xs text-red-700" ] [ str reason ])
             |> fun nodes -> div [] nodes
+
+        let selectedKind =
+            match chosenKind with
+            | Some kind when kindOptions |> List.exists (fun (value, _) -> value = kind) -> kind
+            | _ -> fst kindOptions.Head
+
+        let currencyText = chosenCurrency currency
 
         form [ _method "post"
                _action (sprintf "/accounts/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
@@ -53,35 +89,41 @@ module ManualEntry =
 
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                 span [] [ str "Kind" ]
-                select [ _name "kind"; _class "rounded border border-gray-300 px-2 py-1" ] (
+                select [ _name "kind"; _id "kind"; _class "rounded border border-gray-300 px-2 py-1" ] (
                     kindOptions
-                    |> List.map (fun (value, label) -> option [ _value value ] [ str label ])
+                    |> List.map (fun (value, label) ->
+                        option
+                            ([ _value value ]
+                             @ (if value = selectedKind then [ _selected ] else []))
+                            [ str label ])
                 )
             ]
             errorFor "kind"
 
-            field "ISIN" "isin" "text" "IE00B77D4428"
+            fieldGroup selectedKind "ISIN" "isin" "text" "IE00B77D4428"
             errorFor "isin"
-            field "Date" "date" "date" ""
+            fieldGroup selectedKind "Date" "date" "date" ""
             errorFor "date"
-            field "Quantity" "quantity" "text" "0"
+            fieldGroup selectedKind "Quantity" "quantity" "text" "0"
             errorFor "quantity"
-            field "Price" "price" "text" "0.00"
+            fieldGroup selectedKind "Price" "price" "text" "0.00"
             errorFor "price"
-            field "Amount" "amount" "text" "0.00"
+            fieldGroup selectedKind "Amount" "amount" "text" "0.00"
             errorFor "amount"
-            field "Fee" "fee" "text" "0.00"
+            fieldGroup selectedKind "Fee" "fee" "text" "0.00"
             errorFor "fee"
-            field "Tax" "tax" "text" "0.00"
+            fieldGroup selectedKind "Tax" "tax" "text" "0.00"
             errorFor "tax"
-            field "ADR fee" "adrFee" "text" "0.00"
+            fieldGroup selectedKind "ADR fee" "adrFee" "text" "0.00"
             errorFor "adrFee"
 
-            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
-                span [] [ str "Currency" ]
-                select [ _name "currency"; _class "rounded border border-gray-300 px-2 py-1" ] [
-                    for code in [ "SEK"; "USD"; "EUR"; "GBP" ] do
-                        option [ _value code ] [ str code ]
+            // The currency is fixed: the account's page shows it as text, and the value the form
+            // posts rides in a hidden input so the POST still carries it.
+            div [ attr "data-fields" (kindsSharing "currency") ] [
+                label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                    span [] [ str "Currency" ]
+                    input [ _type "hidden"; _name "currency"; _value currencyText ]
+                    span [ _class "text-gray-900" ] [ str currencyText ]
                 ]
             ]
             errorFor "currency"
@@ -89,6 +131,16 @@ module ManualEntry =
             button [ _type "submit"
                      _class "self-start rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
                 str "Add transaction"
+            ]
+
+            script [] [
+                rawText (
+                    "document.getElementById('kind').addEventListener('change', function () {"
+                    + " document.querySelectorAll('[data-fields]').forEach(function (group) {"
+                    + " var kinds = group.getAttribute('data-fields').split(' ');"
+                    + " group.hidden = kinds.indexOf(this.value) < 0;"
+                    + " }, this); });"
+                )
             ]
         ]
 

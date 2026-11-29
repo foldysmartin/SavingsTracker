@@ -101,3 +101,20 @@ Feature: Manual transaction entry
       | kind    | date       | amount | currency |
       | Deposit | 2025-09-02 | 100.00 | USD      |
     Then the page reports "This account holds a different currency."
+
+  Scenario: A deposit form shows only the fields a deposit uses
+    Given a web account named "Manual Deposit Fields Account"
+    When I post an invalid manual transaction to "Manual Deposit Fields Account"
+      | kind    | date       | amount |
+      | Deposit | 2025-09-31 | 100.00 |
+    Then the form selects the kind "Deposit"
+    And the visible form fields are "date, amount, currency"
+    And the hidden form fields are "isin, quantity, price, fee, tax, adrFee"
+
+  Scenario: A buy form shows the fields a buy uses
+    When I post an invalid manual transaction to "Manual Buy Fields Account"
+      | kind | isin      | date       | quantity | price | amount |
+      | Buy  | IE00B77D4 | 2025-09-01 | 5        | 10.00 | 50.00  |
+    Then the form selects the kind "Buy"
+    And the visible form fields are "isin, date, quantity, price, amount, fee, currency"
+    And the hidden form fields are "tax, adrFee"
