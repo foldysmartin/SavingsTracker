@@ -1,0 +1,29 @@
+@startuml manual-transaction-entry
+!include <C4/C4_Dynamic>
+title Manual transaction entry
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(handler, "Giraffe handlers", "F# / Giraffe", "rate limit 5/min")
+  Container(form, "Api.TransactionForm", "F#", "parse posted fields")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(tx, "Savings.Transactions", "F#", "store + version stamp")
+  Container(bus, "InMemoryBus", "F#", "Messaging contract")
+  Container(overview, "Accounts.Overview", "F#", "position")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+
+Rel(handler, form, "1 POST /accounts/{name}/transactions", "in-process · form bind")
+Rel(form, tx, "2 toTransaction", "in-process")
+Rel(handler, tx, "3 store", "in-process")
+Rel(tx, bus, "4 send TransactionsWritten", "in-process")
+Rel(bus, overview, "5 dispatch updateSavings", "in-process")
+Rel(tx, db, "6 insert tx_*", "SQL")
+Rel(overview, db, "7 upsert ov_*", "SQL")
+Rel(handler, db, "8 commit or rollback", "SQL")
+
+note right of handler
+  Failures mapped to a banner:
+  duplicate · version conflict · oversell · currency mismatch · unknown account.
+end note
+@enduml

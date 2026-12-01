@@ -1,0 +1,30 @@
+@startuml update-current-account-cash
+!include <C4/C4_Dynamic>
+title Update current account cash
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(handler, "Giraffe handlers", "F# / Giraffe", "CSRF · Program.cashHandler")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(current, "Accounts.Current", "F#", "ca_* tables")
+  Container(bus, "InMemoryBus", "F#", "Messaging contract")
+  Container(overview, "Accounts.Overview", "F#", "ov_* tables")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+
+Rel(handler, current, "1 POST /accounts/{name}/cash", "in-process · amount")
+Rel(current, db, "2 upsert ca_*", "SQL")
+Rel(current, bus, "3 send CashUpdate", "in-process")
+Rel(bus, overview, "4 dispatch updateCurrent", "in-process")
+Rel(overview, db, "5 upsert ov_*", "SQL")
+Rel(handler, db, "6 commit or rollback", "SQL")
+
+note right of current
+  The amount is parsed as an invariant decimal before the unit of work.
+  The module always sends CashUpdate — there is no equality check.
+end note
+note right of handler
+  UnknownAccount → 404.
+  BusFailed → rollback, re-render with a banner.
+end note
+@enduml

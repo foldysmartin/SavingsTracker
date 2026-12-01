@@ -1,0 +1,35 @@
+@startuml import-avanza-export
+!include <C4/C4_Dynamic>
+title Import Avanza export
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(handler, "Giraffe handlers", "F# / Giraffe", "Program.importHandler · rate limit 1/5s")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(imp, "Avanza.Import", "F#", "CSV parse · merge · retry")
+  Container(tx, "Savings.Transactions", "F#", "tx_* tables")
+  Container(overview, "Accounts.Overview", "F#", "ov_* tables")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+
+Rel(handler, imp, "1 POST /accounts/{name}/import", "in-process · uploaded file")
+Rel(imp, db, "2 begin unit of work A", "SQL")
+Rel(imp, tx, "3 apply parsed transactions", "in-process")
+Rel(tx, db, "4 insert tx_*", "SQL")
+Rel(tx, overview, "5 send TransactionsWritten → dispatch", "in-process · via InMemoryBus")
+Rel(overview, db, "6 upsert ov_*", "SQL")
+Rel(imp, db, "7 rollback A on duplicates", "SQL")
+Rel(imp, db, "8 begin unit of work B", "SQL")
+Rel(imp, tx, "9 apply the remaining transactions", "in-process")
+Rel(imp, db, "10 commit B", "SQL")
+Rel(handler, db, "11 read Overview.read", "SQL")
+
+note right of imp
+  CSV parse and merge errors (ParseFailed, Merge.rows disagreements)
+  never reach the database: the handler renders the error list with line numbers.
+end note
+note right of handler
+  Stored failures reported on the page:
+  Oversell · VersionConflict · CurrencyMismatch · duplicates after one retry.
+end note
+@enduml

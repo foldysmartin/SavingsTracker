@@ -1,0 +1,26 @@
+@startuml create-current-account
+!include <C4/C4_Dynamic>
+title Create current account
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(handler, "Giraffe handlers", "F# / Giraffe", "Program.webApp · CSRF + rate limit")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(current, "Accounts.Current", "F#", "ca_* tables")
+  Container(bus, "InMemoryBus", "F#", "Messaging contract")
+  Container(overview, "Accounts.Overview", "F#", "ov_* tables")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+
+Rel(handler, current, "1 POST /current", "in-process · name + currency")
+Rel(current, bus, "2 send CurrentAccountCreated", "in-process")
+Rel(bus, overview, "3 dispatch registerCurrentAccount", "in-process")
+Rel(current, db, "4 insert ca_*", "SQL")
+Rel(overview, db, "5 insert ov_*", "SQL")
+Rel(handler, db, "6 commit", "SQL")
+
+note right of handler
+  AlreadyExists → rollback, re-render the account list with a banner.
+  BusFailed → rollback, re-render with "The account could not be created."
+end note
+@enduml

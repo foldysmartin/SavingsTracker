@@ -1,0 +1,27 @@
+@startuml refresh-exchange-rates
+!include <C4/C4_Dynamic>
+title Refresh exchange rates
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(service, "RatesRefreshService", "F# / BackgroundService", "daily, registered only by main")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(rates, "Rates", "F#", "er_* tables")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+System_Ext(ecb, "ECB daily feed", "HTTPS", "eurofxref-daily.xml")
+
+Rel(service, rates, "1 every 24 h", "in-process")
+Rel(rates, db, "2 check er_snapshot for today", "SQL")
+Rel(rates, ecb, "3 GET eurofxref-daily.xml", "HTTPS")
+Rel(rates, db, "4 upsert er_*", "SQL")
+Rel(service, db, "5 commit or rollback", "SQL")
+
+note right of rates
+  When today's snapshot already exists, nothing is fetched and no ExchangeRates is sent.
+  Rates sends ExchangeRates on the bus, but no container subscribes to it.
+end note
+note right of service
+  FetchFailed · ParseFailed · StorageFailed → rollback, log the failure, wait 24 h.
+end note
+@enduml

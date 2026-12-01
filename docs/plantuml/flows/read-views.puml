@@ -1,0 +1,28 @@
+@startuml read-views
+!include <C4/C4_Dynamic>
+title Read views
+
+Container_Boundary(web, "SavingsTracker.Web") {
+  Container(handler, "Giraffe handlers", "F# / Giraffe", "Program.webApp")
+}
+Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(overview, "Accounts.Overview", "F#", "list / read")
+  Container(tx, "Savings.Transactions", "F#", "read")
+  Container(rates, "Rates", "F#", "exchangeRates")
+}
+ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+
+Rel(handler, overview, "1a GET /", "in-process")
+Rel(handler, overview, "1b GET /accounts/{name}", "in-process")
+Rel(handler, tx, "1c GET /accounts/{name}/transactions", "in-process")
+Rel(handler, rates, "1d GET /rates", "in-process")
+Rel(overview, db, "2 select ov_*", "SQL")
+Rel(tx, db, "2 select tx_*", "SQL")
+Rel(rates, db, "2 select er_*", "SQL")
+
+note right of handler
+  Four scenarios (a–d); numbering restarts at 1 per scenario.
+  Every read goes through Connection.readDatabase: read-only, no unit of work, no bus.
+  /accounts/{name} and /accounts/{name}/transactions return 404 when the account was never created.
+end note
+@enduml
