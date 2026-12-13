@@ -154,6 +154,73 @@ module RatesTests =
         finally
             cleanup ()
 
+    /// Refreshes the full feed into the connection, collecting every message the refresh sends.
+    let private refreshCollecting (connection: Connection) =
+        let messages = System.Collections.Generic.List<ExchangeRatesRefreshed>()
+
+        let outcome =
+            refreshWith
+                (fun message ->
+                    messages.Add message
+                    Ok())
+                eurofxref
+                connection
+
+        outcome, List.ofSeq messages
+
+    [<Fact>]
+    let ``a refresh sends one converter into every currency`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, [ message ] ->
+                Assert.Equal(DateOnly.FromDateTime DateTime.Today, message.OnDate)
+
+                for currency in [ SEK; USD; EUR; GBP ] do
+                    let rates = CurrencyTable.get currency message.Rates
+                    Assert.Equal(currency, rates.BaseCurrency)
+                    Assert.Equal(message.OnDate, rates.OnDate)
+            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``the sent converters agree with the stored snapshot`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, [ message ] ->
+                let database = Connection.readDatabase connection
+
+                for amount, baseCurrency in [ money USD "10.00", SEK; money GBP "10.00", EUR; money SEK "10.00", GBP ] do
+                    let stored =
+                        Rates.exchangeRates database baseCurrency
+                        |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
+
+                    let expected = stored.Convert amount
+                    Assert.True(Result.isOk expected)
+                    Assert.Equal(expected, (CurrencyTable.get baseCurrency message.Rates).Convert amount)
+            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a second refresh on the same day sends nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            refreshCollecting connection |> ignore
+
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, messages -> Assert.Empty messages
+        finally
+            cleanup ()
+
     [<Fact>]
     let ``converting a stored snapshot cross-rates through EUR`` () =
         let connection, cleanup = tempDatabase ()

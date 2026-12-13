@@ -25,6 +25,12 @@ type RefreshError =
     | ParseFailed of reason: string
     | StorageFailed of reason: string
 
+type ExchangeRatesRefreshed =
+    {
+        OnDate: DateOnly
+        Rates: CurrencyTable<ExchangeRates>
+    }
+
 module private Sql =
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.
@@ -175,7 +181,7 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
-        (send: ExchangeRates -> Result<unit, SendError>)
+        (send: ExchangeRatesRefreshed ->Result<unit, SendError>)
         (database: Database)
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
@@ -242,10 +248,23 @@ module Rates =
                     match store with
                     | Error refreshError -> Error refreshError
                     | Ok() ->
-                        match ratesInto today EUR (Map.ofList ((EUR, 1m) :: quotes)) with
-                        | Error _ -> Error(StorageFailed "the new snapshot could not be read")
+                        let table = Map.ofList ((EUR, 1m) :: quotes)
+
+                        // The feed is complete, so every currency resolves; an error is unexpected.
+                        let into currency =
+                            match ratesInto today currency table with
+                            | Ok rates -> rates
+                            | Error error -> failwithf "the new snapshot has no rates into %s: %A" (Currency.code currency) error
+
+                        match
+                            try
+                                Ok(CurrencyTable.init into)
+                            with error ->
+                                Error error.Message
+                        with
+                        | Error reason -> Error(StorageFailed reason)
                         | Ok rates ->
-                            match send rates with
-                            | Ok() -> Ok rates
+                            match send { OnDate = today; Rates = rates } with
+                            | Ok() -> Ok rates.EUR
                             | Error(HandlerFailed(messageType, _)) ->
                                 Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))
