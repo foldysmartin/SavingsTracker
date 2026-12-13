@@ -118,3 +118,27 @@ Feature: Manual transaction entry
     Then the form selects the kind "Buy"
     And the visible form fields are "isin, date, quantity, price, amount, fee, currency"
     And the hidden form fields are "tax, adrFee"
+
+  Scenario: A buy of a security not stored yet stores the security and the transaction
+    When I add a transaction to "Manual Resolve Account"
+      | kind | isin         | date       | quantity | price | amount |
+      | Buy  | US0378331005 | 2025-09-01 | 5        | 10.00 | 50.00  |
+    Then the page reports "Transaction added."
+    And the web application has stored the security US0378331005
+    And the web account "Manual Resolve Account" has cash -50.00
+
+  Scenario: A security that cannot be resolved keeps the input and writes nothing
+    Given the security US88160R1014 cannot be found
+    When I add a transaction to "Manual Unresolved Account"
+      | kind | isin         | date       | quantity | price | amount | fee  |
+      | Buy  | US88160R1014 | 2025-09-01 | 5        | 10.00 | 50.00  | 1.50 |
+    Then the page reports "The security US88160R1014 could not be resolved: no listing was found for it."
+    And the form selects the kind "Buy"
+    And the form keeps the isin "US88160R1014"
+    And the form keeps the date "2025-09-01"
+    And the form keeps the quantity "5"
+    And the form keeps the price "10.00"
+    And the form keeps the amount "50.00"
+    And the form keeps the fee "1.50"
+    And the web account "Manual Unresolved Account" has no transactions
+    And the web application has not stored the security US88160R1014

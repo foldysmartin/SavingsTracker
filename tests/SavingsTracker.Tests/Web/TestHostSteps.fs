@@ -603,10 +603,6 @@ type TestHostSteps() =
 
         let complete = known |> List.map (fun key -> key, valueOf key)
 
-        match Isin.parse (valueOf "isin") with
-        | Ok isin -> web.Resolve isin
-        | Error _ -> ()
-
         let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
@@ -758,6 +754,30 @@ type TestHostSteps() =
 
     [<Given("the securities services answer (\\d+)")>]
     member _.GivenTheSecuritiesServicesAnswer(status: int) = web.Securities.Fail status
+
+    member private _.StoredSecurity(isin: string) =
+        let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+        SavingsTracker.Securities.Securities.read (Connection.readDatabase web.Connection) parsed
+
+    [<Then("the web application has stored the security (\\S+)")>]
+    member this.ThenTheSecurityHasBeenStored(isin: string) =
+        Assert.True((this.StoredSecurity isin).IsSome, sprintf "The security %s is not stored." isin)
+
+    [<Then("the web application has not stored the security (\\S+)")>]
+    member this.ThenTheSecurityHasNotBeenStored(isin: string) =
+        Assert.True((this.StoredSecurity isin).IsNone, sprintf "The security %s is stored." isin)
+
+    [<Then("the web account \"([^\"]+)\" has no transactions")>]
+    member _.ThenTheWebAccountHasNoTransactions(name: string) =
+        let _, transactions = Transactions.read (Connection.readDatabase web.Connection) (accountOf name)
+        Assert.Empty transactions
+
+    [<Then("the form keeps the (\\w+) \"([^\"]*)\"")>]
+    member _.ThenTheFormKeeps(field: string, value: string) =
+        let input = Regex.Match(web.LastPage, sprintf "<input\\b[^>]*name=\"%s\"[^>]*>" field)
+
+        Assert.True(input.Success, sprintf "The form has no %s input." field)
+        Assert.Contains(sprintf "value=\"%s\"" value, input.Value)
 
     [<When("I open the rates page")>]
     member _.WhenIOpenTheRatesPage() =

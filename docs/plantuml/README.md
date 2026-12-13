@@ -70,7 +70,7 @@ stdlib ships inside the PlantUML jar, so rendering is offline.
 |---|---|
 | `create-current-account` | `createAccountHandler CurrentAccountKind`, `Current.create`, `Overview.registerCurrentAccount` |
 | `create-savings-account` | `createAccountHandler SavingsAccount`, `Transactions.create`, `Overview.registerSavingsAccount` |
-| `manual-transaction-entry` | `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply` |
+| `manual-transaction-entry` | `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Securities.resolve`, `Transactions.apply` |
 | `update-current-account-cash` | `cashHandler`, `Current.updateCashAccount`, `Overview.updateCurrent` |
 | `import-avanza-export` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
 | `refresh-exchange-rates` | `ratesRefreshHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates` |

@@ -7,23 +7,40 @@ Container_Boundary(web, "SavingsTracker.Web") {
   Container(form, "Api.TransactionForm", "F#", "parse posted fields")
 }
 Container_Boundary(libs, "SavingsTracker libraries · in process") {
+  Container(securities, "Securities", "F#", "se_* tables")
   Container(tx, "Savings.Transactions", "F#", "store + version stamp")
   Container(bus, "InMemoryBus", "F#", "Messaging contract")
   Container(overview, "Accounts.Overview", "F#", "position")
 }
 ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+System_Ext(figi, "OpenFIGI", "listing service")
+System_Ext(yahoo, "Yahoo", "quote service")
 
 Rel(handler, form, "1 POST /accounts/{name}/transactions", "in-process · form bind")
 Rel(form, tx, "2 toTransaction", "in-process")
-Rel(handler, tx, "3 store", "in-process")
-Rel(tx, bus, "4 send TransactionsWritten", "in-process")
-Rel(bus, overview, "5 dispatch updateSavings", "in-process")
-Rel(tx, db, "6 insert tx_*", "SQL")
-Rel(overview, db, "7 upsert ov_*", "SQL")
-Rel(handler, db, "8 commit or rollback", "SQL")
+Rel(handler, securities, "3 resolve the ISIN of a buy, sell or dividend", "in-process")
+Rel(securities, db, "4 select se_*", "SQL")
+Rel(securities, figi, "5 POST /v3/mapping when not stored", "HTTPS")
+Rel(securities, yahoo, "6 GET /v8/finance/chart/{symbol}", "HTTPS")
+Rel(securities, db, "7 insert se_* and commit", "SQL")
+Rel(handler, tx, "8 store", "in-process")
+Rel(tx, securities, "9 read the named security", "in-process")
+Rel(securities, db, "10 select se_*", "SQL")
+Rel(tx, db, "11 insert tx_*", "SQL")
+Rel(tx, bus, "12 send TransactionsWritten", "in-process")
+Rel(bus, overview, "13 dispatch updateSavings", "in-process")
+Rel(overview, db, "14 upsert ov_*", "SQL")
+Rel(handler, db, "15 commit or rollback", "SQL")
 
+note right of securities
+  A stored security needs step 4 only: no HTTPS request.
+  A security that cannot be resolved stops the entry here: the page
+  says why, keeps the form input and writes no transaction.
+  PriceUpdated is sent with a first price; nothing subscribes to it.
+end note
 note right of handler
   Failures mapped to a banner:
-  duplicate · version conflict · oversell · currency mismatch · unknown account.
+  duplicate · version conflict · oversell · currency mismatch ·
+  unknown account · unknown security.
 end note
 @enduml
