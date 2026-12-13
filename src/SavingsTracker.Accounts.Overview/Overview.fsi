@@ -89,6 +89,11 @@ module Overview =
     /// holds. Subscribed to PriceUpdated, so it runs in the unit of work that stores the price.
     /// ExchangeRate when a conversion has no rate to use; the caller rolls back. Does not commit.
     val updatePrice: database: Database -> update: PriceUpdated -> Result<unit, OverviewError>
+    /// Revalues the account side of every position priced in another currency than its account,
+    /// with the converters the message carries. Other positions are left as they are. Subscribed
+    /// to ExchangeRatesRefreshed, so it runs in the unit of work that stores the snapshot.
+    /// ExchangeRate when a converter has no rate to use; the caller rolls back. Does not commit.
+    val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> Result<unit, OverviewError>
     /// Registers a savings account at zero cash in its currency. Subscribed to
     /// SavingsAccountCreated, so a created account is listed before it has any transaction. Does
     /// not commit.

@@ -51,6 +51,9 @@ type ValuationSteps() =
 
         bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
 
+        bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates ->
+            Overview.updateRates database rates)
+
     let query = Connection.readDatabase connection
     let feed = WireMockServer.Start()
 
@@ -70,8 +73,9 @@ type ValuationSteps() =
             usd
             sek
 
-    /// Refreshes the rates from the feed, keeping the snapshot in the given database and sending
-    /// the new rates to this scenario's subscribers, all inside one unit of work on its database.
+    /// Refreshes the rates from the feed, keeping the snapshot in the given database, then sends
+    /// the new rates to this scenario's subscribers. A day's snapshot is fetched only once per
+    /// database, so a later refresh keeps its snapshot in an empty one.
     let refreshRates (snapshots: Connection) (usd: string) (sek: string) =
         feed.ResetMappings()
 
@@ -81,13 +85,27 @@ type ValuationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let work = snapshots.beginTransaction ()
+        let mutable sent: ExchangeRatesRefreshed option = None
+        let fetching = snapshots.beginTransaction ()
 
-        match Rates.refreshExchangeRates url (fun rates -> bus.send work.Database rates) work.Database with
-        | Ok _ -> work.commit ()
+        let keep (rates: ExchangeRatesRefreshed) =
+            sent <- Some rates
+            Ok()
+
+        match Rates.refreshExchangeRates url keep fetching.Database with
+        | Ok _ -> fetching.commit ()
+        | Error error ->
+            fetching.rollback ()
+            failwithf "The rates could not be refreshed: %A" error
+
+        let message = sent |> Option.defaultWith (fun () -> failwith "The refresh sent no rates.")
+        let work = connection.beginTransaction ()
+
+        match bus.send work.Database message with
+        | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
-            failwithf "The rates could not be refreshed: %A" error
+            failwithf "The new rates could not be published: %A" error
 
     let accountId =
         AccountId.parse "Valuation" |> Result.defaultWith (fun reason -> failwith reason)
@@ -173,6 +191,9 @@ type ValuationSteps() =
 
     [<Given("the valuation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
     member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates connection usd sek
+
+    [<When("a later rate refresh quotes USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
+    member _.WhenALaterRefreshQuotes(usd: string, sek: string) = refreshRates (openDatabase ()) usd sek
 
     [<When("the valuation account tries to buy (\\d+) of (\\S+)")>]
     member _.WhenTheAccountTriesToBuy(quantity: int, isin: string) =

@@ -163,3 +163,14 @@ Feature: Account overview
     And a new price of 50 SEK is published for US0378331005
     Then the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
     And the valuation account holds 1 position
+
+  Scenario: New exchange rates revalue the positions in other currencies
+    Given a valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of US0378331005
+    And the valuation account buys 10 of IE00B77D4428
+    And a later rate refresh quotes USD 1.10 and SEK 12.10 to the euro
+    Then the position US0378331005 is worth 1000.00 USD locally and 11000.00 SEK to the account
+    And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account

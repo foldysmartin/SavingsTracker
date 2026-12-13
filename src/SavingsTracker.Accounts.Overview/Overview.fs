@@ -357,6 +357,24 @@ module Overview =
         |> List.map (fun row -> Row.text "account_id" row, update.Isin)
         |> revalueEach (storedRates database) database
 
+    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : Result<unit, OverviewError> =
+        let convert (accountCurrency: Currency) (amount: Money) =
+            (CurrencyTable.get accountCurrency rates.Rates).Convert amount
+
+        database.query (
+            """select account_id, isin from ov_security
+               where price_currency <> currency order by account_id, isin""",
+            []
+        )
+        |> List.map (fun row ->
+            let isin =
+                match Isin.parse (Row.text "isin" row) with
+                | Ok value -> value
+                | Error reason -> invalidOp reason
+
+            Row.text "account_id" row, isin)
+        |> revalueEach convert database
+
     /// The cash a stored account holds, read by the exact account_id text the row carries.
     let private cashOf (database: Query) (name: string) =
         match cashRow database name with

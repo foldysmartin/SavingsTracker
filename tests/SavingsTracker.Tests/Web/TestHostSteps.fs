@@ -118,6 +118,9 @@ type WebFixture() =
         bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
             Overview.updatePrice database update)
 
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
+            Overview.updateRates database rates)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore

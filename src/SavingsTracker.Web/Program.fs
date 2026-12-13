@@ -459,6 +459,8 @@ let private openDatabase (path: string) =
 
     bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
 
+    bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates -> Overview.updateRates database rates)
+
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore
     work.Database.execute (Overview.schemaScript, []) |> ignore
