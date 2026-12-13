@@ -96,3 +96,14 @@ module Securities =
         connection: Connection ->
         isin: Isin ->
             Result<Security, SecurityError>
+
+    /// Resolves each distinct ISIN as resolve does, in order of first appearance. Stored ISINs
+    /// are not sent to the listing service, and the others are looked up ten per request. Each
+    /// security commits on its own, so a failure never undoes the securities resolved before or
+    /// after it. Returns every security, or the errors of the ISINs that failed.
+    val resolveMany:
+        sources: SecuritySources ->
+        bus: MessageBus ->
+        connection: Connection ->
+        isins: Isin list ->
+            Result<Security list, SecurityError list>

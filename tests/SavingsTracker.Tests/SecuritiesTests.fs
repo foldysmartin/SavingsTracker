@@ -81,12 +81,24 @@ module SecuritiesTests =
     let private mappingRequest (isinText: string) =
         Request.Create().WithPath("/v3/mapping").UsingPost().WithBody(Func<string | null, bool>(fun body -> match body with null -> false | text -> text.Contains isinText))
 
+    /// Serves one batched mapping request: the stub answers any request that names the first ISIN
+    /// with one result per entry, in order.
+    let private stubListingBatch (stub: WireMockServer) (entries: (string * (string * string * string) list) list) =
+        let body =
+            entries
+            |> List.map (fun (_, listings) ->
+                sprintf """{ "data": [ %s ] }""" (listings |> List.map listingJson |> String.concat ","))
+            |> String.concat ","
+            |> sprintf "[%s]"
+
+        stub
+            .Given(mappingRequest (fst (List.head entries)))
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(body: string))
+        |> ignore
+
     /// Serves the listings for one ISIN on the OpenFIGI mapping endpoint.
     let private stubListings (stub: WireMockServer) (isinText: string) (listings: (string * string * string) list) =
-        let body = sprintf """[{ "data": [ %s ] }]""" (listings |> List.map listingJson |> String.concat ",")
-
-        stub.Given(mappingRequest isinText).RespondWith(Response.Create().WithStatusCode(200).WithBody(body: string))
-        |> ignore
+        stubListingBatch stub [ isinText, listings ]
 
     /// Serves a raw status and body for one ISIN on the OpenFIGI mapping endpoint.
     let private stubListingsRaw (stub: WireMockServer) (isinText: string) (status: int) (body: string) =
@@ -284,3 +296,98 @@ module SecuritiesTests =
             | other -> failwithf "Expected BusFailed but got: %A" other
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    // ----- resolveMany -----
+
+    let private microsoft = "US5949181045"
+
+    let private mappingPosts (stub: WireMockServer) =
+        stub.LogEntries
+        |> Seq.filter (fun entry ->
+            match Option.ofObj entry.RequestMessage with
+            | Some message -> message.Path = "/v3/mapping"
+            | None -> false)
+        |> List.ofSeq
+
+    let private resolvedMany (outcome: Result<Security list, SecurityError list>) =
+        match outcome with
+        | Ok securities -> securities
+        | Error errors -> failwithf "Expected every security to resolve but got: %A" errors
+
+    /// Serves an Apple and a Microsoft listing as one batch, with a quote each.
+    let private stubAppleAndMicrosoft (stub: WireMockServer) (first: string) (second: string) =
+        let listingOf isinText =
+            if isinText = apple then "APPLE INC", "AAPL", "US" else "MICROSOFT CORP", "MSFT", "US"
+
+        stubListingBatch stub [ first, [ listingOf first ]; second, [ listingOf second ] ]
+        stubQuote stub "AAPL" "USD" "231.45"
+        stubQuote stub "MSFT" "USD" "410.10"
+
+    [<Fact>]
+    let ``resolveMany resolves a repeated ISIN once and keeps first-appearance order`` () =
+        withServices (fun stub bus received connection ->
+            stubAppleAndMicrosoft stub microsoft apple
+
+            let securities =
+                Securities.resolveMany (sourcesOf stub) bus connection [ isin microsoft; isin apple; isin microsoft ]
+                |> resolvedMany
+
+            Assert.Equal<Isin list>([ isin microsoft; isin apple ], securities |> List.map (fun security -> security.Isin))
+            Assert.Equal(2, yahooPaths stub |> List.length)
+            Assert.Equal(1, mappingPosts stub |> List.length)
+            Assert.Equal(2, received.Count))
+
+    [<Fact>]
+    let ``resolveMany sends eleven unstored ISINs as two listing requests`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = [ for index in 1..11 -> sprintf "US%09d0" index ]
+            let tickerOf (isinText: string) = sprintf "T%s" (isinText.Substring(2, 9))
+
+            let batches = List.chunkBySize 10 isins
+
+            for batch in batches do
+                stubListingBatch stub [ for isinText in batch -> isinText, [ "SOME CORP", tickerOf isinText, "US" ] ]
+
+            for isinText in isins do
+                stubQuote stub (tickerOf isinText) "USD" "10.00"
+
+            let securities = Securities.resolveMany (sourcesOf stub) bus connection (isins |> List.map isin) |> resolvedMany
+
+            Assert.Equal(11, securities.Length)
+            Assert.Equal(2, mappingPosts stub |> List.length))
+
+    [<Fact>]
+    let ``resolveMany does not send stored ISINs to the listing service`` () =
+        withServices (fun stub bus _ connection ->
+            stubAppleAndMicrosoft stub apple microsoft
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            // The earlier request named both ISINs; a stub for the remaining one alone is needed.
+            stub.Reset()
+            stubListings stub microsoft [ "MICROSOFT CORP", "MSFT", "US" ]
+            stubQuote stub "MSFT" "USD" "410.10"
+
+            Securities.resolveMany (sourcesOf stub) bus connection [ isin apple; isin microsoft ] |> resolvedMany |> ignore
+
+            let posts = mappingPosts stub
+            Assert.Equal(1, posts.Length)
+
+            let body = posts |> List.head |> fun entry -> (match Option.ofObj entry.RequestMessage with Some message -> string message.Body | None -> "")
+            Assert.DoesNotContain(apple, body)
+            Assert.Contains(microsoft, body))
+
+    [<Fact>]
+    let ``resolveMany reports a failing ISIN and keeps the others`` () =
+        withServices (fun stub bus received connection ->
+            stubListingBatch stub [ apple, [ "APPLE INC", "AAPL", "US" ]; microsoft, [ "MICROSOFT CORP", "MSFT", "US" ] ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            stubQuoteRaw stub "MSFT" 500 "boom"
+
+            match Securities.resolveMany (sourcesOf stub) bus connection [ isin apple; isin microsoft ] with
+            | Error [ FetchFailed(failed, _) ] -> Assert.Equal(isin microsoft, failed)
+            | other -> failwithf "Expected a single FetchFailed but got: %A" other
+
+            let database = Connection.readDatabase connection
+            Assert.True((Securities.read database (isin apple)).IsSome)
+            Assert.Equal(None, Securities.read database (isin microsoft))
+            Assert.Equal(1, received.Count))

@@ -105,67 +105,75 @@ module private Services =
     let quoteSymbol (suffix: string) (listing: Listing) : string =
         listing.Ticker.Replace('/', '-').Replace(' ', '-') + suffix
 
-    /// Sends one request and returns the body, mapping status codes and transport failures.
-    let private send (isin: Isin) (request: HttpRequestMessage) : Result<string, SecurityError> =
+    /// Sends one request and returns the body, mapping status codes and transport failures to the
+    /// error of whichever ISIN the caller names.
+    let private send (request: HttpRequestMessage) : Result<string, Isin -> SecurityError> =
         try
             use client = new HttpClient()
             client.Timeout <- TimeSpan.FromSeconds 15.0
             use response = client.SendAsync(request).GetAwaiter().GetResult()
 
             if response.StatusCode = HttpStatusCode.TooManyRequests then
-                Error(Throttled isin)
+                Error Throttled
             elif not response.IsSuccessStatusCode then
-                Error(FetchFailed(isin, sprintf "the service answered %d" (int response.StatusCode)))
+                Error(fun isin -> FetchFailed(isin, sprintf "the service answered %d" (int response.StatusCode)))
             else
                 Ok(response.Content.ReadAsStringAsync().GetAwaiter().GetResult())
         with error ->
-            Error(FetchFailed(isin, error.Message))
+            Error(fun isin -> FetchFailed(isin, error.Message))
 
     let private tryText (name: string) (element: JsonElement) : string option =
         match element.TryGetProperty name with
         | true, property when property.ValueKind = JsonValueKind.String -> Option.ofObj (property.GetString())
         | _ -> None
 
-    /// Asks the listing service for the ISIN's listing on the home exchange.
-    let fetchListing (sources: SecuritySources) (isin: Isin) (exchangeCode: string) : Result<Listing, SecurityError> =
+    /// The most jobs the listing service accepts in one request.
+    let listingBatchSize = 10
+
+    /// Reads one job's answer from the listing service: its entry on the home exchange.
+    let private listingOf (isin: Isin) (exchangeCode: string) (job: JsonElement) : Result<Listing, SecurityError> =
+        match job.TryGetProperty "data" with
+        | true, data when data.ValueKind = JsonValueKind.Array ->
+            data.EnumerateArray()
+            |> Seq.choose (fun entry ->
+                match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
+                | Some code, Some name, Some ticker when code = exchangeCode ->
+                    Some { Name = name; Ticker = ticker; ExchangeCode = code }
+                | _ -> None)
+            |> Seq.tryHead
+            |> function
+                | Some listing -> Ok listing
+                | None -> Error(NotFound isin)
+        | _ -> Error(NotFound isin)
+
+    /// Asks the listing service for up to listingBatchSize ISINs at once, each with the exchange
+    /// code of its home exchange. Returns one result per job, in order.
+    let fetchListings (sources: SecuritySources) (jobs: (Isin * string) list) : Result<Listing, SecurityError> list =
         let body =
-            JsonSerializer.Serialize [| {| idType = "ID_ISIN"; idValue = Isin.value isin |} |]
+            JsonSerializer.Serialize(
+                jobs |> List.map (fun (isin, _) -> {| idType = "ID_ISIN"; idValue = Isin.value isin |}) |> Array.ofList
+            )
 
         use request =
             new HttpRequestMessage(HttpMethod.Post, sources.OpenFigiUrl.TrimEnd('/') + "/v3/mapping")
 
         request.Content <- new StringContent(body, Text.Encoding.UTF8, "application/json")
 
-        send isin request
-        |> Result.bind (fun payload ->
+        let failAll (error: Isin -> SecurityError) = jobs |> List.map (fun (isin, _) -> Error(error isin))
+
+        match send request with
+        | Error error -> failAll error
+        | Ok payload ->
             try
                 use document = JsonDocument.Parse payload
+                let root = document.RootElement
 
-                let job =
-                    if document.RootElement.ValueKind = JsonValueKind.Array && document.RootElement.GetArrayLength() > 0 then
-                        Some(document.RootElement[0])
-                    else
-                        None
-
-                match job with
-                | None -> Error(ParseFailed(isin, "the listing answer has no result"))
-                | Some job ->
-                    match job.TryGetProperty "data" with
-                    | true, data when data.ValueKind = JsonValueKind.Array ->
-                        data.EnumerateArray()
-                        |> Seq.choose (fun entry ->
-                            match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
-                            | Some code, Some name, Some ticker when code = exchangeCode ->
-                                Some { Name = name; Ticker = ticker; ExchangeCode = code }
-                            | _ -> None)
-                        |> Seq.tryHead
-                        |> function
-                            | Some listing -> Ok listing
-                            | None -> Error(NotFound isin)
-                    | _ -> Error(NotFound isin)
+                if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() < jobs.Length then
+                    failAll (fun isin -> ParseFailed(isin, "the listing answer does not match the request"))
+                else
+                    jobs |> List.mapi (fun index (isin, exchangeCode) -> listingOf isin exchangeCode root[index])
             with error ->
-                Error(ParseFailed(isin, error.Message)))
-
+                failAll (fun isin -> ParseFailed(isin, error.Message))
     /// Asks the quote service for a symbol's price, converting pence to pounds. Returns the price
     /// and its supported currency.
     let fetchQuote (sources: SecuritySources) (isin: Isin) (symbol: string) : Result<Price * Currency, SecurityError> =
@@ -175,7 +183,8 @@ module private Services =
                 sprintf "%s/v8/finance/chart/%s?range=1d&interval=1d" (sources.YahooUrl.TrimEnd('/')) (Uri.EscapeDataString symbol)
             )
 
-        send isin request
+        send request
+        |> Result.mapError (fun error -> error isin)
         |> Result.bind (fun payload ->
             try
                 use document = JsonDocument.Parse payload
@@ -334,22 +343,71 @@ module Securities =
             rollBack ()
             Error(StorageFailed(isin, error.Message))
 
-    let resolve (sources: SecuritySources) (bus: MessageBus) (connection: Connection) (isin: Isin) : Result<Security, SecurityError> =
-        let stored =
-            try
-                Ok(readStored connection isin)
-            with error ->
-                Error(StorageFailed(isin, error.Message))
+    /// Fetches and stores every given ISIN that is not stored yet, each in its own unit of work,
+    /// and returns one result per distinct ISIN in order of first appearance.
+    let private resolveEach
+        (sources: SecuritySources)
+        (bus: MessageBus)
+        (connection: Connection)
+        (isins: Isin list)
+        : (Isin * Result<Security, SecurityError>) list =
+        let distinct = List.distinct isins
 
-        match stored with
-        | Error error -> Error error
-        | Ok(Some security) -> Ok security
-        | Ok None ->
-            match Services.homeExchange isin with
-            | None -> Error(NotFound isin)
-            | Some(exchangeCode, suffix) ->
-                Services.fetchListing sources isin exchangeCode
-                |> Result.bind (fun listing ->
-                    Services.fetchQuote sources isin (Services.quoteSymbol suffix listing)
-                    |> Result.bind (fun (price, currency) ->
-                        store bus connection (DateOnly.FromDateTime DateTime.Today) isin listing price currency))
+        let stored =
+            distinct
+            |> List.map (fun isin ->
+                isin,
+                try
+                    Ok(readStored connection isin)
+                with error ->
+                    Error(StorageFailed(isin, error.Message)))
+
+        // The unstored ISINs whose prefix has a home exchange are looked up, ten per request.
+        let listings =
+            stored
+            |> List.choose (fun (isin, found) ->
+                match found, Services.homeExchange isin with
+                | Ok None, Some(exchangeCode, suffix) -> Some(isin, exchangeCode, suffix)
+                | _ -> None)
+            |> List.chunkBySize Services.listingBatchSize
+            |> List.collect (fun batch ->
+                let answers = Services.fetchListings sources (batch |> List.map (fun (isin, exchangeCode, _) -> isin, exchangeCode))
+
+                List.zip batch answers
+                |> List.map (fun ((isin, _, suffix), answer) -> isin, (answer |> Result.map (fun listing -> listing, suffix))))
+            |> Map.ofList
+
+        let today = DateOnly.FromDateTime DateTime.Today
+
+        stored
+        |> List.map (fun (isin, found) ->
+            let outcome =
+                match found with
+                | Error error -> Error error
+                | Ok(Some security) -> Ok security
+                | Ok None ->
+                    match Map.tryFind isin listings with
+                    | None -> Error(NotFound isin)
+                    | Some(Error error) -> Error error
+                    | Some(Ok(listing, suffix)) ->
+                        Services.fetchQuote sources isin (Services.quoteSymbol suffix listing)
+                        |> Result.bind (fun (price, currency) -> store bus connection today isin listing price currency)
+
+            isin, outcome)
+
+    let resolve (sources: SecuritySources) (bus: MessageBus) (connection: Connection) (isin: Isin) : Result<Security, SecurityError> =
+        match resolveEach sources bus connection [ isin ] with
+        | [ _, outcome ] -> outcome
+        | _ -> Error(StorageFailed(isin, "the security was not resolved"))
+
+    let resolveMany
+        (sources: SecuritySources)
+        (bus: MessageBus)
+        (connection: Connection)
+        (isins: Isin list)
+        : Result<Security list, SecurityError list> =
+        let outcomes = resolveEach sources bus connection isins |> List.map snd
+
+        match List.choose (function Error error -> Some error | Ok _ -> None) outcomes with
+        | [] -> Ok(List.choose (function Ok security -> Some security | Error _ -> None) outcomes)
+        | errors -> Error errors
