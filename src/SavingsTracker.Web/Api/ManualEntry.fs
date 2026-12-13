@@ -167,6 +167,9 @@ module ManualEntry =
         | Error(TransactionError.Oversell(isin, owned, shortfall)) ->
             work.rollback ()
             Error(sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned))
+        | Error(TransactionError.UnknownSecurity isin) ->
+            work.rollback ()
+            Error(sprintf "The security %s is not known." (Isin.value isin))
         | Error(TransactionError.BusFailed(_, HandlerError boxed)) ->
             work.rollback ()
 

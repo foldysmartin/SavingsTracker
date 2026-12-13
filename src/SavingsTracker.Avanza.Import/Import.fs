@@ -535,6 +535,7 @@ module Import =
         | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
         | TransactionError.UnknownAccount accountId ->
             [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
+        | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
         | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a

@@ -29,6 +29,9 @@
     <EmbeddedResource Include="Transactions/Features/ManualEntry.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.ManualEntry.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Transactions/Features/UnknownSecurity.feature">
+      <LogicalName>SavingsTracker.Tests.Transactions.Features.UnknownSecurity.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
     </EmbeddedResource>

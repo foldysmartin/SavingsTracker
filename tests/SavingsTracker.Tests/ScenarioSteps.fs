@@ -2,6 +2,7 @@ namespace SavingsTracker.Tests
 
 open System
 open System.Globalization
+open System.Text.RegularExpressions
 open global.Xunit
 open TickSpec
 open SavingsTracker.Shared
@@ -79,6 +80,15 @@ type ScenarioSteps() =
             | _ -> None)
 
 
+    let isinOf (text: string) =
+        Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
+
+    let oneShare =
+        Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let unitPrice =
+        Price.parse "10" |> Result.defaultWith (fun reason -> failwith reason)
+
     let sampleBuy () =
         let day = nextDay
         nextDay <- nextDay + 1
@@ -96,6 +106,8 @@ type ScenarioSteps() =
     let applyMany count =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
         ensureAccount ()
+        // Stored before the unit of work begins, which would otherwise hold the write lock.
+        database.Resolve [ isinOf "IE00B77D4428" ]
         let work = database.BeginWork ()
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
@@ -121,6 +133,13 @@ type ScenarioSteps() =
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
         ensureAccount ()
+
+        // Store the securities the file names, so the transactions can be written.
+        Regex.Matches(csv, @"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b")
+        |> Seq.map (fun matched -> isinOf matched.Value)
+        |> List.ofSeq
+        |> database.Resolve
+
         // Import.parse opens, commits and rolls back its own units of work on the connection.
         importOutcome <- Some(Import.parse bus database.Connection accountId csv)
 
@@ -426,6 +445,26 @@ type ScenarioSteps() =
             Assert.Equal(dateOf date, rowDate)
             Assert.Equal(money amount, rowAmount)
         | other -> failwithf "Expected one capital gains tax but stored %A" other
+
+    // Unknown security feature
+
+    [<Given("a buy of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenABuyOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Buy(isinOf isin, dateOf date, unitPrice, money "10", None, oneShare) ]
+
+    [<Given("a sell of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenASellOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Sell(isinOf isin, dateOf date, unitPrice, money "10", None, oneShare) ]
+
+    [<Given("a dividend of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADividendOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Dividend(isinOf isin, dateOf date, oneShare, money "10", money "0", money "0") ]
+
+    [<Then("apply reports the unknown security (\\S+)")>]
+    member _.ThenApplyReportsTheUnknownSecurity(isin: string) =
+        match applyOutcome with
+        | Some(Error(TransactionError.UnknownSecurity unknown)) -> Assert.Equal(isin, Isin.value unknown)
+        | other -> failwithf "Expected an unknown-security failure but got %A" other
 
     // Versioning feature
 

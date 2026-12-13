@@ -109,6 +109,7 @@ type WebFixture() =
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Securities.Securities.schemaScript, []) |> ignore
         work.commit ()
 
         opened, bus
@@ -176,6 +177,22 @@ type WebFixture() =
 
     /// The stand-in for the services securities are looked up in.
     member _.Securities = securities
+
+    /// Stores the security, which a transaction naming it depends on.
+    member _.Resolve(isin: Isin) =
+        let sources: SavingsTracker.Securities.SecuritySources =
+            { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+
+        match SavingsTracker.Securities.Securities.resolve sources bus connection isin with
+        | Ok _ -> ()
+        | Error error -> failwithf "The security could not be resolved: %A" error
+
+    /// Stores every security a posted text names.
+    member this.ResolveNamedIn(text: string) =
+        for matched in Regex.Matches(text, @"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b") do
+            match Isin.parse matched.Value with
+            | Ok isin -> this.Resolve isin
+            | Error reason -> failwith reason
 
     member _.LastPage
         with get () = lastPage
@@ -281,6 +298,14 @@ type TestHostSteps() =
 
     let apply (transactions: Transaction list) =
         ensureAccount ()
+
+        for transaction in transactions do
+            match transaction with
+            | Buy(isin, _, _, _, _, _)
+            | Sell(isin, _, _, _, _, _)
+            | Dividend(isin, _, _, _, _, _) -> web.Resolve isin
+            | _ -> ()
+
         let work = web.Connection.beginTransaction ()
 
         match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database accountId transactions with
@@ -330,6 +355,7 @@ type TestHostSteps() =
 
     [<When("I post the CSV file to \"([^\"]+)\"")>]
     member this.WhenIPostTheCsvFileTo(name: string, text: string) =
+        web.ResolveNamedIn text
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let _, page = (web.Get "/").Result
@@ -468,6 +494,7 @@ type TestHostSteps() =
 
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
+        web.ResolveNamedIn text
         let token = web.TokenOf web.LastPage
         let path = sprintf "/accounts/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
         let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
@@ -518,6 +545,7 @@ type TestHostSteps() =
 
     /// Opens the account's page, so the scenario has a token, then posts the CSV to that account.
     member private _.ImportInto(name: string, text: string) =
+        web.ResolveNamedIn text
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
@@ -584,6 +612,11 @@ type TestHostSteps() =
             |> Option.defaultValue ""
 
         let complete = known |> List.map (fun key -> key, valueOf key)
+
+        match Isin.parse (valueOf "isin") with
+        | Ok isin -> web.Resolve isin
+        | Error _ -> ()
+
         let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
