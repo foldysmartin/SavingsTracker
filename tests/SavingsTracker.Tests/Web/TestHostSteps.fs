@@ -82,6 +82,17 @@ module private Feed =
   </Cube>
 </gesmes:Envelope>"""
 
+/// The system clock moved ahead by the days a scenario has let pass.
+type private ShiftedClock() =
+    inherit TimeProvider()
+
+    let mutable days = 0
+
+    member _.Advance(count: int) = days <- days + count
+
+    override _.GetUtcNow() =
+        TimeProvider.System.GetUtcNow().AddDays(float days)
+
 /// Builds the web application in process over a database of its own, so a scenario's writes and
 /// its rate limiter state are both isolated.
 type WebFixture() =
@@ -126,6 +137,9 @@ type WebFixture() =
 
     let securities = SecuritiesStub()
 
+    /// The clock the app reads, which a scenario can move ahead.
+    let clock = ShiftedClock()
+
     let application =
         let builder = WebApplication.CreateBuilder()
 
@@ -141,6 +155,7 @@ type WebFixture() =
 
         builder.WebHost.UseTestServer() |> ignore
         Program.configureServices builder.Services database
+        builder.Services.AddSingleton<TimeProvider>(clock) |> ignore
         builder.Services.AddAntiforgery() |> ignore
 
         let app = builder.Build()
@@ -174,6 +189,9 @@ type WebFixture() =
         stub.ResetMappings()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
         |> ignore
+
+    /// Moves the app's clock ahead.
+    member _.AdvanceDays(count: int) = clock.Advance count
 
     /// The stand-in for the services securities are looked up in.
     member _.Securities = securities
@@ -804,3 +822,74 @@ type TestHostSteps() =
 
     [<Then("the rate feed was fetched once")>]
     member _.ThenTheRateFeedWasFetchedOnce() = Assert.Equal(1, web.StubRequestCount)
+
+    [<Given("the quote for (\\S+) changes to ([\\d.]+)")>]
+    member _.GivenTheQuoteChanges(isin: string, price: string) = web.Securities.Quotes(isin, price)
+
+    /// A security is fetched at most once a day, and resolving it counted as that day's fetch.
+    [<Given("a day has passed")>]
+    member _.GivenADayHasPassed() = web.AdvanceDays 1
+
+    [<When("I refresh the prices")>]
+    member _.WhenIRefreshThePrices() =
+        let _, page = (web.Get "/").Result
+        let token = web.TokenOf page
+        let status, html = (web.PostForm("/prices/refresh", [ "__RequestVerificationToken", token ])).Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<When("I post a price refresh without a token")>]
+    member _.WhenIPostAPriceRefreshWithoutAToken() =
+        (web.Get "/").Result |> ignore
+        let status, _ = (web.PostForm("/prices/refresh", [])).Result
+        web.LastStatus <- status
+
+    [<Given("the web account has a sell of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for proceeds ([\\d.]+)")>]
+    member _.GivenTheWebAccountHasASell(isin: string, date: string, proceeds: string) =
+        let parsedIsin = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+
+        apply [
+            Sell(
+                parsedIsin,
+                dateOf date,
+                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+                money proceeds,
+                None,
+                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+            )
+        ]
+
+    [<Given("the web quote service has no price for (\\S+)")>]
+    member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin
+
+    [<Given("the quote for (\\S+) answers (\\d+)")>]
+    member _.GivenTheQuoteAnswers(isin: string, status: int) = web.Securities.QuoteFails(isin, status)
+
+    /// Writes the position straight into the overview, as for one written before securities were
+    /// stored: the account holds it, and no security is stored for it.
+    [<Given("the overview holds a share of the never stored ISIN (\\S+)")>]
+    member _.GivenTheOverviewHoldsANeverStoredShare(isin: string) =
+        let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+
+        let buy =
+            Buy(
+                parsed,
+                dateOf "2025-09-02",
+                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+                money "1",
+                None,
+                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+            )
+
+        ensureAccount ()
+        let work = web.Connection.beginTransaction ()
+
+        match Overview.updateSavings work.Database accountId [ buy ] with
+        | Ok() -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The position could not be written: %A" error
+
+    [<Then("the price services received (\\d+) requests")>]
+    member _.ThenThePriceServicesReceived(count: int) =
+        Assert.Equal(count, web.Securities.RequestCount)

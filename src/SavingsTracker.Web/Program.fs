@@ -112,7 +112,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
             let listed (error: string option) =
                 let accounts = Overview.list (Connection.readDatabase database.Connection)
-                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts error) next ctx
+                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None error) next ctx
 
             match AccountId.parse (text "name") with
             | Error reason -> return! listed (Some reason)
@@ -155,12 +155,37 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         return! listed (Some "The account could not be created.")
         }
 
+/// Renders the accounts list, with an optional banner above it.
+let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+    let database = ctx.GetService<AppDatabase>()
+    let accounts = Overview.list (Connection.readDatabase database.Connection)
+    Views.Accounts.accountsPage (csrfToken ctx) accounts banner None
+
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =
-    fun next ctx ->
+    fun next ctx -> htmlView (renderAccounts ctx None) next ctx
+
+/// Refreshes the price of every security some savings account still holds shares of, as of the
+/// clock's local date.
+let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (database: AppDatabase) : RefreshReport =
+    let held =
+        Overview.list (Connection.readDatabase database.Connection)
+        |> List.collect (function
+            | Account.Savings savings -> savings.Securities
+            | Account.Current _ -> [])
+        |> List.filter (fun security -> Quantity.value security.Owned > 0)
+        |> List.map (fun security -> security.Isin)
+
+    let today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime)
+    Securities.refreshPrices sources database.Bus database.Connection today held
+
+/// Refreshes the held securities' prices and re-renders the accounts list with the outcome.
+let pricesRefreshHandler: HttpHandler =
+    fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         let database = ctx.GetService<AppDatabase>()
-        let accounts = Overview.list (Connection.readDatabase database.Connection)
-        htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None) next ctx
+
+        let report = refreshHeldPrices (ctx.GetService<SecuritySources>()) (ctx.GetService<TimeProvider>()) database
+        htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
 
 /// Renders the rates page from the stored snapshot, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
@@ -317,6 +342,7 @@ let webApp: HttpHandler =
 
         POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
         POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
+        POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
         POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
 
         GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
@@ -379,6 +405,7 @@ let private securitySources (configuration: Microsoft.Extensions.Configuration.I
 /// Registers the services the request pipeline reads.
 let configureServices (services: IServiceCollection) (database: AppDatabase) =
     services.AddSingleton database |> ignore
+    services.AddSingleton<TimeProvider>(TimeProvider.System) |> ignore
 
     services.AddSingleton<SecuritySources>(
         Func<IServiceProvider, SecuritySources>(fun provider ->
@@ -480,6 +507,36 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
                     refreshOnce ()
         }
 
+/// Refreshes the held securities' prices once per day, logging the report and any securities left
+/// unrefreshed, and waiting 24 hours before the next attempt. Registered only by main, so an
+/// in-process host used by tests never starts it.
+type PricesRefreshService(database: AppDatabase, clock: TimeProvider, sources: SecuritySources, logger: Microsoft.Extensions.Logging.ILogger<PricesRefreshService>) =
+    inherit Microsoft.Extensions.Hosting.BackgroundService()
+
+    let refreshOnce () =
+        try
+            let report = refreshHeldPrices sources clock database
+            logger.LogInformation("Refreshed security prices: {Report}", sprintf "%A" report)
+
+            if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
+                logger.LogWarning("Some security prices could not be refreshed: {Report}", sprintf "%A" report)
+        with error ->
+            logger.LogWarning(error, "Security prices could not be refreshed.")
+
+    override _.ExecuteAsync(stoppingToken: System.Threading.CancellationToken) =
+        task {
+            // The same cadence as the exchange rates; the on-demand button covers the time before
+            // the first refresh.
+            while not stoppingToken.IsCancellationRequested do
+                try
+                    do! System.Threading.Tasks.Task.Delay(TimeSpan.FromHours 24.0, stoppingToken)
+                with :? System.OperationCanceledException ->
+                    ()
+
+                if not stoppingToken.IsCancellationRequested then
+                    refreshOnce ()
+        }
+
 [<EntryPoint>]
 let main args =
     let builder = WebApplication.CreateBuilder args
@@ -488,6 +545,7 @@ let main args =
     configureServices builder.Services database
     builder.Services.AddAntiforgery() |> ignore
     builder.Services.AddHostedService<RatesRefreshService>() |> ignore
+    builder.Services.AddHostedService<PricesRefreshService>() |> ignore
 
     let app = builder.Build()
 

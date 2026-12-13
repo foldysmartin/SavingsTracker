@@ -2,6 +2,7 @@ namespace Views
 
 open Giraffe.ViewEngine
 open SavingsTracker.Accounts
+open SavingsTracker.Securities
 open SavingsTracker.Shared
 
 /// The list of accounts that have activity.
@@ -73,8 +74,74 @@ module Accounts =
             ]
         ]
 
-    /// Renders the accounts list, with an optional error above the table.
-    let accountsPage (token: string) (accounts: Account list) (error: string option) : XmlNode =
+    /// The line for one security that could not be refreshed, or None for throttling, which is
+    /// reported once for the whole run.
+    let private failureLine (error: SecurityError) : string option =
+        match error with
+        | Throttled _ -> None
+        | NotFound isin
+        | UnsupportedCurrency(isin, _)
+        | FetchFailed(isin, _)
+        | ParseFailed(isin, _)
+        | StorageFailed(isin, _) -> Some(SecurityText.unrefreshedLine isin error)
+        | BusFailed _ -> Some "A new price could not be stored."
+
+    /// The banner reporting how a price refresh went: the counts, then throttling, then one line per
+    /// failure. A run with none of these had nothing due. Red when any security was left
+    /// unrefreshed, green otherwise.
+    let refreshOutcome (report: RefreshReport) : XmlNode =
+        let throttled =
+            report.Failed
+            |> List.filter (function
+                | Throttled _ -> true
+                | _ -> false)
+
+        // The security the service refused counts with the ones never asked for.
+        let unrefreshed = throttled.Length + report.NotAttempted.Length
+        let failures = report.Failed |> List.choose failureLine
+
+        let lines =
+            [
+                if not (List.isEmpty report.Updated && List.isEmpty report.Unchanged) then
+                    sprintf "Prices refreshed: %d updated, %d unchanged." report.Updated.Length report.Unchanged.Length
+
+                if unrefreshed > 0 then
+                    let counted = if unrefreshed = 1 then "security was" else "securities were"
+                    sprintf "The price service is limiting requests; %d %s not refreshed." unrefreshed counted
+
+                yield! failures
+            ]
+
+        let colours =
+            if unrefreshed = 0 && List.isEmpty failures then
+                "border-green-300 bg-green-50 text-green-900"
+            else
+                "border-red-300 bg-red-50 text-red-900"
+
+        let shown =
+            if List.isEmpty lines then [ "Already up to date." ] else lines
+
+        div [ _class ("mb-6 rounded border px-4 py-3 " + colours) ] [
+            for line in shown -> p [] [ str line ]
+        ]
+
+    /// The form that refreshes the prices of the held securities.
+    let private refreshForm (token: string) : XmlNode =
+        form [ _method "post"; _action "/prices/refresh"; _class "mb-6" ] [
+            input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
+            button [ _type "submit"
+                     _class "rounded border border-gray-900 px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-100" ] [
+                str "Refresh prices"
+            ]
+        ]
+
+    /// Renders the accounts list, with an optional banner and error above the table.
+    let accountsPage
+        (token: string)
+        (accounts: Account list)
+        (banner: XmlNode option)
+        (error: string option)
+        : XmlNode =
         let table =
             if List.isEmpty accounts then
                 [
@@ -108,7 +175,9 @@ module Accounts =
             @ [ p [ _class "mb-6 text-sm" ] [
                     a [ _href "/rates"; _class "underline" ] [ str "Exchange rates" ]
                 ] ]
+            @ (banner |> Option.toList)
             @ errorLine
             @ [ createForm token ]
+            @ [ refreshForm token ]
             @ table
         )

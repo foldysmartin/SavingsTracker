@@ -15,6 +15,7 @@ type SecuritiesStub() =
     let server = WireMockServer.Start()
     let unlisted = ConcurrentDictionary<string, bool>()
     let unpriced = ConcurrentDictionary<string, bool>()
+    let prices = ConcurrentDictionary<string, string>()
 
     let exchangeCodes = [ "US"; "LN"; "GR"; "IM"; "NA"; "SM"; "SS"; "GY"; "FP"; "FH" ]
 
@@ -44,11 +45,18 @@ type SecuritiesStub() =
         path.Substring(path.LastIndexOf '/' + 1).Split('.').[0]
 
     let quote (request: IRequestMessage) : string =
+        let isin = quotedIsin request.Path
+
         let meta =
-            if unpriced.ContainsKey(quotedIsin request.Path) then
+            if unpriced.ContainsKey isin then
                 """{ "currency": null, "regularMarketPrice": null }"""
             else
-                """{ "currency": "SEK", "regularMarketPrice": 100 }"""
+                let price =
+                    match prices.TryGetValue isin with
+                    | true, changed -> changed
+                    | false, _ -> "100"
+
+                sprintf """{ "currency": "SEK", "regularMarketPrice": %s }""" price
 
         sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta
 
@@ -86,6 +94,22 @@ type SecuritiesStub() =
 
     /// Makes the quote service know the ISIN's symbol but have neither a price nor a currency.
     member _.WithoutQuote(isin: string) = unpriced.[isin] <- true
+
+    /// Makes the quote service answer the ISIN with another price.
+    member _.Quotes(isin: string, price: string) = prices.[isin] <- price
+
+    /// Makes the quote service answer the ISIN's quote with the status.
+    member _.QuoteFails(isin: string, status: int) =
+        let symbol = "/v8/finance/chart/" + isin
+
+        let namesIsin =
+            Func<string, bool>(fun path ->
+                path = symbol || path.StartsWith(symbol + ".", StringComparison.Ordinal))
+
+        server
+            .Given(Request.Create().WithPath(namesIsin).UsingGet())
+            .AtPriority(-1)
+            .RespondWith(Response.Create().WithStatusCode(status))
 
     /// Makes both services answer every request with the status.
     member _.Fail(status: int) =
