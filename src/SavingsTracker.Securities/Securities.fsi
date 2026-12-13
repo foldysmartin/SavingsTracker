@@ -74,6 +74,10 @@ type RefreshReport =
         Failed: SecurityError list
     }
 
+/// Resolves securities by ISIN and keeps their prices current. Each security commits in its own
+/// unit of work, so work done before a failure is never lost or fetched again; PriceUpdated
+/// handlers run inside that unit of work, and a handler error rolls the security back. Reads
+/// never fetch.
 module Securities =
     /// The SQL that creates the se_ tables and indexes when absent. Idempotent.
     val schemaScript: string
