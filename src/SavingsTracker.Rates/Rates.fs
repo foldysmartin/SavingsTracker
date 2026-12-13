@@ -164,6 +164,10 @@ module Rates =
         with error ->
             Error error.Message
 
+    /// The supported currencies, other than the EUR base, that the feed does not quote.
+    let private missingQuotes (quotes: (Currency * decimal) list) : Currency list =
+        [ USD; SEK; GBP ] |> List.filter (fun currency -> quotes |> List.forall (fun (quoted, _) -> quoted <> currency))
+
     let exchangeRates (database: Query) (baseCurrency: Currency) : Result<ExchangeRates, ExchangeRateError> =
         match latestDate database with
         | None -> Error NoSnapshot
@@ -208,6 +212,9 @@ module Rates =
             | Ok payload ->
                 match parseFeed payload with
                 | Error reason -> Error(ParseFailed reason)
+                | Ok(_, quotes) when not (List.isEmpty (missingQuotes quotes)) ->
+                    let missing = missingQuotes quotes |> List.map Currency.code |> String.concat ", "
+                    Error(ParseFailed(sprintf "the feed does not quote %s" missing))
                 | Ok(_, quotes) ->
                     let write quoteCurrency rate =
                         database.execute (

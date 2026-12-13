@@ -38,7 +38,8 @@ module Rates =
     val schemaScript: string
 
     /// Fetches the feed at url, stores today's supported quotes as the snapshot, and sends the
-    /// resulting rates. Returns the stored snapshot when it is already today's without fetching or
+    /// resulting rates. A feed that does not quote every supported currency fails with
+    /// ParseFailed naming the missing codes, and nothing is stored or sent. Returns the stored snapshot when it is already today's without fetching or
     /// sending. Does not commit; the caller owns the database transaction.
     val refreshExchangeRates:
         url: string ->

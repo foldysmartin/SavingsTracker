@@ -33,8 +33,8 @@ module RatesTests =
   </Cube>
 </gesmes:Envelope>"""
 
-    /// A feed that quotes only some of the currencies the tracker supports, so a fact can prove an
-    /// absent supported currency stays missing rather than being invented.
+    /// A feed that quotes only some of the currencies the tracker supports, so a fact can prove a
+    /// refresh refuses it.
     let private partialFeed =
         """<?xml version="1.0" encoding="UTF-8"?>
 <gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
@@ -87,7 +87,7 @@ module RatesTests =
 
     /// Serves the canned feed on a stub the refresh reads from, and refreshes once into the given
     /// database. Returns the stored rates.
-    let private refreshFrom (payload: string) (connection: Connection) =
+    let private refreshWith send (payload: string) (connection: Connection) =
         use stub = WireMockServer.Start()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(payload: string)) |> ignore
 
@@ -96,10 +96,13 @@ module RatesTests =
         let url =
             stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let outcome = Rates.refreshExchangeRates url (fun _ -> Ok()) work.Database
+        let outcome = Rates.refreshExchangeRates url send work.Database
 
         work.commit ()
         outcome
+
+    let private refreshFrom (payload: string) (connection: Connection) =
+        refreshWith (fun _ -> Ok()) payload connection
 
     [<Fact>]
     let ``a refresh stores today's snapshot with the feed's supported quotes`` () =
@@ -123,25 +126,31 @@ module RatesTests =
             cleanup ()
 
     [<Fact>]
-    let ``a refresh stores only the supported currencies the feed quotes`` () =
+    let ``a refresh of a feed missing a supported currency fails and stores and sends nothing`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            match refreshFrom partialFeed connection with
-            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok _ ->
-                let database = Connection.readDatabase connection
-                let stored = Rates.exchangeRates database EUR |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
+            let sent = ref 0
 
-                // USD was quoted and converts; GBP was not, so it stays missing. JPY in the feed is
-                // not a supported currency and is skipped.
-                match stored.Convert(money USD "1.00") with
-                | Ok converted -> Assert.Equal(0.92m, Money.value converted)
-                | Error error -> failwithf "Expected USD to convert but got: %A" error
+            let outcome =
+                refreshWith
+                    (fun _ ->
+                        sent.Value <- sent.Value + 1
+                        Ok())
+                    partialFeed
+                    connection
 
-                match stored.Convert(money GBP "1.00") with
-                | Ok _ -> failwith "Expected an unquoted currency to be reported as missing."
-                | Error error -> Assert.Equal(MissingRate GBP, error)
+            match outcome with
+            | Ok _ -> failwith "Expected a partial feed to fail the refresh."
+            | Error(ParseFailed reason) ->
+                Assert.Contains("SEK", reason)
+                Assert.Contains("GBP", reason)
+                Assert.DoesNotContain("USD", reason)
+            | Error error -> failwithf "Expected ParseFailed but got: %A" error
+
+            let database = Connection.readDatabase connection
+            Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
+            Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 
