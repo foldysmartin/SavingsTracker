@@ -10,13 +10,15 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
 
+type Quote =
+    | Priced of price: Price * currency: Currency * pricedOn: DateOnly
+    | Unquoted
+
 type Security =
     {
         Isin: Isin
         Name: string
-        Price: Price
-        Currency: Currency
-        PricedOn: DateOnly
+        Quote: Quote
     }
 
 type PriceUpdated =
@@ -47,6 +49,7 @@ type RefreshReport =
         Updated: Isin list
         Unchanged: Isin list
         AlreadyChecked: Isin list
+        Unquoted: Isin list
         NotAttempted: Isin list
         Failed: SecurityError list
     }
@@ -66,14 +69,20 @@ module private Sql =
     /// Prices are stored as invariant text with six decimal places.
     let priceText (price: Price) = (Price.value price).ToString("0.000000", CultureInfo.InvariantCulture)
 
-    let text name (row: Row) =
+    /// The column's text, or None when the row holds no value for it.
+    let optionalText name (row: Row) : string option =
         match row |> List.tryFind (fun (field, _) -> field = name) with
         | None
-        | Some(_, :? DBNull) -> failwithf "The result row has no %s value" name
+        | Some(_, :? DBNull) -> None
         | Some(_, value) ->
             match Convert.ToString(value, CultureInfo.InvariantCulture) with
             | null -> failwithf "The %s column could not be read as text" name
-            | text -> text
+            | text -> Some text
+
+    let text name (row: Row) =
+        match optionalText name row with
+        | Some text -> text
+        | None -> failwithf "The result row has no %s value" name
 
 /// The primary listing the listing service reports for an ISIN.
 type private Listing =
@@ -85,21 +94,45 @@ type private Listing =
 
 /// The primary-listing rule and the two external services.
 module private Services =
-    /// The home exchange (OpenFIGI code) and Yahoo symbol suffix for an ISIN country prefix.
-    let private homeExchanges =
+    /// The exchanges (OpenFIGI codes) a primary listing is taken from, per ISIN country prefix,
+    /// most preferred first.
+    let private listingExchanges =
         Map.ofList
             [
-                "US", ("US", "")
-                "SE", ("SS", ".ST")
-                "GB", ("LN", ".L")
-                "DE", ("GY", ".DE")
-                "FR", ("FP", ".PA")
-                "NL", ("NA", ".AS")
-                "FI", ("FH", ".HE")
+                "US", [ "US" ]
+                "CA", [ "US" ]
+                "KY", [ "US" ]
+                "IE", [ "LN"; "GR"; "IM" ]
+                "LU", [ "LN"; "GR"; "IM" ]
+                "XS", [ "LN"; "GR"; "IM" ]
+                "NL", [ "NA"; "SM" ]
+                "SE", [ "SS" ]
+                "GB", [ "LN" ]
+                "DE", [ "GY" ]
+                "FR", [ "FP" ]
+                "FI", [ "FH" ]
             ]
 
-    let homeExchange (isin: Isin) : (string * string) option =
-        Map.tryFind ((Isin.value isin).Substring(0, 2)) homeExchanges
+    /// The Yahoo symbol suffix for each OpenFIGI exchange code a listing is taken from.
+    let private quoteSuffixes =
+        Map.ofList
+            [
+                "US", ""
+                "LN", ".L"
+                "GR", ".DE"
+                "GY", ".DE"
+                "IM", ".MI"
+                "NA", ".AS"
+                "SM", ".MC"
+                "SS", ".ST"
+                "FP", ".PA"
+                "FH", ".HE"
+            ]
+
+    let exchangesFor (isin: Isin) : string list option =
+        Map.tryFind ((Isin.value isin).Substring(0, 2)) listingExchanges
+
+    let quoteSuffix (exchangeCode: string) : string option = Map.tryFind exchangeCode quoteSuffixes
 
     /// The symbol the quote service knows a listing by.
     let quoteSymbol (suffix: string) (ticker: string) : string =
@@ -109,6 +142,7 @@ module private Services =
     /// error of whichever ISIN the caller names.
     let private send (request: HttpRequestMessage) : Result<string, Isin -> SecurityError> =
         try
+            request.Headers.UserAgent.ParseAdd "price-client/1.0"
             use client = new HttpClient()
             client.Timeout <- TimeSpan.FromSeconds 15.0
             use response = client.SendAsync(request).GetAwaiter().GetResult()
@@ -130,25 +164,29 @@ module private Services =
     /// The most jobs the listing service accepts in one request.
     let listingBatchSize = 10
 
-    /// Reads one job's answer from the listing service: its entry on the home exchange.
-    let private listingOf (isin: Isin) (exchangeCode: string) (job: JsonElement) : Result<Listing, SecurityError> =
+    /// Reads one job's answer from the listing service: its first entry on the most preferred
+    /// exchange that has one.
+    let private listingOf (isin: Isin) (exchangeCodes: string list) (job: JsonElement) : Result<Listing, SecurityError> =
         match job.TryGetProperty "data" with
         | true, data when data.ValueKind = JsonValueKind.Array ->
-            data.EnumerateArray()
-            |> Seq.choose (fun entry ->
-                match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
-                | Some code, Some name, Some ticker when code = exchangeCode ->
-                    Some { Name = name; Ticker = ticker; ExchangeCode = code }
-                | _ -> None)
-            |> Seq.tryHead
+            let listings =
+                data.EnumerateArray()
+                |> Seq.choose (fun entry ->
+                    match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
+                    | Some code, Some name, Some ticker -> Some { Name = name; Ticker = ticker; ExchangeCode = code }
+                    | _ -> None)
+                |> List.ofSeq
+
+            exchangeCodes
+            |> List.tryPick (fun code -> listings |> List.tryFind (fun listing -> listing.ExchangeCode = code))
             |> function
                 | Some listing -> Ok listing
                 | None -> Error(NotFound isin)
         | _ -> Error(NotFound isin)
 
     /// Asks the listing service for up to listingBatchSize ISINs at once, each with the exchange
-    /// code of its home exchange. Returns one result per job, in order.
-    let fetchListings (sources: SecuritySources) (jobs: (Isin * string) list) : Result<Listing, SecurityError> list =
+    /// codes its listing may be taken from. Returns one result per job, in order.
+    let fetchListings (sources: SecuritySources) (jobs: (Isin * string list) list) : Result<Listing, SecurityError> list =
         let body =
             JsonSerializer.Serialize(
                 jobs |> List.map (fun (isin, _) -> {| idType = "ID_ISIN"; idValue = Isin.value isin |}) |> Array.ofList
@@ -171,12 +209,36 @@ module private Services =
                 if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() < jobs.Length then
                     failAll (fun isin -> ParseFailed(isin, "the listing answer does not match the request"))
                 else
-                    jobs |> List.mapi (fun index (isin, exchangeCode) -> listingOf isin exchangeCode root[index])
+                    jobs |> List.mapi (fun index (isin, exchangeCodes) -> listingOf isin exchangeCodes root[index])
             with error ->
                 failAll (fun isin -> ParseFailed(isin, error.Message))
-    /// Asks the quote service for a symbol's price, converting pence to pounds. Returns the price
-    /// and its supported currency.
-    let fetchQuote (sources: SecuritySources) (isin: Isin) (symbol: string) : Result<Price * Currency, SecurityError> =
+    /// Whether the quote's field is left out or null.
+    let private isBlank (name: string) (meta: JsonElement) =
+        match meta.TryGetProperty name with
+        | true, property -> property.ValueKind = JsonValueKind.Null
+        | _ -> true
+
+    /// Converts a quoted price to its supported currency, turning pence into pounds.
+    let private priceOf (isin: Isin) (currencyText: string) (rawPrice: decimal) : Result<Price * Currency, SecurityError> =
+        let currencyAndPrice =
+            if currencyText = "GBp" then
+                Ok(GBP, rawPrice / 100m)
+            else
+                match Currency.parse currencyText with
+                | Ok currency -> Ok(currency, rawPrice)
+                | Error _ -> Error(UnsupportedCurrency(isin, currencyText))
+
+        currencyAndPrice
+        |> Result.bind (fun (currency, price) ->
+            let rounded = Math.Round(price, 6, MidpointRounding.AwayFromZero)
+
+            match Price.parse (rounded.ToString("0.000000", CultureInfo.InvariantCulture)) with
+            | Ok parsed -> Ok(parsed, currency)
+            | Error reason -> Error(ParseFailed(isin, reason)))
+
+    /// Asks the quote service for a symbol's price. Returns the price and its supported currency,
+    /// or None when the service knows the symbol but has neither a price nor a currency for it.
+    let fetchQuote (sources: SecuritySources) (isin: Isin) (symbol: string) : Result<(Price * Currency) option, SecurityError> =
         use request =
             new HttpRequestMessage(
                 HttpMethod.Get,
@@ -200,31 +262,18 @@ module private Services =
                         | _ -> None
                     | _ -> None
 
-                let quoted =
-                    meta
-                    |> Option.bind (fun meta ->
+                let incomplete = Error(ParseFailed(isin, "the quote has no currency or price"))
+
+                match meta with
+                | Some meta when meta.ValueKind = JsonValueKind.Object ->
+                    if isBlank "currency" meta && isBlank "regularMarketPrice" meta then
+                        Ok None
+                    else
                         match tryText "currency" meta, meta.TryGetProperty "regularMarketPrice" with
-                        | Some currency, (true, price) when price.ValueKind = JsonValueKind.Number -> Some(currency, price.GetDecimal())
-                        | _ -> None)
-
-                match quoted with
-                | None -> Error(ParseFailed(isin, "the quote has no currency or price"))
-                | Some(currencyText, rawPrice) ->
-                    let currencyAndPrice =
-                        if currencyText = "GBp" then
-                            Ok(GBP, rawPrice / 100m)
-                        else
-                            match Currency.parse currencyText with
-                            | Ok currency -> Ok(currency, rawPrice)
-                            | Error _ -> Error(UnsupportedCurrency(isin, currencyText))
-
-                    currencyAndPrice
-                    |> Result.bind (fun (currency, price) ->
-                        let rounded = Math.Round(price, 6, MidpointRounding.AwayFromZero)
-
-                        match Price.parse (rounded.ToString("0.000000", CultureInfo.InvariantCulture)) with
-                        | Ok parsed -> Ok(parsed, currency)
-                        | Error reason -> Error(ParseFailed(isin, reason)))
+                        | Some currency, (true, price) when price.ValueKind = JsonValueKind.Number ->
+                            priceOf isin currency (price.GetDecimal()) |> Result.map Some
+                        | _ -> incomplete
+                | _ -> incomplete
             with error ->
                 Error(ParseFailed(isin, error.Message)))
 
@@ -241,27 +290,26 @@ module Securities =
         reader.ReadToEnd()
 
     let private ofRow (row: Row) : Security option =
-        let isin = Isin.parse (Sql.text "isin" row)
-        let price = Price.parse (Sql.text "price" row)
-        let currency = Currency.parse (Sql.text "currency" row)
+        let quote =
+            match Sql.optionalText "currency" row with
+            | None -> Some Unquoted
+            | Some currencyText ->
+                match Sql.optionalText "price" row, Currency.parse currencyText with
+                | Some priceText, Ok currency ->
+                    match Price.parse priceText with
+                    | Ok price -> Some(Priced(price, currency, Sql.date (Sql.text "on_date" row)))
+                    | Error _ -> None
+                | _ -> None
 
-        match isin, price, currency with
-        | Ok isin, Ok price, Ok currency ->
-            Some
-                {
-                    Isin = isin
-                    Name = Sql.text "name" row
-                    Price = price
-                    Currency = currency
-                    PricedOn = Sql.date (Sql.text "on_date" row)
-                }
+        match Isin.parse (Sql.text "isin" row), quote with
+        | Ok isin, Some quote -> Some { Isin = isin; Name = Sql.text "name" row; Quote = quote }
         | _ -> None
 
     let read (database: Query) (isin: Isin) : Security option =
         database.query (
             """select s.isin, s.name, s.currency, p.on_date, p.price
                from se_security s
-               join se_price p on p.isin = s.isin
+               left join se_price p on p.isin = s.isin
                where s.isin = @isin
                order by p.on_date desc
                limit 1""",
@@ -286,15 +334,15 @@ module Securities =
         finally
             work.rollback ()
 
-    /// Writes a fetched security and its first price, announces it, and commits.
+    /// Writes a fetched security and commits. A quoted one gets its first price, which is
+    /// announced first.
     let private store
         (bus: MessageBus)
         (connection: Connection)
         (today: DateOnly)
         (isin: Isin)
         (listing: Listing)
-        (price: Price)
-        (currency: Currency)
+        (quoted: (Price * Currency) option)
         : Result<Security, SecurityError> =
         let work = connection.beginTransaction ()
 
@@ -313,29 +361,35 @@ module Securities =
                     "@name", Sql.value listing.Name
                     "@ticker", Sql.value listing.Ticker
                     "@exchange", Sql.value listing.ExchangeCode
-                    "@currency", Sql.value (Currency.code currency)
+                    "@currency", Sql.value (quoted |> Option.map (snd >> Currency.code) |> Option.toObj)
                     "@today", Sql.value (Sql.dateText today)
                 ]
             )
             |> ignore
 
-            work.Database.execute (
-                "insert into se_price (isin, on_date, price) values (@isin, @today, @price)",
-                [
-                    "@isin", Sql.value (Isin.value isin)
-                    "@today", Sql.value (Sql.dateText today)
-                    "@price", Sql.value (Sql.priceText price)
-                ]
-            )
-            |> ignore
+            let announced =
+                match quoted with
+                | None -> Ok Unquoted
+                | Some(price, currency) ->
+                    work.Database.execute (
+                        "insert into se_price (isin, on_date, price) values (@isin, @today, @price)",
+                        [
+                            "@isin", Sql.value (Isin.value isin)
+                            "@today", Sql.value (Sql.dateText today)
+                            "@price", Sql.value (Sql.priceText price)
+                        ]
+                    )
+                    |> ignore
 
-            let update: PriceUpdated =
-                { Isin = isin; Price = price; Currency = currency; PricedOn = today }
+                    let update: PriceUpdated =
+                        { Isin = isin; Price = price; Currency = currency; PricedOn = today }
 
-            match bus.send work.Database update with
-            | Ok() ->
+                    bus.send work.Database update |> Result.map (fun () -> Priced(price, currency, today))
+
+            match announced with
+            | Ok quote ->
                 work.commit ()
-                Ok { Isin = isin; Name = listing.Name; Price = price; Currency = currency; PricedOn = today }
+                Ok { Isin = isin; Name = listing.Name; Quote = quote }
             | Error(HandlerFailed(messageType, error)) ->
                 rollBack ()
                 Error(BusFailed(messageType, error))
@@ -362,19 +416,16 @@ module Securities =
                 with error ->
                     Error(StorageFailed(isin, error.Message)))
 
-        // The unstored ISINs whose prefix has a home exchange are looked up, ten per request.
+        // The unstored ISINs whose prefix has an exchange list are looked up, ten per request.
         let listings =
             stored
             |> List.choose (fun (isin, found) ->
-                match found, Services.homeExchange isin with
-                | Ok None, Some(exchangeCode, suffix) -> Some(isin, exchangeCode, suffix)
+                match found, Services.exchangesFor isin with
+                | Ok None, Some exchangeCodes -> Some(isin, exchangeCodes)
                 | _ -> None)
             |> List.chunkBySize Services.listingBatchSize
             |> List.collect (fun batch ->
-                let answers = Services.fetchListings sources (batch |> List.map (fun (isin, exchangeCode, _) -> isin, exchangeCode))
-
-                List.zip batch answers
-                |> List.map (fun ((isin, _, suffix), answer) -> isin, (answer |> Result.map (fun listing -> listing, suffix))))
+                List.zip (List.map fst batch) (Services.fetchListings sources batch))
             |> Map.ofList
 
         let today = DateOnly.FromDateTime DateTime.Today
@@ -389,9 +440,12 @@ module Securities =
                     match Map.tryFind isin listings with
                     | None -> Error(NotFound isin)
                     | Some(Error error) -> Error error
-                    | Some(Ok(listing, suffix)) ->
-                        Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
-                        |> Result.bind (fun (price, currency) -> store bus connection today isin listing price currency)
+                    | Some(Ok listing) ->
+                        match Services.quoteSuffix listing.ExchangeCode with
+                        | None -> Error(NotFound isin)
+                        | Some suffix ->
+                            Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
+                            |> Result.bind (store bus connection today isin listing)
 
             isin, outcome)
 
@@ -417,17 +471,23 @@ module Securities =
         {
             Isin: Isin
             Ticker: string
+            ExchangeCode: string
             Currency: Currency
             CheckedOn: DateOnly
             Price: Price
         }
 
-    let private storedQuote (connection: Connection) (isin: Isin) : StoredQuote option =
+    /// A stored security as a refresh sees it: one with a price to refresh, or one without a quote.
+    type private Stored =
+        | Refreshable of StoredQuote
+        | NeverQuoted of Isin
+
+    let private storedQuote (connection: Connection) (isin: Isin) : Stored option =
         let work = connection.beginTransaction ()
 
         try
             work.Database.query (
-                """select s.ticker, s.currency, s.checked_on,
+                """select s.ticker, s.exch_code, s.currency, s.checked_on,
                           (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
                    from se_security s
                    where s.isin = @isin""",
@@ -435,17 +495,23 @@ module Securities =
             )
             |> List.tryHead
             |> Option.bind (fun row ->
-                match Currency.parse (Sql.text "currency" row), Price.parse (Sql.text "price" row) with
-                | Ok currency, Ok price ->
-                    Some
-                        {
-                            Isin = isin
-                            Ticker = Sql.text "ticker" row
-                            Currency = currency
-                            CheckedOn = Sql.date (Sql.text "checked_on" row)
-                            Price = price
-                        }
-                | _ -> None)
+                match Sql.optionalText "currency" row with
+                | None -> Some(NeverQuoted isin)
+                | Some currencyText ->
+                    match Currency.parse currencyText, Price.parse (Sql.text "price" row) with
+                    | Ok currency, Ok price ->
+                        Some(
+                            Refreshable
+                                {
+                                    Isin = isin
+                                    Ticker = Sql.text "ticker" row
+                                    ExchangeCode = Sql.text "exch_code" row
+                                    Currency = currency
+                                    CheckedOn = Sql.date (Sql.text "checked_on" row)
+                                    Price = price
+                                }
+                        )
+                    | _ -> None)
         finally
             work.rollback ()
 
@@ -530,7 +596,14 @@ module Securities =
             lookups
             |> List.choose (fun (_, lookup) ->
                 match lookup with
-                | Ok(Some stored) -> Some stored
+                | Ok(Some(Refreshable stored)) -> Some stored
+                | _ -> None)
+
+        let unquoted =
+            lookups
+            |> List.choose (fun (_, lookup) ->
+                match lookup with
+                | Ok(Some(NeverQuoted isin)) -> Some isin
                 | _ -> None)
 
         let alreadyChecked, due = known |> List.partition (fun stored -> stored.CheckedOn >= today)
@@ -540,20 +613,20 @@ module Securities =
         let ordered = due |> List.sortBy (fun stored -> stored.CheckedOn, Isin.value stored.Isin)
 
         let refreshOne (stored: StoredQuote) : Result<bool, SecurityError> =
-            match Services.homeExchange stored.Isin with
+            match Services.quoteSuffix stored.ExchangeCode with
             | None -> Error(NotFound stored.Isin)
-            | Some(_, suffix) ->
+            | Some suffix ->
                 Services.fetchQuote sources stored.Isin (Services.quoteSymbol suffix stored.Ticker)
-                |> Result.bind (fun (price, currency) ->
-                    if currency <> stored.Currency then
+                |> Result.bind (function
+                    | None -> Error(ParseFailed(stored.Isin, "the quote has no currency or price"))
+                    | Some(_, currency) when currency <> stored.Currency ->
                         Error(
                             ParseFailed(
                                 stored.Isin,
                                 sprintf "the quote currency %s differs from the stored %s" (Currency.code currency) (Currency.code stored.Currency)
                             )
                         )
-                    else
-                        recordQuote bus connection today stored price)
+                    | Some(price, _) -> recordQuote bus connection today stored price)
 
         let rec run (remaining: StoredQuote list) (report: RefreshReport) : RefreshReport =
             match remaining with
@@ -577,6 +650,7 @@ module Securities =
                 Updated = []
                 Unchanged = []
                 AlreadyChecked = alreadyChecked |> List.map (fun stored -> stored.Isin)
+                Unquoted = unquoted
                 NotAttempted = []
                 Failed = unknown
             }

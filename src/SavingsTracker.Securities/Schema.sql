@@ -3,7 +3,7 @@ create table if not exists se_security (
     name       text not null,
     ticker     text not null,   -- primary listing ticker used for the quote lookup
     exch_code  text not null,   -- OpenFIGI exchange code of the primary listing
-    currency   text not null,   -- SEK | USD | EUR | GBP
+    currency   text,            -- SEK | USD | EUR | GBP; null when the security has no quote
     checked_on text not null    -- yyyy-MM-dd of the last fetch
 );
 

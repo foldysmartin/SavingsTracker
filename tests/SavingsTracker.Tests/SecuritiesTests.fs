@@ -148,6 +148,16 @@ module SecuritiesTests =
         | Ok security -> security
         | Error error -> failwithf "Expected the security to resolve but got: %A" error
 
+    /// The price, currency and price day of a security that has a quote.
+    let private priced (security: Security) =
+        match security.Quote with
+        | Priced(price, currency, pricedOn) -> price, currency, pricedOn
+        | Unquoted -> failwithf "Expected %A to have a price" security.Isin
+
+    let private priceOf security = let price, _, _ = priced security in price
+    let private currencyOf security = let _, currency, _ = priced security in currency
+    let private pricedOnOf security = let _, _, pricedOn = priced security in pricedOn
+
     /// Runs one fact against a fresh stub, bus and database.
     let private withServices (body: WireMockServer -> MessageBus -> List<PriceUpdated> -> Connection -> unit) =
         let connection, cleanup = tempDatabase ()
@@ -168,9 +178,9 @@ module SecuritiesTests =
             let security = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
 
             Assert.Equal("APPLE INC", security.Name)
-            Assert.Equal(USD, security.Currency)
-            Assert.Equal(Price.parse "231.45", Ok security.Price)
-            Assert.Equal(today, security.PricedOn)
+            Assert.Equal(USD, currencyOf security)
+            Assert.Equal(Price.parse "231.45", Ok(priceOf security))
+            Assert.Equal(today, pricedOnOf security)
             Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple))
             Assert.Equal(1, received.Count)
             Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], yahooPaths stub))
@@ -198,7 +208,7 @@ module SecuritiesTests =
 
             let security = Securities.resolve (sourcesOf stub) bus connection (isin "SE0000115446") |> resolved
 
-            Assert.Equal(SEK, security.Currency)
+            Assert.Equal(SEK, currencyOf security)
             Assert.Equal<string list>([ "/v8/finance/chart/VOLV-B.ST" ], yahooPaths stub))
 
     [<Fact>]
@@ -209,8 +219,8 @@ module SecuritiesTests =
 
             let security = Securities.resolve (sourcesOf stub) bus connection (isin "GB0002634946") |> resolved
 
-            Assert.Equal(GBP, security.Currency)
-            Assert.Equal(Price.parse "12.345", Ok security.Price))
+            Assert.Equal(GBP, currencyOf security)
+            Assert.Equal(Price.parse "12.345", Ok(priceOf security)))
 
     [<Fact>]
     let ``an unsupported quote currency stores nothing`` () =
@@ -233,15 +243,15 @@ module SecuritiesTests =
             Assert.Equal(Error(NotFound(isin apple)), outcome))
 
     [<Fact>]
-    let ``an ISIN prefix without a home exchange is not found and calls no service`` () =
+    let ``an ISIN prefix without an exchange list is not found and calls no service`` () =
         withServices (fun stub bus _ connection ->
-            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin "IE00B4L5Y983")
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin "JP3633400001")
 
-            Assert.Equal(Error(NotFound(isin "IE00B4L5Y983")), outcome)
-            Assert.Empty(yahooPaths stub))
+            Assert.Equal(Error(NotFound(isin "JP3633400001")), outcome)
+            Assert.Empty(stub.LogEntries))
 
     [<Fact>]
-    let ``a listing without the home exchange is not found`` () =
+    let ``a listing on none of the listed exchanges is not found`` () =
         withServices (fun stub bus _ connection ->
             stubListings stub apple [ "APPLE INC", "AAPL", "UW" ]
 
@@ -296,6 +306,96 @@ module SecuritiesTests =
             | other -> failwithf "Expected BusFailed but got: %A" other
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    // ----- listing rule -----
+
+    let private irishFund = "IE00B4L5Y983"
+
+    /// Resolves an ISIN whose listing answer holds the given (ticker, exchange code) entries, with
+    /// a quote for the expected symbol, and asserts that only that symbol was quoted.
+    let private assertQuotedSymbol (isinText: string) (listings: (string * string) list) (symbol: string) =
+        withServices (fun stub bus _ connection ->
+            stubListings stub isinText [ for ticker, exchangeCode in listings -> "SOME FUND", ticker, exchangeCode ]
+            stubQuote stub symbol "EUR" "100.00"
+
+            Securities.resolve (sourcesOf stub) bus connection (isin isinText) |> resolved |> ignore
+
+            Assert.Equal<string list>([ "/v8/finance/chart/" + symbol ], yahooPaths stub))
+
+    [<Fact>]
+    let ``an Irish ISIN picks the London listing over the German one`` () =
+        assertQuotedSymbol irishFund [ "EUNL", "GR"; "SWDA", "LN" ] "SWDA.L"
+
+    [<Fact>]
+    let ``an Irish ISIN listed only in Germany is quoted under its German symbol`` () =
+        assertQuotedSymbol irishFund [ "EUNL", "GR" ] "EUNL.DE"
+
+    [<Fact>]
+    let ``an Irish ISIN listed only in Milan is quoted under its Milan symbol`` () =
+        assertQuotedSymbol irishFund [ "SWDA", "IM" ] "SWDA.MI"
+
+    [<Fact>]
+    let ``a Dutch ISIN listed only in Madrid is quoted under its Madrid symbol`` () =
+        assertQuotedSymbol "NL0000235190" [ "AIR", "SM" ] "AIR.MC"
+
+    [<Fact>]
+    let ``a Canadian ISIN picks the US listing even when others come first`` () =
+        assertQuotedSymbol "CA82509L1076" [ "SHOP", "CN"; "SHOP", "UW"; "SHOP", "US" ] "SHOP"
+
+    [<Fact>]
+    let ``a failing quote for the chosen listing does not try the next one`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub irishFund [ "SOME FUND", "SWDA", "LN"; "SOME FUND", "EUNL", "GR" ]
+            stubQuoteRaw stub "SWDA.L" 404 "unknown symbol"
+            stubQuote stub "EUNL.DE" "EUR" "100.00"
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin irishFund) with
+            | Error(FetchFailed(failed, _)) -> Assert.Equal(isin irishFund, failed)
+            | other -> failwithf "Expected FetchFailed but got: %A" other
+
+            Assert.Equal<string list>([ "/v8/finance/chart/SWDA.L" ], yahooPaths stub))
+
+    [<Fact>]
+    let ``a refresh quotes the same symbol as the resolve`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub irishFund [ "SOME FUND", "EUNL", "GR" ]
+            stubQuote stub "EUNL.DE" "EUR" "100.00"
+            Securities.resolve (sourcesOf stub) bus connection (isin irishFund) |> resolved |> ignore
+            stub.ResetLogEntries()
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) [ isin irishFund ]
+
+            Assert.Equal<Isin list>([ isin irishFund ], report.Unchanged)
+            Assert.Equal<string list>([ "/v8/finance/chart/EUNL.DE" ], requestPaths stub))
+
+    // ----- request headers -----
+
+    [<Fact>]
+    let ``every request names the client in its User-Agent`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            let userAgents =
+                [
+                    for entry in stub.LogEntries do
+                        match Option.ofObj entry.RequestMessage with
+                        | Some message ->
+                            let values =
+                                match Option.ofObj message.Headers with
+                                | Some headers when headers.ContainsKey "User-Agent" -> String.concat " " headers["User-Agent"]
+                                | _ -> ""
+
+                            yield message.Path, values
+                        | None -> ()
+                ]
+
+            Assert.Equal<(string * string) list>(
+                [ "/v3/mapping", "price-client/1.0"; "/v8/finance/chart/AAPL", "price-client/1.0" ],
+                userAgents
+            ))
 
     // ----- resolveMany -----
 
@@ -397,7 +497,7 @@ module SecuritiesTests =
     let private tomorrow = today.AddDays 1
 
     let private emptyReport =
-        { Updated = []; Unchanged = []; AlreadyChecked = []; NotAttempted = []; Failed = [] }
+        { Updated = []; Unchanged = []; AlreadyChecked = []; Unquoted = []; NotAttempted = []; Failed = [] }
 
     let private priceRows (connection: Connection) =
         Connection.readDatabase connection
@@ -449,7 +549,7 @@ module SecuritiesTests =
             Assert.Equal(1, received.Count)
 
             let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
-            Assert.Equal(today, stored.PricedOn))
+            Assert.Equal(today, pricedOnOf stored))
 
     [<Fact>]
     let ``a changed price is stored for the day and announced once`` () =
@@ -465,8 +565,8 @@ module SecuritiesTests =
             Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], requestPaths stub)
 
             let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
-            Assert.Equal(Price.parse "240.00", Ok stored.Price)
-            Assert.Equal(tomorrow, stored.PricedOn)
+            Assert.Equal(Price.parse "240.00", Ok(priceOf stored))
+            Assert.Equal(tomorrow, pricedOnOf stored)
             Assert.Equal(2, received.Count)
             Assert.Equal(tomorrow, received[1].PricedOn)
             Assert.Equal(2, priceRows connection))
@@ -522,9 +622,9 @@ module SecuritiesTests =
             Assert.Equal({ emptyReport with Updated = [ first; second ]; Failed = [ Throttled third ]; NotAttempted = [ fourth; fifth ] }, report)
 
             let database = Connection.readDatabase connection
-            Assert.Equal(Price.parse "11.00", Ok (Securities.read database first |> Option.get).Price)
-            Assert.Equal(Price.parse "11.00", Ok (Securities.read database second |> Option.get).Price)
-            Assert.Equal(Price.parse "10.00", Ok (Securities.read database third |> Option.get).Price)
+            Assert.Equal(Price.parse "11.00", Ok(Securities.read database first |> Option.get |> priceOf))
+            Assert.Equal(Price.parse "11.00", Ok(Securities.read database second |> Option.get |> priceOf))
+            Assert.Equal(Price.parse "10.00", Ok(Securities.read database third |> Option.get |> priceOf))
 
             // The next run's first three requests are the three that were left over.
             stub.Reset()
@@ -554,3 +654,125 @@ module SecuritiesTests =
             match report.Failed with
             | [ FetchFailed(failed, _) ] -> Assert.Equal(second, failed)
             | other -> failwithf "Expected a single FetchFailed but got: %A" other)
+
+    // ----- securities without a quote -----
+
+    let private delisted = "US87901J1051"
+
+    /// What the quote service answers for a symbol it knows but has no price for.
+    let private noQuoteBody =
+        """{ "chart": { "result": [ { "meta": { "currency": null, "symbol": "TGNA" } } ], "error": null } }"""
+
+    let private stubDelisted (stub: WireMockServer) (quoteBody: string) =
+        stubListings stub delisted [ "TEGNA INC", "TGNA", "US" ]
+        stubQuoteRaw stub "TGNA" 200 quoteBody
+
+    let private unquotedSecurity = { Isin = isin delisted; Name = "TEGNA INC"; Quote = Unquoted }
+
+    [<Theory>]
+    [<InlineData("""{ "currency": null, "symbol": "TGNA" }""")>]
+    [<InlineData("""{ "symbol": "TGNA" }""")>]
+    [<InlineData("""{ "currency": null, "regularMarketPrice": null }""")>]
+    [<InlineData("""{ "regularMarketPrice": null }""")>]
+    let ``a quote with neither price nor currency is stored as unquoted`` (meta: string) =
+        withServices (fun stub bus received connection ->
+            stubDelisted stub (sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta)
+
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin delisted) |> resolved
+
+            let database = Connection.readDatabase connection
+            Assert.Equal(unquotedSecurity, security)
+            Assert.Equal(Some unquotedSecurity, Securities.read database (isin delisted))
+            Assert.Equal<Security list>(
+                [ unquotedSecurity ],
+                Securities.readMany database [ isin delisted ] |> Map.toList |> List.map snd
+            )
+            Assert.Equal(0, priceRows connection)
+            Assert.Empty(received))
+
+    [<Theory>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": null, "regularMarketPrice": 12.5 } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": null } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ {} ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [] } }""")>]
+    [<InlineData("""{ "chart": { "result": null } }""")>]
+    let ``an incomplete quote answer is not taken as unquoted`` (body: string) =
+        withServices (fun stub bus _ connection ->
+            stubDelisted stub body
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin delisted) with
+            | Error(ParseFailed(failed, _)) -> Assert.Equal(isin delisted, failed)
+            | other -> failwithf "Expected ParseFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin delisted)))
+
+    [<Fact>]
+    let ``a failing quote answer is not taken as unquoted`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub delisted [ "TEGNA INC", "TGNA", "US" ]
+            stubQuoteRaw stub "TGNA" 404 noQuoteBody
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin delisted) with
+            | Error(FetchFailed(failed, _)) -> Assert.Equal(isin delisted, failed)
+            | other -> failwithf "Expected FetchFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin delisted)))
+
+    [<Fact>]
+    let ``a second resolve of an unquoted security makes no request`` () =
+        withServices (fun stub bus _ connection ->
+            stubDelisted stub noQuoteBody
+            Securities.resolve (sourcesOf stub) bus connection (isin delisted) |> resolved |> ignore
+            stub.ResetLogEntries()
+
+            let second = Securities.resolve (sourcesOf stub) bus connection (isin delisted) |> resolved
+
+            Assert.Equal(unquotedSecurity, second)
+            Assert.Empty(stub.LogEntries))
+
+    [<Fact>]
+    let ``resolveMany returns unquoted securities as resolved`` () =
+        withServices (fun stub bus received connection ->
+            stubListingBatch stub [ apple, [ "APPLE INC", "AAPL", "US" ]; delisted, [ "TEGNA INC", "TGNA", "US" ] ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            stubQuoteRaw stub "TGNA" 200 noQuoteBody
+
+            let securities =
+                Securities.resolveMany (sourcesOf stub) bus connection [ isin apple; isin delisted ] |> resolvedMany
+
+            Assert.Equal<Isin list>([ isin apple; isin delisted ], securities |> List.map (fun security -> security.Isin))
+            Assert.Equal(Unquoted, securities[1].Quote)
+            Assert.Equal(1, received.Count))
+
+    [<Fact>]
+    let ``refresh never fetches an unquoted security`` () =
+        withServices (fun stub bus received connection ->
+            stubDelisted stub noQuoteBody
+            Securities.resolve (sourcesOf stub) bus connection (isin delisted) |> resolved |> ignore
+            stub.ResetLogEntries()
+
+            let sameDay = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin delisted ]
+            let nextDay = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin delisted ]
+
+            Assert.Equal({ emptyReport with Unquoted = [ isin delisted ] }, sameDay)
+            Assert.Equal({ emptyReport with Unquoted = [ isin delisted ] }, nextDay)
+            Assert.Empty(stub.LogEntries)
+            Assert.Empty(received))
+
+    [<Fact>]
+    let ``a priced security keeps its price when a refresh finds no quote`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
+            stub.Reset()
+            stubQuoteRaw stub "AAPL" 200 noQuoteBody
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            match report.Failed with
+            | [ ParseFailed(failed, _) ] -> Assert.Equal(isin apple, failed)
+            | other -> failwithf "Expected a single ParseFailed but got: %A" other
+
+            Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple)))
