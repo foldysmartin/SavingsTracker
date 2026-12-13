@@ -880,6 +880,34 @@ type TestHostSteps() =
     [<Given("the quote for (\\S+) answers (\\d+)")>]
     member _.GivenTheQuoteAnswers(isin: string, status: int) = web.Securities.QuoteFails(isin, status)
 
+    [<Given("the web rates have been refreshed")>]
+    member this.GivenTheRatesHaveBeenRefreshed() = this.RefreshRates()
+
+    /// Reads one cell of the page's table: the row is the one with a cell reading ``key``, and the
+    /// column the one headed ``column``.
+    [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
+    member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
+        let textsOf (pattern: string) (html: string) =
+            [
+                for matched in Regex.Matches(html, pattern, RegexOptions.Singleline) ->
+                    WebUtility.HtmlDecode(Regex.Replace(matched.Groups.[1].Value, "<[^>]+>", ""))
+            ]
+
+        let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" web.LastPage
+
+        let index =
+            headings
+            |> List.tryFindIndex ((=) column)
+            |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
+
+        let row =
+            [ for matched in Regex.Matches(web.LastPage, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Value ]
+            |> List.map (textsOf "<td[^>]*>(.*?)</td>")
+            |> List.tryFind (List.contains key)
+            |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key web.LastPage)
+
+        Assert.Equal(expected, row.[index])
+
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
         Assert.Equal(count, web.Securities.RequestCount)

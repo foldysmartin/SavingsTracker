@@ -96,3 +96,12 @@ Feature: Price refresh
     And a day has passed
     When I refresh the prices
     Then the page reports "A new price could not be stored: refresh the exchange rates and try again."
+
+  Scenario: A changed price changes the value the account page shows
+    Given a web account named "Revalued Holder"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
+    And I open the account page for "Revalued Holder"
+    Then the row "US0378331005" shows "240.00" under "Value"

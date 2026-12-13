@@ -32,7 +32,22 @@ module Accounts =
         | Account.Current _ -> "—"
         | Account.Savings savings -> string (List.length savings.Securities)
 
-    /// One row of the list: the account's name, its kind, its cash and its security count.
+    /// A savings account's cash plus what its positions are worth in its currency, or a dash for
+    /// a kind that cannot hold securities.
+    let private totalValueText account =
+        match account with
+        | Account.Current _ -> "—"
+        | Account.Savings savings ->
+            savings.Securities
+            |> List.fold
+                (fun total security ->
+                    Money.add total security.CurrentValue.InAccountCurrency
+                    |> Result.defaultWith (fun mismatch ->
+                        invalidOp (sprintf "A position is not valued in the account currency: %A" mismatch)))
+                savings.Cash
+            |> Labels.cashText
+
+    /// One row of the list: the account's name, kind, cash, security count and total value.
     let private accountRow (account: Account) : XmlNode =
         let name = AccountId.value (accountName account)
 
@@ -46,6 +61,7 @@ module Accounts =
             td [ _class "py-2 pr-4" ] [ str (kindText account) ]
             td [ _class "py-2 pr-4" ] [ str (Labels.cashText (accountCash account)) ]
             td [ _class "py-2 pr-4" ] [ str (securityText account) ]
+            td [ _class "py-2 pr-4" ] [ str (totalValueText account) ]
         ]
 
     /// The form that creates a savings account by name and currency.
@@ -166,6 +182,7 @@ module Accounts =
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Kind" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Cash" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Securities" ]
+                                th [ _class "py-2 pr-4 font-semibold" ] [ str "Total value" ]
                             ]
                         ]
                         tbody [] (accounts |> List.map accountRow)

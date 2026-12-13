@@ -45,6 +45,9 @@ module Import =
     /// imported and each failing ISIN is reported as UnresolvedSecurity; the securities that did
     /// resolve stay stored. A failing PriceUpdated subscriber names no ISIN and is reported as
     /// Storage.
+    ///
+    /// A subscriber that cannot convert a position for want of an exchange rate is reported as
+    /// ExchangeRate instead, and no transaction is written.
     val parse:
         sources: SecuritySources ->
         bus: MessageBus ->
