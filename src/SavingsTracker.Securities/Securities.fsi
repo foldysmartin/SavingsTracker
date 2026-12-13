@@ -84,3 +84,15 @@ module Securities =
     /// Reads the stored securities among the ISINs, keyed by ISIN. Never fetches; unknown ISINs
     /// are absent from the map.
     val readMany: database: Query -> isins: Isin list -> Map<Isin, Security>
+
+    /// Returns the stored security, or fetches it when absent: the primary listing comes from the
+    /// listing service and the price from the quote service. A fetched security is stored with its
+    /// first price and announced with PriceUpdated, all in one unit of work that commits on
+    /// success and rolls back on any error, including a failing PriceUpdated subscriber. A stored
+    /// security is returned without any request or event. Exceptions are reported as errors.
+    val resolve:
+        sources: SecuritySources ->
+        bus: MessageBus ->
+        connection: Connection ->
+        isin: Isin ->
+            Result<Security, SecurityError>
