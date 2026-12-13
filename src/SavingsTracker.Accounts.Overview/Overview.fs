@@ -6,14 +6,23 @@ open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
+open SavingsTracker.Securities
+
+type Valuation =
+    {
+        InSecurityCurrency: Money
+        InAccountCurrency: Money
+    }
 
 type Security =
     {
         Isin: Isin
+        Name: string
         Owned: Quantity
         TotalCost: Money
         TotalSold: Money
         Dividends: Money
+        CurrentValue: Valuation
     }
 
 type SavingsAccount =
@@ -43,7 +52,9 @@ type internal AccountKind =
         | SavingsKind -> "savings"
         | CurrentKind -> "current"
 
-type OverviewError = CurrencyMismatch of MoneyError
+type OverviewError =
+    | CurrencyMismatch of MoneyError
+    | UnknownSecurity of Isin
 
 module Overview =
     let schemaScript: string =
@@ -57,8 +68,8 @@ module Overview =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    let private moneyOfMinor (minor: int) (currency: Currency) =
-        match Money.parse currency (string (decimal minor / 100m)) with
+    let private moneyOfMinor (minor: int64) (currency: Currency) =
+        match Money.parse currency ((decimal minor / 100m).ToString(CultureInfo.InvariantCulture)) with
         | Ok money -> money
         | Error reason -> invalidOp reason
 
@@ -88,6 +99,13 @@ module Overview =
             | Some(_, :? DBNull)
             | None -> failwithf "The result row has no %s value" name
             | Some(_, value) -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
+
+        /// An integer column that can exceed 32 bits, as a position's value in minor units can.
+        let long name row =
+            match find name row with
+            | Some(_, :? DBNull)
+            | None -> failwithf "The result row has no %s value" name
+            | Some(_, value) -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
         let optionalText name row =
             match find name row with
@@ -137,20 +155,82 @@ module Overview =
         | InterestPayment _
         | CapitalGainsTax _ -> None
 
-    let private updateSecurities (database: Database) (name: string) (transactions: Transaction list) =
+    /// The price columns a stored security fills; all null when it has no quote.
+    let private quoteParameters (quote: Quote) : (string * obj) list =
+        match quote with
+        | Priced(price, currency, pricedOn) ->
+            [
+                "@price", boxed ((Price.value price).ToString(CultureInfo.InvariantCulture))
+                "@priceCurrency", boxed (Currency.code currency)
+                "@pricedOn", boxed (pricedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            ]
+        | Unquoted -> [ for column in [ "@price"; "@priceCurrency"; "@pricedOn" ] -> column, (DBNull.Value :> obj) ]
+
+    /// Values one position from its stored shares and price. A position with no shares or no price
+    /// is worth nothing in both currencies.
+    let private revalue (database: Database) (name: string) (isin: Isin) =
+        let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
+
+        database.query (
+            """select owned, price, price_currency, currency from ov_security
+               where account_id = @id and isin = @isin""",
+            key
+        )
+        |> List.iter (fun position ->
+            let owned = Row.integer "owned" position
+
+            let worth =
+                match Row.optionalText "price" position with
+                | Some price when owned > 0 ->
+                    let unit = Decimal.Parse(price, NumberStyles.Number, CultureInfo.InvariantCulture)
+                    Math.Round(decimal owned * unit, 2, MidpointRounding.AwayFromZero)
+                | _ -> 0m
+
+            let toAccount =
+                if Row.optionalText "price_currency" position = Some(Row.text "currency" position) then
+                    worth
+                else
+                    0m
+
+            database.execute (
+                """update ov_security set value_security = @valueSecurity, value_account = @valueAccount
+                   where account_id = @id and isin = @isin""",
+                key
+                @ [
+                    "@valueSecurity", boxed (int64 (worth * 100m))
+                    "@valueAccount", boxed (int64 (toAccount * 100m))
+                ]
+            )
+            |> ignore)
+
+    let private updateSecurities
+        (database: Database)
+        (name: string)
+        (stored: Map<Isin, SavingsTracker.Securities.Security>)
+        (transactions: Transaction list)
+        =
         transactions
         |> List.iter (fun transaction ->
             match securityEffect transaction with
             | None -> ()
             | Some(isin, owned, cost, sold, dividends) ->
+                let security = stored.[isin]
+
                 database.execute (
-                    """insert into ov_security (account_id, isin, owned, total_cost, total_sold, dividends, currency)
-                       values (@id, @isin, @owned, @cost, @sold, @dividends, @currency)
+                    """insert into ov_security
+                           (account_id, isin, owned, total_cost, total_sold, dividends, currency,
+                            name, price, price_currency, priced_on, value_security, value_account)
+                       values (@id, @isin, @owned, @cost, @sold, @dividends, @currency,
+                               @name, @price, @priceCurrency, @pricedOn, 0, 0)
                        on conflict (account_id, isin) do update set
                            owned = owned + @owned,
                            total_cost = total_cost + @cost,
                            total_sold = total_sold + @sold,
-                           dividends = dividends + @dividends""",
+                           dividends = dividends + @dividends,
+                           name = @name,
+                           price = @price,
+                           price_currency = @priceCurrency,
+                           priced_on = @pricedOn""",
                     [
                         "@id", boxed name
                         "@isin", boxed (Isin.value isin)
@@ -159,7 +239,9 @@ module Overview =
                         "@sold", boxed (int (sold * 100m))
                         "@dividends", boxed (int (dividends * 100m))
                         "@currency", boxed (Currency.code (currencyOf transaction))
+                        "@name", boxed security.Name
                     ]
+                    @ quoteParameters security.Quote
                 )
                 |> ignore)
 
@@ -170,6 +252,14 @@ module Overview =
         : Result<unit, OverviewError> =
         let name = accountName accountId
         let stored = cashRow database name
+
+        let named =
+            transactions
+            |> List.choose (securityEffect >> Option.map (fun (isin, _, _, _, _) -> isin))
+            |> List.distinct
+
+        let securities = Securities.readMany database named
+        let unknown = named |> List.tryFind (fun isin -> not (securities.ContainsKey isin))
 
         let storedCurrency =
             stored
@@ -197,9 +287,10 @@ module Overview =
             |> List.filter (fun currency -> currency <> currentCurrency)
             |> List.tryHead
 
-        match storedCurrency |> Option.bind (fun _ -> mismatched) with
-        | Some other -> Error(OverviewError.CurrencyMismatch(MoneyError.CurrencyMismatch(currentCurrency, other)))
-        | None ->
+        match storedCurrency |> Option.bind (fun _ -> mismatched), unknown with
+        | Some other, _ -> Error(OverviewError.CurrencyMismatch(MoneyError.CurrencyMismatch(currentCurrency, other)))
+        | None, Some isin -> Error(OverviewError.UnknownSecurity isin)
+        | None, None ->
             let delta = transactions |> List.sumBy cashEffect
             let total = storedAmount + int (delta * 100m)
 
@@ -215,7 +306,8 @@ module Overview =
             )
             |> ignore
 
-            updateSecurities database name transactions
+            updateSecurities database name securities transactions
+            named |> List.iter (revalue database name)
 
             Ok()
 
@@ -228,7 +320,7 @@ module Overview =
                 | Ok value -> value
                 | Error reason -> invalidOp reason
 
-            moneyOfMinor (Row.integer "amount" row) currency
+            moneyOfMinor (Row.long "amount" row) currency
         | None ->
             match Money.parse SEK "0" with
             | Ok money -> money
@@ -237,15 +329,24 @@ module Overview =
     /// The securities a stored account holds, read by the exact account_id text the row carries.
     let private securitiesOf (database: Query) (name: string) =
         database.query (
-            """select isin, owned, total_cost, total_sold, dividends, currency
+            """select isin, name, owned, total_cost, total_sold, dividends, currency,
+                      price_currency, value_security, value_account
                from ov_security where account_id = @id order by isin""",
             [ "@id", boxed name ]
         )
             |> List.map (fun row ->
-                let currency =
-                    match Currency.parse (Row.text "currency" row) with
+                let currencyOfText text =
+                    match Currency.parse text with
                     | Ok value -> value
                     | Error reason -> invalidOp reason
+
+                let currency = currencyOfText (Row.text "currency" row)
+
+                // Without a price the security has no currency of its own.
+                let securityCurrency =
+                    Row.optionalText "price_currency" row
+                    |> Option.map currencyOfText
+                    |> Option.defaultValue currency
 
                 let isin =
                     match Isin.parse (Row.text "isin" row) with
@@ -259,10 +360,16 @@ module Overview =
 
                 {
                     Isin = isin
+                    Name = Row.text "name" row
                     Owned = owned
-                    TotalCost = moneyOfMinor (Row.integer "total_cost" row) currency
-                    TotalSold = moneyOfMinor (Row.integer "total_sold" row) currency
-                    Dividends = moneyOfMinor (Row.integer "dividends" row) currency
+                    TotalCost = moneyOfMinor (Row.long "total_cost" row) currency
+                    TotalSold = moneyOfMinor (Row.long "total_sold" row) currency
+                    Dividends = moneyOfMinor (Row.long "dividends" row) currency
+                    CurrentValue =
+                        {
+                            InSecurityCurrency = moneyOfMinor (Row.long "value_security" row) securityCurrency
+                            InAccountCurrency = moneyOfMinor (Row.long "value_account" row) currency
+                        }
                 })
 
     /// Reads the kind a stored account row carries, defaulting to savings when absent.

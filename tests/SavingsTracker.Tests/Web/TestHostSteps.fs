@@ -865,31 +865,6 @@ type TestHostSteps() =
     [<Given("the quote for (\\S+) answers (\\d+)")>]
     member _.GivenTheQuoteAnswers(isin: string, status: int) = web.Securities.QuoteFails(isin, status)
 
-    /// Writes the position straight into the overview, as for one written before securities were
-    /// stored: the account holds it, and no security is stored for it.
-    [<Given("the overview holds a share of the never stored ISIN (\\S+)")>]
-    member _.GivenTheOverviewHoldsANeverStoredShare(isin: string) =
-        let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
-
-        let buy =
-            Buy(
-                parsed,
-                dateOf "2025-09-02",
-                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
-                money "1",
-                None,
-                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
-            )
-
-        ensureAccount ()
-        let work = web.Connection.beginTransaction ()
-
-        match Overview.updateSavings work.Database accountId [ buy ] with
-        | Ok() -> work.commit ()
-        | Error error ->
-            work.rollback ()
-            failwithf "The position could not be written: %A" error
-
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
         Assert.Equal(count, web.Securities.RequestCount)

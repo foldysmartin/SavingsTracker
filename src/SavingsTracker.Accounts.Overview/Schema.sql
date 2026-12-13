@@ -14,5 +14,12 @@ create table if not exists ov_security (
     total_sold integer not null,
     dividends  integer not null,
     currency   text    not null,
+    name       text    not null,
+    -- price, price_currency and priced_on are null for a security without a quote.
+    price          text,
+    price_currency text,
+    priced_on      text,
+    value_security integer not null,
+    value_account  integer not null,
     primary key (account_id, isin)
 );

@@ -31,13 +31,6 @@ Feature: Price refresh
     When I refresh the prices
     Then the page reports "Already up to date."
 
-  Scenario: A held security that was never stored is listed as failed
-    Given a web account named "Never Stored"
-    And the overview holds a share of the never stored ISIN IE00B77D4428
-    When I refresh the prices
-    Then the page reports "The security IE00B77D4428 could not be refreshed: it is not known."
-    And the page does not report "Already up to date."
-
   Scenario: A fully sold position is not refreshed
     Given a web account named "Fully Sold"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00

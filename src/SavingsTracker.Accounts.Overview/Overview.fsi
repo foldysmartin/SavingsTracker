@@ -4,11 +4,24 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 
+/// What a position is worth, in two currencies.
+type Valuation =
+    {
+        /// Shares owned times the latest price, rounded half away from zero to two decimals, in
+        /// the currency the security is priced in. Zero in the account currency when the security
+        /// has no price.
+        InSecurityCurrency: Money
+        /// The same worth in the account currency.
+        InAccountCurrency: Money
+    }
+
 /// One security's position in the overview.
 type Security =
     {
         /// The security identifier.
         Isin: Isin
+        /// The name the security is stored under.
+        Name: string
         /// Net shares held; zero for a fully exited position.
         Owned: Quantity
         /// Cumulative buy cost, never reduced by sales.
@@ -17,6 +30,9 @@ type Security =
         TotalSold: Money
         /// Dividends received net of tax and ADR fees.
         Dividends: Money
+        /// What the shares held are worth. Zero in both currencies when none are held or the
+        /// security has no price.
+        CurrentValue: Valuation
     }
 
 /// A savings account's current position: cash derived from its transactions, plus its securities.
@@ -45,12 +61,18 @@ type Account =
     | Savings of SavingsAccount
 
 /// The ways reading or updating an overview can fail.
-type OverviewError = CurrencyMismatch of MoneyError
+type OverviewError =
+    /// A transaction is in another currency than the account.
+    | CurrencyMismatch of MoneyError
+    /// A transaction names a security that is not stored.
+    | UnknownSecurity of Isin
 
 module Overview =
     /// The SQL that creates the ov_ tables when absent. Idempotent.
     val schemaScript: string
-    /// Applies the cash and per-security effects of the given transactions. Does not commit.
+    /// Applies the cash and per-security effects of the given transactions, and revalues each
+    /// position they touch at its stored security's latest price. UnknownSecurity, with nothing
+    /// written, when a named security is not stored. Does not commit.
     val updateSavings:
         database: Database ->
         accountId: AccountId ->

@@ -205,6 +205,8 @@ module ManualEntry =
             | :? OverviewError as overviewError ->
                 match overviewError with
                 | OverviewError.CurrencyMismatch _ -> Error "This account holds a different currency."
+                | OverviewError.UnknownSecurity isin ->
+                    Error(sprintf "The security %s is not known." (Isin.value isin))
             | _ -> Error "The transaction could not be saved."
 
     /// Resolves the transaction's security, then stores the transaction in its own unit of work and

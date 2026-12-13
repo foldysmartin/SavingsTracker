@@ -95,3 +95,30 @@ Feature: Account overview
       """
     Then the import reports 2 inserted
     And the security IE00B77D4428 has owned 15, cost 160.00 and sold 0.00
+
+  Scenario: A position is named and valued at the latest price
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    Then the position IE00B77D4428 is named "IE00B77D4428 NAME"
+    And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
+    And no exchange rate snapshot is stored
+
+  Scenario: A fully sold position is worth nothing
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    And the valuation account sells 10 of IE00B77D4428
+    Then the position IE00B77D4428 is worth 0.00 SEK locally and 0.00 SEK to the account
+
+  Scenario: A held security without a quote is worth nothing
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 has no quote
+    When the valuation account buys 10 of IE00B77D4428
+    Then the position IE00B77D4428 is named "IE00B77D4428 NAME"
+    And the position IE00B77D4428 is worth 0.00 SEK locally and 0.00 SEK to the account
+
+  Scenario: A position in a security that is not stored is refused
+    Given a valuation account in SEK
+    When the overview is given a buy of the unstored security IE00B77D4428
+    Then the overview refuses the unstored security IE00B77D4428
