@@ -106,7 +106,8 @@ module Accounts =
                     sprintf "Prices refreshed: %d updated, %d unchanged." report.Updated.Length report.Unchanged.Length
 
                 if unrefreshed > 0 then
-                    sprintf "The price service is limiting requests; %d securities were not refreshed." unrefreshed
+                    let counted = if unrefreshed = 1 then "security was" else "securities were"
+                    sprintf "The price service is limiting requests; %d %s not refreshed." unrefreshed counted
 
                 yield! failures
             ]

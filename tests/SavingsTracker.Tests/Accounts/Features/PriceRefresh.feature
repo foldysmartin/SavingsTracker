@@ -76,6 +76,15 @@ Feature: Price refresh
     And the page does not report "Prices refreshed:"
     And the price services received 5 requests
 
+  Scenario: A single unrefreshed security is counted in the singular
+    Given a web account named "Price Throttled Once"
+    And a stored security US0378331005 listed as AAPL quoted at 231.45
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for AAPL answers 429
+    And a day has passed
+    When I refresh the prices
+    Then the page reports "The price service is limiting requests; 1 security was not refreshed."
+
   Scenario: A failing security is listed beside the refreshed ones
     Given a web account named "Price Failing"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
