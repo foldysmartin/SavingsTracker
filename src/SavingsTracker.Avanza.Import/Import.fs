@@ -2,6 +2,7 @@ namespace SavingsTracker.Avanza.Import
 
 open System
 open System.Globalization
+open SavingsTracker.Securities
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
@@ -17,6 +18,7 @@ type ImportError =
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
     | Storage of string
+    | UnresolvedSecurity of isin: Isin * reason: SecurityError
 
 /// One row of the export with every column located by header name.
 type private Row =
@@ -538,6 +540,29 @@ module Import =
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
         | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
 
+    /// The securities the transactions name, each once, in order of first appearance.
+    let private securitiesNamed (transactions: Transaction list) : Isin list =
+        transactions
+        |> List.choose (function
+            | Buy(isin, _, _, _, _, _)
+            | Sell(isin, _, _, _, _, _)
+            | Dividend(isin, _, _, _, _, _) -> Some isin
+            | Deposit _
+            | LendingInterest _
+            | InterestPayment _
+            | CapitalGainsTax _ -> None)
+        |> List.distinct
+
+    let private unresolved (error: SecurityError) : ImportError =
+        match error with
+        | SecurityError.NotFound isin
+        | SecurityError.UnsupportedCurrency(isin, _)
+        | SecurityError.Throttled isin
+        | SecurityError.FetchFailed(isin, _)
+        | SecurityError.ParseFailed(isin, _)
+        | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
+        | SecurityError.BusFailed(_, handlerError) -> Storage(sprintf "message handler failed: %A" handlerError)
+
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
     /// fresh unit of work. The failed unit is rolled back before the retry, so nothing of the
     /// rejected attempt survives. Returns the unit the caller commits or rolls back.
@@ -574,6 +599,7 @@ module Import =
     /// Parses, merges and stores the CSV text for the account. The import opens its own units of
     /// work and commits the one it finishes on, or rolls it back when anything failed.
     let parse
+        (sources: SecuritySources)
         (bus: MessageBus)
         (connection: Connection)
         (accountId: AccountId)
@@ -602,8 +628,13 @@ module Import =
         match transactions with
         | Error errors -> Error errors
         | Ok transactions ->
-            match applyWithRetry bus connection accountId transactions with
-            | Ok(inserted, work) ->
-                work.commit ()
-                Ok inserted
-            | Error errors -> Error errors
+            // Resolved before the unit of work begins: each security commits on its own, and what
+            // resolved stays stored when the import fails.
+            match Securities.resolveMany sources bus connection (securitiesNamed transactions) with
+            | Error errors -> Error(List.map unresolved errors)
+            | Ok _ ->
+                match applyWithRetry bus connection accountId transactions with
+                | Ok(inserted, work) ->
+                    work.commit ()
+                    Ok inserted
+                | Error errors -> Error errors

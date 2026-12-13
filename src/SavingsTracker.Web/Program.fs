@@ -74,7 +74,9 @@ let importHandler: string -> HttpHandler =
                 let outcome =
                     match Api.Import.readFile form with
                     | Error errors -> Error errors
-                    | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
+                    | Ok text ->
+                        let sources = ctx.GetService<SecuritySources>()
+                        SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
 
                 return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) [] None) next ctx
         }

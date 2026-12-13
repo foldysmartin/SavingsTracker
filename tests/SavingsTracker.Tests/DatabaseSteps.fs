@@ -76,6 +76,9 @@ type DatabaseFixture() =
             work.rollback ()
             failwithf "The account could not be created: %A" error
 
+    /// Runs an action that resolves securities itself, such as an import.
+    member _.WhileResolving(action: unit -> 'a) : 'a = lock Shared.resolving action
+
     /// Stores the securities, which a transaction naming one depends on.
     member _.Resolve(isins: Isin list) =
         lock Shared.resolving (fun () ->

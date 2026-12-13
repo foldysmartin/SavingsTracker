@@ -187,13 +187,6 @@ type WebFixture() =
         | Ok _ -> ()
         | Error error -> failwithf "The security could not be resolved: %A" error
 
-    /// Stores every security a posted text names.
-    member this.ResolveNamedIn(text: string) =
-        for matched in Regex.Matches(text, @"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b") do
-            match Isin.parse matched.Value with
-            | Ok isin -> this.Resolve isin
-            | Error reason -> failwith reason
-
     member _.LastPage
         with get () = lastPage
         and set value = lastPage <- value
@@ -355,7 +348,6 @@ type TestHostSteps() =
 
     [<When("I post the CSV file to \"([^\"]+)\"")>]
     member this.WhenIPostTheCsvFileTo(name: string, text: string) =
-        web.ResolveNamedIn text
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let _, page = (web.Get "/").Result
@@ -494,7 +486,6 @@ type TestHostSteps() =
 
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
-        web.ResolveNamedIn text
         let token = web.TokenOf web.LastPage
         let path = sprintf "/accounts/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
         let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
@@ -545,7 +536,6 @@ type TestHostSteps() =
 
     /// Opens the account's page, so the scenario has a token, then posts the CSV to that account.
     member private _.ImportInto(name: string, text: string) =
-        web.ResolveNamedIn text
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
@@ -765,6 +755,9 @@ type TestHostSteps() =
 
     [<Given("the security (\\S+) cannot be found")>]
     member _.GivenTheSecurityCannotBeFound(isin: string) = web.Securities.CannotFind isin
+
+    [<Given("the securities services answer (\\d+)")>]
+    member _.GivenTheSecuritiesServicesAnswer(status: int) = web.Securities.Fail status
 
     [<When("I open the rates page")>]
     member _.WhenIOpenTheRatesPage() =

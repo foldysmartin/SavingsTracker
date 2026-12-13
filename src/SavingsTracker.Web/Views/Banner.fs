@@ -3,8 +3,25 @@ namespace Views
 open System
 open System.Globalization
 open Giraffe.ViewEngine
+open SavingsTracker.Securities
 open SavingsTracker.Avanza.Import
 open SavingsTracker.Shared
+
+/// The English text shown when a security cannot be resolved.
+module SecurityText =
+    let private reason (error: SecurityError) =
+        match error with
+        | SecurityError.NotFound _ -> "no listing was found for it"
+        | SecurityError.UnsupportedCurrency(_, currency) -> sprintf "it is quoted in %s, which is not supported" currency
+        | SecurityError.Throttled _ -> "the service is limiting requests"
+        | SecurityError.FetchFailed(_, detail)
+        | SecurityError.ParseFailed(_, detail) -> detail
+        | SecurityError.StorageFailed(_, detail) -> sprintf "it could not be stored: %s" detail
+        | SecurityError.BusFailed _ -> "it could not be stored"
+
+    /// One line naming the security and why it could not be resolved.
+    let unresolvedLine (isin: Isin) (error: SecurityError) : string =
+        sprintf "The security %s could not be resolved: %s." (Isin.value isin) ((reason error).TrimEnd '.')
 
 /// The English text the import banner shows for each failure.
 module ImportText =
@@ -23,7 +40,8 @@ module ImportText =
                 [ sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned) ]
             | VersionConflict(expected, actual) ->
                 [ sprintf "The account changed during the import (expected %d, found %d)." expected actual ]
-            | Storage reason -> [ reason ])
+            | Storage reason -> [ reason ]
+            | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ])
 
 /// The banner above the securities table reporting how the last import went.
 module Banner =

@@ -2,7 +2,6 @@ namespace SavingsTracker.Tests
 
 open System
 open System.Globalization
-open System.Text.RegularExpressions
 open global.Xunit
 open TickSpec
 open SavingsTracker.Shared
@@ -24,6 +23,11 @@ type ScenarioSteps() =
         AccountId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
 
     let mutable accountCreated = false
+
+    // Each scenario that imports gets services of its own, so it sees only its own requests.
+    let securities = lazy (SecuritiesStub())
+    let mutable listedBefore = 0
+    let mutable quotedBefore = 0
 
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
@@ -134,14 +138,15 @@ type ScenarioSteps() =
     member this.WhenIImportTheFile() =
         ensureAccount ()
 
-        // Store the securities the file names, so the transactions can be written.
-        Regex.Matches(csv, @"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b")
-        |> Seq.map (fun matched -> isinOf matched.Value)
-        |> List.ofSeq
-        |> database.Resolve
+        listedBefore <- securities.Value.ListedIsins.Length
+        quotedBefore <- securities.Value.QuotedIsins.Length
+
+        let sources: SavingsTracker.Securities.SecuritySources =
+            { OpenFigiUrl = securities.Value.Url; YahooUrl = securities.Value.Url }
 
         // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <- Some(Import.parse bus database.Connection accountId csv)
+        importOutcome <-
+            Some(database.WhileResolving(fun () -> Import.parse sources bus database.Connection accountId csv))
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
@@ -445,6 +450,51 @@ type ScenarioSteps() =
             Assert.Equal(dateOf date, rowDate)
             Assert.Equal(money amount, rowAmount)
         | other -> failwithf "Expected one capital gains tax but stored %A" other
+
+    // Securities an import resolves
+
+    [<Given("the listing service does not know (\\S+)")>]
+    member _.GivenTheListingServiceDoesNotKnow(isin: string) = securities.Value.CannotFind isin
+
+    [<When("the listing service now knows (\\S+)")>]
+    member _.WhenTheListingServiceNowKnows(isin: string) = securities.Value.CanFind isin
+
+    [<Given("the quote service has no price for (\\S+)")>]
+    member _.GivenTheQuoteServiceHasNoPrice(isin: string) = securities.Value.WithoutQuote isin
+
+    [<Then("the last import fetched only (.+)")>]
+    member _.ThenTheLastImportFetchedOnly(isins: string) =
+        let expected = isins.Split([| " and " |], StringSplitOptions.None) |> List.ofArray |> List.sort
+        let listed = securities.Value.ListedIsins |> List.skip listedBefore |> List.sort
+        let quoted = securities.Value.QuotedIsins |> List.skip quotedBefore |> List.sort
+        Assert.Equal<string list>(expected, listed)
+        Assert.Equal<string list>(expected, quoted)
+
+    [<Then("the last import made no requests")>]
+    member _.ThenTheLastImportMadeNoRequests() =
+        Assert.Empty(securities.Value.ListedIsins |> List.skip listedBefore)
+        Assert.Empty(securities.Value.QuotedIsins |> List.skip quotedBefore)
+
+    [<Then("the import reports only that (\\S+) could not be resolved")>]
+    member _.ThenTheImportReportsUnresolved(isin: string) =
+        match importOutcome with
+        | Some(Error [ UnresolvedSecurity(unresolved, SavingsTracker.Securities.SecurityError.NotFound _) ]) ->
+            Assert.Equal(isin, Isin.value unresolved)
+        | other -> failwithf "Expected %s alone to be unresolved but got %A" isin other
+
+    [<Then("the security (\\S+) is stored")>]
+    member _.ThenTheSecurityIsStored(isin: string) =
+        Assert.True((SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin)).IsSome)
+
+    [<Then("the security (\\S+) is not stored")>]
+    member _.ThenTheSecurityIsNotStored(isin: string) =
+        Assert.True((SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin)).IsNone)
+
+    [<Then("the security (\\S+) is stored without a quote")>]
+    member _.ThenTheSecurityIsStoredWithoutAQuote(isin: string) =
+        match SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin) with
+        | Some security -> Assert.Equal(SavingsTracker.Securities.Quote.Unquoted, security.Quote)
+        | None -> failwithf "The security %s is not stored." isin
 
     // Unknown security feature
 

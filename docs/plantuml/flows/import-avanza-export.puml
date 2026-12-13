@@ -6,27 +6,44 @@ Container_Boundary(web, "SavingsTracker.Web") {
   Container(handler, "Giraffe handlers", "F# / Giraffe", "Program.importHandler · rate limit 1/5s")
 }
 Container_Boundary(libs, "SavingsTracker libraries · in process") {
-  Container(imp, "Avanza.Import", "F#", "CSV parse · merge · retry")
+  Container(imp, "Avanza.Import", "F#", "CSV parse · merge · resolve · retry")
+  Container(securities, "Securities", "F#", "se_* tables")
   Container(tx, "Savings.Transactions", "F#", "tx_* tables")
   Container(overview, "Accounts.Overview", "F#", "ov_* tables")
 }
 ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
+System_Ext(figi, "OpenFIGI", "listing service")
+System_Ext(yahoo, "Yahoo", "quote service")
 
 Rel(handler, imp, "1 POST /accounts/{name}/import", "in-process · uploaded file")
-Rel(imp, db, "2 begin unit of work A", "SQL")
-Rel(imp, tx, "3 apply parsed transactions", "in-process")
-Rel(tx, db, "4 insert tx_*", "SQL")
-Rel(tx, overview, "5 send TransactionsWritten → dispatch", "in-process · via InMemoryBus")
-Rel(overview, db, "6 upsert ov_*", "SQL")
-Rel(imp, db, "7 rollback A on duplicates", "SQL")
-Rel(imp, db, "8 begin unit of work B", "SQL")
-Rel(imp, tx, "9 apply the remaining transactions", "in-process")
-Rel(imp, db, "10 commit B", "SQL")
-Rel(handler, db, "11 read Overview.read", "SQL")
+Rel(imp, securities, "2 resolveMany distinct ISINs", "in-process")
+Rel(securities, db, "3 select se_*", "SQL")
+Rel(securities, figi, "4 POST /v3/mapping for unstored ISINs", "HTTPS")
+Rel(securities, yahoo, "5 GET /v8/finance/chart/{symbol}", "HTTPS")
+Rel(securities, db, "6 insert se_* · commit per security", "SQL")
+Rel(imp, db, "7 begin unit of work A", "SQL")
+Rel(imp, tx, "8 apply parsed transactions", "in-process")
+Rel(tx, securities, "9 read each named security", "in-process")
+Rel(securities, db, "10 select se_*", "SQL")
+Rel(tx, db, "11 insert tx_*", "SQL")
+Rel(tx, overview, "12 send TransactionsWritten → dispatch", "in-process · via InMemoryBus")
+Rel(overview, db, "13 upsert ov_*", "SQL")
+Rel(imp, db, "14 rollback A on duplicates", "SQL")
+Rel(imp, db, "15 begin unit of work B", "SQL")
+Rel(imp, tx, "16 apply the remaining transactions", "in-process")
+Rel(imp, db, "17 commit B", "SQL")
+Rel(handler, db, "18 read Overview.read", "SQL")
 
 note right of imp
   CSV parse and merge errors (ParseFailed, Merge.rows disagreements)
   never reach the database: the handler renders the error list with line numbers.
+end note
+note right of securities
+  A stored security needs steps 3 only: no HTTPS request.
+  A security the quote service has no price for is stored without one.
+  Any failure aborts the import before step 7 and the page names
+  every unresolved ISIN. Securities already resolved stay stored.
+  PriceUpdated is sent with each first price; nothing subscribes to it.
 end note
 note right of handler
   Stored failures reported on the page:

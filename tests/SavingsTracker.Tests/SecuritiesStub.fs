@@ -14,6 +14,7 @@ open WireMock.ResponseBuilders
 type SecuritiesStub() =
     let server = WireMockServer.Start()
     let unlisted = ConcurrentDictionary<string, bool>()
+    let unpriced = ConcurrentDictionary<string, bool>()
 
     let exchangeCodes = [ "US"; "LN"; "GR"; "IM"; "NA"; "SM"; "SS"; "GY"; "FP"; "FH" ]
 
@@ -38,8 +39,27 @@ type SecuritiesStub() =
     let mapping (request: IRequestMessage) : string =
         isinsOf (textOf request.Body) |> List.map listingsOf |> String.concat "," |> sprintf "[%s]"
 
-    let quote (_: IRequestMessage) : string =
-        """{ "chart": { "result": [ { "meta": { "currency": "SEK", "regularMarketPrice": 100 } } ], "error": null } }"""
+    /// The ISIN a quote path is for: its symbol without the exchange suffix.
+    let quotedIsin (path: string) : string =
+        path.Substring(path.LastIndexOf '/' + 1).Split('.').[0]
+
+    let quote (request: IRequestMessage) : string =
+        let meta =
+            if unpriced.ContainsKey(quotedIsin request.Path) then
+                """{ "currency": null, "regularMarketPrice": null }"""
+            else
+                """{ "currency": "SEK", "regularMarketPrice": 100 }"""
+
+        sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta
+
+    /// Every request received, oldest first.
+    let requests () : IRequestMessage list =
+        [
+            for entry in server.LogEntries |> Seq.sortBy (fun entry -> entry.RequestMessage |> Option.ofObj |> Option.map (fun message -> message.DateTime)) do
+                match Option.ofObj entry.RequestMessage with
+                | Some message -> yield message
+                | None -> ()
+        ]
 
     do
         server
@@ -61,5 +81,29 @@ type SecuritiesStub() =
     /// Makes the listing service report that it knows no listing for the ISIN.
     member _.CannotFind(isin: string) = unlisted.[isin] <- true
 
+    /// Lets the listing service know the ISIN again.
+    member _.CanFind(isin: string) = unlisted.TryRemove isin |> ignore
+
+    /// Makes the quote service know the ISIN's symbol but have neither a price nor a currency.
+    member _.WithoutQuote(isin: string) = unpriced.[isin] <- true
+
+    /// Makes both services answer every request with the status.
+    member _.Fail(status: int) =
+        server.ResetMappings()
+
+        server.Given(Request.Create()).RespondWith(Response.Create().WithStatusCode(status))
+
     /// The number of requests both services have received.
     member _.RequestCount = server.LogEntries.Count
+
+    /// The ISINs the listing service was asked about, oldest first.
+    member _.ListedIsins: string list =
+        requests ()
+        |> List.filter (fun request -> request.Path = "/v3/mapping")
+        |> List.collect (fun request -> isinsOf (textOf request.Body))
+
+    /// The ISINs the quote service was asked about, oldest first.
+    member _.QuotedIsins: string list =
+        requests ()
+        |> List.filter (fun request -> request.Path <> "/v3/mapping")
+        |> List.map (fun request -> quotedIsin request.Path)

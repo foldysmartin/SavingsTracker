@@ -399,6 +399,59 @@ Feature: AVANZA transaction import
     Then there is one sell of ISIN US29446M1027 on 2026-04-17
     And it has quantity 14, price 34.70, proceeds 4428.84 and fee 11.06
 
+  Scenario: Each security an import names is fetched once
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;;US02079K3059
+      2025-07-16;Köp;3;45,25;-135,75;SEK;;US02079K3059
+      2025-08-29;Utdelning;6;0,33;19,47;SEK;;US30303M1027
+      2025-08-29;Insättning;;;40000;SEK;;
+      """
+    When I import the file
+    Then the import reports 4 inserted
+    And the last import fetched only US02079K3059 and US30303M1027
 
+  Scenario: Importing a file again asks the services nothing
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;;US67066G1040
+      """
+    When I import the file
+    And I import the file again
+    Then the last import made no requests
 
+  Scenario: One security that cannot be resolved stops the whole import
+    Given a fresh account
+    And the listing service does not know US88160R1014
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;;SE0000108656
+      2025-07-16;Köp;3;45,25;-135,75;SEK;;US88160R1014
+      2025-08-29;Insättning;;;40000;SEK;;
+      """
+    When I import the file
+    Then the import reports only that US88160R1014 could not be resolved
+    And no transactions are stored
+    And the security SE0000108656 is stored
+    And the security US88160R1014 is not stored
+    When the listing service now knows US88160R1014
+    And I import the file again
+    Then the import reports 3 inserted
+    And the last import fetched only US88160R1014
 
+  Scenario: A security without a quote is stored and imported
+    Given a fresh account
+    And the quote service has no price for NL0010273215
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;;NL0010273215
+      """
+    When I import the file
+    Then the import reports 1 inserted
+    And the security NL0010273215 is stored without a quote
