@@ -109,6 +109,7 @@ type WebFixture() =
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Securities.Securities.schemaScript, []) |> ignore
         work.commit ()
 
         opened, bus
@@ -123,6 +124,8 @@ type WebFixture() =
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(Feed.eurofxref: string))
         |> ignore
 
+    let securities = SecuritiesStub()
+
     let application =
         let builder = WebApplication.CreateBuilder()
 
@@ -130,6 +133,9 @@ type WebFixture() =
 
         settings.["Rates:Url"] <-
             stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+        settings.["Securities:OpenFigiUrl"] <- securities.Url
+        settings.["Securities:YahooUrl"] <- securities.Url
 
         builder.Configuration.AddInMemoryCollection(settings) |> ignore
 
@@ -168,6 +174,18 @@ type WebFixture() =
         stub.ResetMappings()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
         |> ignore
+
+    /// The stand-in for the services securities are looked up in.
+    member _.Securities = securities
+
+    /// Stores the security, which a transaction naming it depends on.
+    member _.Resolve(isin: Isin) =
+        let sources: SavingsTracker.Securities.SecuritySources =
+            { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+
+        match SavingsTracker.Securities.Securities.resolve sources bus connection isin with
+        | Ok _ -> ()
+        | Error error -> failwithf "The security could not be resolved: %A" error
 
     member _.LastPage
         with get () = lastPage
@@ -273,6 +291,14 @@ type TestHostSteps() =
 
     let apply (transactions: Transaction list) =
         ensureAccount ()
+
+        for transaction in transactions do
+            match transaction with
+            | Buy(isin, _, _, _, _, _)
+            | Sell(isin, _, _, _, _, _)
+            | Dividend(isin, _, _, _, _, _) -> web.Resolve isin
+            | _ -> ()
+
         let work = web.Connection.beginTransaction ()
 
         match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database accountId transactions with
@@ -576,6 +602,7 @@ type TestHostSteps() =
             |> Option.defaultValue ""
 
         let complete = known |> List.map (fun key -> key, valueOf key)
+
         let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
         Assert.Equal(200, postStatus)
         web.LastPage <- html
@@ -721,6 +748,36 @@ type TestHostSteps() =
 
     [<Given("the rate feed fails")>]
     member _.GivenTheRateFeedFails() = web.StubFailure()
+
+    [<Given("the security (\\S+) cannot be found")>]
+    member _.GivenTheSecurityCannotBeFound(isin: string) = web.Securities.CannotFind isin
+
+    [<Given("the securities services answer (\\d+)")>]
+    member _.GivenTheSecuritiesServicesAnswer(status: int) = web.Securities.Fail status
+
+    member private _.StoredSecurity(isin: string) =
+        let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+        SavingsTracker.Securities.Securities.read (Connection.readDatabase web.Connection) parsed
+
+    [<Then("the web application has stored the security (\\S+)")>]
+    member this.ThenTheSecurityHasBeenStored(isin: string) =
+        Assert.True((this.StoredSecurity isin).IsSome, sprintf "The security %s is not stored." isin)
+
+    [<Then("the web application has not stored the security (\\S+)")>]
+    member this.ThenTheSecurityHasNotBeenStored(isin: string) =
+        Assert.True((this.StoredSecurity isin).IsNone, sprintf "The security %s is stored." isin)
+
+    [<Then("the web account \"([^\"]+)\" has no transactions")>]
+    member _.ThenTheWebAccountHasNoTransactions(name: string) =
+        let _, transactions = Transactions.read (Connection.readDatabase web.Connection) (accountOf name)
+        Assert.Empty transactions
+
+    [<Then("the form keeps the (\\w+) \"([^\"]*)\"")>]
+    member _.ThenTheFormKeeps(field: string, value: string) =
+        let input = Regex.Match(web.LastPage, sprintf "<input\\b[^>]*name=\"%s\"[^>]*>" field)
+
+        Assert.True(input.Success, sprintf "The form has no %s input." field)
+        Assert.Contains(sprintf "value=\"%s\"" value, input.Value)
 
     [<When("I open the rates page")>]
     member _.WhenIOpenTheRatesPage() =

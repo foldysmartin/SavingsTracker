@@ -40,6 +40,7 @@ type TransactionError =
     | CurrencyMismatch of MoneyError
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | UnknownAccount of AccountId
+    | UnknownSecurity of Isin
     | BusFailed of messageType: Type * error: HandlerError
 
 type SavingsAccountCreated = { AccountId: AccountId; Currency: Currency }
@@ -404,16 +405,32 @@ module Transactions =
                 Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
 
+    /// The first security a buy, sell or dividend names that is not stored, if any.
+    let private firstUnknownSecurity (database: Query) (transactions: Transaction list) : Isin option =
+        transactions
+        |> List.choose (function
+            | Buy(isin, _, _, _, _, _)
+            | Sell(isin, _, _, _, _, _)
+            | Dividend(isin, _, _, _, _, _) -> Some isin
+            | Deposit _
+            | LendingInterest _
+            | InterestPayment _
+            | CapitalGainsTax _ -> None)
+        |> List.distinct
+        |> List.tryFind (fun isin -> SavingsTracker.Securities.Securities.read database isin |> Option.isNone)
+
     let apply
         (send: TransactionsWritten -> Result<unit, SendError>)
         (database: Database)
         (accountId: AccountId)
         (transactions: Transaction list)
         : Result<int, TransactionError> =
-        if isCreated database accountId then
-            applyCreated send database accountId transactions
-        else
+        if not (isCreated database accountId) then
             Error(TransactionError.UnknownAccount accountId)
+        else
+            match firstUnknownSecurity database transactions with
+            | Some isin -> Error(TransactionError.UnknownSecurity isin)
+            | None -> applyCreated send database accountId transactions
 
     let read (database: Query) (accountId: AccountId) : int * Transaction list =
         let rows =

@@ -24,6 +24,11 @@ type ScenarioSteps() =
 
     let mutable accountCreated = false
 
+    // Each scenario that imports gets services of its own, so it sees only its own requests.
+    let securities = lazy (SecuritiesStub())
+    let mutable listedBefore = 0
+    let mutable quotedBefore = 0
+
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
@@ -79,6 +84,15 @@ type ScenarioSteps() =
             | _ -> None)
 
 
+    let isinOf (text: string) =
+        Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
+
+    let oneShare =
+        Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let unitPrice =
+        Price.parse "10" |> Result.defaultWith (fun reason -> failwith reason)
+
     let sampleBuy () =
         let day = nextDay
         nextDay <- nextDay + 1
@@ -96,6 +110,8 @@ type ScenarioSteps() =
     let applyMany count =
         // A unit of work: begin, apply, and leave the caller to commit or roll back.
         ensureAccount ()
+        // Stored before the unit of work begins, which would otherwise hold the write lock.
+        database.Resolve [ isinOf "IE00B77D4428" ]
         let work = database.BeginWork ()
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
@@ -121,8 +137,16 @@ type ScenarioSteps() =
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
         ensureAccount ()
+
+        listedBefore <- securities.Value.ListedIsins.Length
+        quotedBefore <- securities.Value.QuotedIsins.Length
+
+        let sources: SavingsTracker.Securities.SecuritySources =
+            { OpenFigiUrl = securities.Value.Url; YahooUrl = securities.Value.Url }
+
         // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <- Some(Import.parse bus database.Connection accountId csv)
+        importOutcome <-
+            Some(database.WhileResolving(fun () -> Import.parse sources bus database.Connection accountId csv))
 
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
@@ -426,6 +450,71 @@ type ScenarioSteps() =
             Assert.Equal(dateOf date, rowDate)
             Assert.Equal(money amount, rowAmount)
         | other -> failwithf "Expected one capital gains tax but stored %A" other
+
+    // Securities an import resolves
+
+    [<Given("the listing service does not know (\\S+)")>]
+    member _.GivenTheListingServiceDoesNotKnow(isin: string) = securities.Value.CannotFind isin
+
+    [<When("the listing service now knows (\\S+)")>]
+    member _.WhenTheListingServiceNowKnows(isin: string) = securities.Value.CanFind isin
+
+    [<Given("the quote service has no price for (\\S+)")>]
+    member _.GivenTheQuoteServiceHasNoPrice(isin: string) = securities.Value.WithoutQuote isin
+
+    [<Then("the last import fetched only (.+)")>]
+    member _.ThenTheLastImportFetchedOnly(isins: string) =
+        let expected = isins.Split([| " and " |], StringSplitOptions.None) |> List.ofArray |> List.sort
+        let listed = securities.Value.ListedIsins |> List.skip listedBefore |> List.sort
+        let quoted = securities.Value.QuotedIsins |> List.skip quotedBefore |> List.sort
+        Assert.Equal<string list>(expected, listed)
+        Assert.Equal<string list>(expected, quoted)
+
+    [<Then("the last import made no requests")>]
+    member _.ThenTheLastImportMadeNoRequests() =
+        Assert.Empty(securities.Value.ListedIsins |> List.skip listedBefore)
+        Assert.Empty(securities.Value.QuotedIsins |> List.skip quotedBefore)
+
+    [<Then("the import reports only that (\\S+) could not be resolved")>]
+    member _.ThenTheImportReportsUnresolved(isin: string) =
+        match importOutcome with
+        | Some(Error [ UnresolvedSecurity(unresolved, SavingsTracker.Securities.SecurityError.NotFound _) ]) ->
+            Assert.Equal(isin, Isin.value unresolved)
+        | other -> failwithf "Expected %s alone to be unresolved but got %A" isin other
+
+    [<Then("the security (\\S+) is stored")>]
+    member _.ThenTheSecurityIsStored(isin: string) =
+        Assert.True((SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin)).IsSome)
+
+    [<Then("the security (\\S+) is not stored")>]
+    member _.ThenTheSecurityIsNotStored(isin: string) =
+        Assert.True((SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin)).IsNone)
+
+    [<Then("the security (\\S+) is stored without a quote")>]
+    member _.ThenTheSecurityIsStoredWithoutAQuote(isin: string) =
+        match SavingsTracker.Securities.Securities.read database.ReadDatabase (isinOf isin) with
+        | Some security -> Assert.Equal(SavingsTracker.Securities.Quote.Unquoted, security.Quote)
+        | None -> failwithf "The security %s is not stored." isin
+
+    // Unknown security feature
+
+    [<Given("a buy of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenABuyOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Buy(isinOf isin, dateOf date, unitPrice, money "10", None, oneShare) ]
+
+    [<Given("a sell of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenASellOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Sell(isinOf isin, dateOf date, unitPrice, money "10", None, oneShare) ]
+
+    [<Given("a dividend of the security (\\S+) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADividendOfTheSecurity(isin: string, date: string) =
+        planned <- planned @ [ Dividend(isinOf isin, dateOf date, oneShare, money "10", money "0", money "0") ]
+
+    [<Then("apply reports the unknown security (\\S+)")>]
+    member _.ThenApplyReportsTheUnknownSecurity(isin: string) =
+        match applyOutcome with
+        | Some(Error(TransactionError.UnknownSecurity unknown)) -> Assert.Equal(isin, Isin.value unknown)
+        | other -> failwithf "Expected an unknown-security failure but got %A" other
 
     // Versioning feature
 

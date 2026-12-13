@@ -42,17 +42,15 @@ let private accountExists (database: AppDatabase) (accountId: AccountId) =
 
         name = accountId)
 
-/// Renders an account's overview, with an optional banner above it. A field error keeps the posted
-/// kind and currency on the form, so the fields that kind uses stay visible after a failed POST.
+/// Renders an account's overview, with an optional banner above it. A failed POST passes what it
+/// posted, so the form keeps the input and the fields that kind uses stay visible.
 let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) (posted: Api.TransactionForm option) =
     let database = ctx.GetService<AppDatabase>()
     let overview =
         Overview.read (Connection.readDatabase database.Connection) target
         |> Option.defaultWith (fun () -> invalidOp "An account page is rendered only for a created account.")
 
-    let chosenKind = posted |> Option.map (fun form -> form.Kind)
-    let currency = posted |> Option.map (fun form -> form.Currency)
-    let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors chosenKind currency
+    let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors posted
     Views.Account.accountPage (csrfToken ctx) overview banner entryForm
 
 /// Imports the uploaded export for one account and renders its page with the outcome.
@@ -74,7 +72,9 @@ let importHandler: string -> HttpHandler =
                 let outcome =
                     match Api.Import.readFile form with
                     | Error errors -> Error errors
-                    | Ok text -> SavingsTracker.Avanza.Import.Import.parse database.Bus database.Connection target text
+                    | Ok text ->
+                        let sources = ctx.GetService<SecuritySources>()
+                        SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
 
                 return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) [] None) next ctx
         }
@@ -145,7 +145,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                             Overview.read (Connection.readDatabase database.Connection) target
                             |> Option.defaultWith (fun () -> invalidOp "A created account must be readable.")
 
-                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None None
+                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None
                         return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
                     | Error "exists" ->
                         work.rollback ()
@@ -239,11 +239,13 @@ let manualEntryHandler (rawName: string) : HttpHandler =
                     | Error fieldErrors ->
                         return! htmlView (renderPage ctx target None fieldErrors (Some posted)) next ctx
                     | Ok transaction ->
-                        match Api.ManualEntry.store database target transaction with
+                        let sources = ctx.GetService<SecuritySources>()
+
+                        match Api.ManualEntry.store sources database target transaction with
                         | Ok _ ->
                             return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) [] None) next ctx
                         | Error message ->
-                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) [] None) next ctx
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) [] (Some posted)) next ctx
         }
 
 /// Shows an account's transaction log. The log route is matched before the account route,
@@ -363,9 +365,26 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     else
         System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("unlimited:" + client)
 
+/// The services securities are looked up in, from the Securities section, defaulting to the public
+/// OpenFIGI and Yahoo addresses.
+let private securitySources (configuration: Microsoft.Extensions.Configuration.IConfiguration) : SecuritySources =
+    let setting (key: string) (fallback: string) =
+        configuration.[key] |> Option.ofObj |> Option.defaultValue fallback
+
+    {
+        OpenFigiUrl = setting "Securities:OpenFigiUrl" "https://api.openfigi.com"
+        YahooUrl = setting "Securities:YahooUrl" "https://query1.finance.yahoo.com"
+    }
+
 /// Registers the services the request pipeline reads.
 let configureServices (services: IServiceCollection) (database: AppDatabase) =
     services.AddSingleton database |> ignore
+
+    services.AddSingleton<SecuritySources>(
+        Func<IServiceProvider, SecuritySources>(fun provider ->
+            securitySources (provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()))
+    )
+    |> ignore
 
     services.AddRateLimiter(fun options ->
         options.RejectionStatusCode <- Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests

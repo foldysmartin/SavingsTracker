@@ -4,6 +4,7 @@ open System
 open Giraffe
 open Giraffe.ViewEngine
 open Microsoft.AspNetCore.Http
+open SavingsTracker.Securities
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
 open SavingsTracker.Messaging
@@ -24,17 +25,27 @@ module ManualEntry =
             "CapitalGainsTax", "Capital gains tax"
         ]
 
-    /// The text fields sharing one style.
-    let private fieldInput name inputType placeholder =
-        input [ _type inputType; _name name; _placeholder placeholder
-                _class "rounded border border-gray-300 px-2 py-1" ]
+    /// The text a posted form carried for an input, or empty when there is nothing to keep.
+    let private postedValue (posted: TransactionForm option) (name: string) : string =
+        posted
+        |> Option.bind (fun form ->
+            match name with
+            | "isin" -> form.Isin
+            | "date" -> form.Date
+            | "quantity" -> form.Quantity
+            | "price" -> form.Price
+            | "amount" -> form.Amount
+            | "fee" -> form.Fee
+            | "tax" -> form.Tax
+            | "adrFee" -> form.AdrFee
+            | _ -> None)
+        |> Option.defaultValue ""
 
-    /// One labelled field.
-    let private field labelText name inputType placeholder =
-        label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
-            span [] [ str labelText ]
-            fieldInput name inputType placeholder
-        ]
+    /// The text fields sharing one style. A value is rendered only when there is one to keep.
+    let private fieldInput name inputType placeholder (value: string) =
+        input ([ _type inputType; _name name; _placeholder placeholder
+                 _class "rounded border border-gray-300 px-2 py-1" ]
+               @ (if value = "" then [] else [ _value value ]))
 
     /// The kinds whose form shows a field, as the select values the inline script compares against.
     let private kindsSharing (name: string) : string =
@@ -47,7 +58,7 @@ module ManualEntry =
     /// DOM with its input enabled, so a POST without scripting still carries the field. It carries
     /// `hidden` unless the chosen kind uses it, which keeps the server-rendered form correct
     /// before the script runs.
-    let private fieldGroup (chosenKind: string) labelText name inputType placeholder =
+    let private fieldGroup (chosenKind: string) (posted: TransactionForm option) labelText name inputType placeholder =
         let used = TransactionForm.fieldsFor chosenKind |> Set.contains name
 
         div
@@ -55,19 +66,19 @@ module ManualEntry =
              @ (if used then [] else [ _hidden ]))
             [ label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                   span [] [ str labelText ]
-                  fieldInput name inputType placeholder
+                  fieldInput name inputType placeholder (postedValue posted name)
               ] ]
 
     /// The currency the form shows, which the posted form keeps so a failed POST does not reset it.
-    let private chosenCurrency (currency: string option) =
-        match currency |> Option.defaultValue "" with
+    let private chosenCurrency (posted: TransactionForm option) =
+        match posted |> Option.map (fun form -> form.Currency) |> Option.defaultValue "" with
         | "" -> "SEK"
-        | posted -> posted
+        | currency -> currency
 
     /// The form that records one transaction. Every field is rendered; the kind selects which
-    /// ones apply, and a small inline script hides the rest when the kind changes. The posted
-    /// kind is visible without the script.
-    let form (accountId: AccountId) (token: string) (errors: (string * string) list) (chosenKind: string option) (currency: string option) : XmlNode =
+    /// ones apply, and a small inline script hides the rest when the kind changes. A posted form
+    /// keeps its kind, currency and field values; the kind is visible without the script.
+    let form (accountId: AccountId) (token: string) (errors: (string * string) list) (posted: TransactionForm option) : XmlNode =
         let errorFor name =
             errors
             |> List.filter (fun (field, _) -> field = name)
@@ -75,11 +86,11 @@ module ManualEntry =
             |> fun nodes -> div [] nodes
 
         let selectedKind =
-            match chosenKind with
+            match posted |> Option.map (fun form -> form.Kind) with
             | Some kind when kindOptions |> List.exists (fun (value, _) -> value = kind) -> kind
             | _ -> fst kindOptions.Head
 
-        let currencyText = chosenCurrency currency
+        let currencyText = chosenCurrency posted
 
         form [ _method "post"
                _action (sprintf "/accounts/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
@@ -100,21 +111,21 @@ module ManualEntry =
             ]
             errorFor "kind"
 
-            fieldGroup selectedKind "ISIN" "isin" "text" "IE00B77D4428"
+            fieldGroup selectedKind posted "ISIN" "isin" "text" "IE00B77D4428"
             errorFor "isin"
-            fieldGroup selectedKind "Date" "date" "date" ""
+            fieldGroup selectedKind posted "Date" "date" "date" ""
             errorFor "date"
-            fieldGroup selectedKind "Quantity" "quantity" "text" "0"
+            fieldGroup selectedKind posted "Quantity" "quantity" "text" "0"
             errorFor "quantity"
-            fieldGroup selectedKind "Price" "price" "text" "0.00"
+            fieldGroup selectedKind posted "Price" "price" "text" "0.00"
             errorFor "price"
-            fieldGroup selectedKind "Amount" "amount" "text" "0.00"
+            fieldGroup selectedKind posted "Amount" "amount" "text" "0.00"
             errorFor "amount"
-            fieldGroup selectedKind "Fee" "fee" "text" "0.00"
+            fieldGroup selectedKind posted "Fee" "fee" "text" "0.00"
             errorFor "fee"
-            fieldGroup selectedKind "Tax" "tax" "text" "0.00"
+            fieldGroup selectedKind posted "Tax" "tax" "text" "0.00"
             errorFor "tax"
-            fieldGroup selectedKind "ADR fee" "adrFee" "text" "0.00"
+            fieldGroup selectedKind posted "ADR fee" "adrFee" "text" "0.00"
             errorFor "adrFee"
 
             // The currency is fixed: the account's page shows it as text, and the value the form
@@ -144,8 +155,23 @@ module ManualEntry =
             ]
         ]
 
-    /// Stores the posted transaction in one unit of work and reports what happened.
-    let store (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
+    /// Stores the security a buy, sell or dividend names before anything is written, fetching it
+    /// when it is new. Cash-only transactions name none.
+    let private resolveSecurity (sources: SecuritySources) (database: AppDatabase) (transaction: Transaction) : Result<unit, string> =
+        match transaction with
+        | Buy(isin, _, _, _, _, _)
+        | Sell(isin, _, _, _, _, _)
+        | Dividend(isin, _, _, _, _, _) ->
+            match Securities.resolve sources database.Bus database.Connection isin with
+            | Ok _ -> Ok()
+            | Error error -> Error(Views.SecurityText.unresolvedLine isin error)
+        | Deposit _
+        | LendingInterest _
+        | InterestPayment _
+        | CapitalGainsTax _ -> Ok()
+
+    /// Applies the transaction in one unit of work and reports what happened.
+    let private apply (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
         let work = database.Connection.beginTransaction ()
 
         match Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database accountId [ transaction ] with
@@ -167,6 +193,9 @@ module ManualEntry =
         | Error(TransactionError.Oversell(isin, owned, shortfall)) ->
             work.rollback ()
             Error(sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned))
+        | Error(TransactionError.UnknownSecurity isin) ->
+            work.rollback ()
+            Error(sprintf "The security %s is not known." (Isin.value isin))
         | Error(TransactionError.BusFailed(_, HandlerError boxed)) ->
             work.rollback ()
 
@@ -177,3 +206,11 @@ module ManualEntry =
                 match overviewError with
                 | OverviewError.CurrencyMismatch _ -> Error "This account holds a different currency."
             | _ -> Error "The transaction could not be saved."
+
+    /// Resolves the transaction's security, then stores the transaction in its own unit of work and
+    /// reports what happened. A security that cannot be resolved writes nothing.
+    let store (sources: SecuritySources) (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
+        // Resolved first: the security commits in a unit of work of its own, which could not start
+        // while the transaction's unit of work holds the write lock.
+        resolveSecurity sources database transaction
+        |> Result.bind (fun () -> apply database accountId transaction)

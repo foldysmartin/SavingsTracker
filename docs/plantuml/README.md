@@ -17,7 +17,7 @@ The diagrams are documentation of behaviour that already exists. They never desc
   container, even when a flow passes through them.
 - `SQLite` is the one `ContainerDb`: `savingstracker.db`, a single shared file.
 - The bus is a `Container` named `InMemoryBus`, annotated with its `Messaging` contract.
-- Systems outside the process are `System_Ext`. The ECB feed is the only one today.
+- Systems outside the process are `System_Ext`: the ECB feed, OpenFIGI and Yahoo.
 - Web-side participants sit in a `Container_Boundary("SavingsTracker.Web")`; library participants
   sit in `Container_Boundary("SavingsTracker libraries · in process")`.
 
@@ -36,6 +36,7 @@ The diagrams are documentation of behaviour that already exists. They never desc
 | `Accounts.Overview` | `ov_*` |
 | `Accounts.Current` | `ca_*` |
 | `Rates` | `er_*` |
+| `Securities` | `se_*` |
 
 ## What a dynamic diagram cannot say
 
@@ -69,8 +70,8 @@ stdlib ships inside the PlantUML jar, so rendering is offline.
 |---|---|
 | `create-current-account` | `createAccountHandler CurrentAccountKind`, `Current.create`, `Overview.registerCurrentAccount` |
 | `create-savings-account` | `createAccountHandler SavingsAccount`, `Transactions.create`, `Overview.registerSavingsAccount` |
-| `manual-transaction-entry` | `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply` |
+| `manual-transaction-entry` | `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Securities.resolve`, `Transactions.apply` |
 | `update-current-account-cash` | `cashHandler`, `Current.updateCashAccount`, `Overview.updateCurrent` |
-| `import-avanza-export` | `importHandler`, `Avanza.Import.Import.parse`, `applyWithRetry`, `Transactions.apply` |
+| `import-avanza-export` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
 | `refresh-exchange-rates` | `ratesRefreshHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates` |
 | `read-views` | `accountsHandler`, `accountPageHandler`, `transactionsHandler`, `ratesHandler`, `Overview.list`/`read`, `Transactions.read`, `Rates.exchangeRates` |

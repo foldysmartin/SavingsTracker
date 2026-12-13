@@ -61,9 +61,10 @@ type OverviewListSteps() =
     let applyBuy (name: string) (cost: string) (date: string) =
         let accountId = AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
         createAccount accountId
+        let isin = Isin.parse "IE00B77D4428" |> Result.defaultWith (fun reason -> failwith reason)
+        database.Resolve [ isin ]
         let work = database.BeginWork ()
 
-        let isin = Isin.parse "IE00B77D4428" |> Result.defaultWith (fun reason -> failwith reason)
         let price = Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
         let quantity = Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
 

@@ -47,6 +47,8 @@ type TransactionError =
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     /// The account has no creation row, so nothing may be written to it.
     | UnknownAccount of AccountId
+    /// A buy, sell or dividend names a security that is not stored, so it may not be written.
+    | UnknownSecurity of Isin
     | BusFailed of messageType: Type * error: HandlerError
 
 /// Sent when a savings account is created.
@@ -86,7 +88,10 @@ module Transactions =
             Result<unit, CreateError>
     /// Inserts each transaction, stamping it with a fresh account version and sending the
     /// TransactionsWritten message with the transactions that were written. UnknownAccount when
-    /// create has never run for the id. Does not commit; the caller owns the database transaction.
+    /// create has never run for the id. Every security a buy, sell or dividend names must already be
+    /// stored (Securities.read finds it); otherwise UnknownSecurity reports the first one that is
+    /// not, and nothing is inserted. Cash-only transactions need no security. Nothing is fetched.
+    /// Does not commit; the caller owns the database transaction.
     val apply:
         send: (TransactionsWritten -> Result<unit, SendError>) ->
         database: Database ->

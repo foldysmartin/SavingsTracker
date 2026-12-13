@@ -7,6 +7,7 @@ open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
 module CurrentModule = SavingsTracker.Accounts.Current
+module SecuritiesModule = SavingsTracker.Securities.Securities
 open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
 
@@ -19,6 +20,15 @@ module private Shared =
 
     let connection = Persistence.openConnection (ConnectionString path)
     let bus = InMemoryBus.create ()
+
+    let private securities = SecuritiesStub()
+
+    let sources: SavingsTracker.Securities.SecuritySources =
+        { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+
+    /// Scenarios share securities, and two resolving one new ISIN at once would have the second
+    /// fail to store it, so one scenario resolves at a time.
+    let resolving = obj ()
 
     let deleteFiles () =
         for suffix in [ ""; "-wal"; "-shm" ] do
@@ -42,6 +52,7 @@ module private Shared =
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
+        work.Database.execute (SecuritiesModule.schemaScript, []) |> ignore
         work.commit ()
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 
@@ -64,6 +75,17 @@ type DatabaseFixture() =
         | Error error ->
             work.rollback ()
             failwithf "The account could not be created: %A" error
+
+    /// Runs an action that resolves securities itself, such as an import.
+    member _.WhileResolving(action: unit -> 'a) : 'a = lock Shared.resolving action
+
+    /// Stores the securities, which a transaction naming one depends on.
+    member _.Resolve(isins: Isin list) =
+        lock Shared.resolving (fun () ->
+            for isin in isins do
+                match SecuritiesModule.resolve Shared.sources Shared.bus Shared.connection isin with
+                | Ok _ -> ()
+                | Error error -> failwithf "The security could not be resolved: %A" error)
 
     /// The read surface every scenario reads the overview through.
     member _.ReadDatabase: Query = Connection.readDatabase Shared.connection

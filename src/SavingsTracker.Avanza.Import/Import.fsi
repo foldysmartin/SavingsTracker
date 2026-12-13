@@ -1,6 +1,7 @@
 namespace SavingsTracker.Avanza.Import
 
 open System
+open SavingsTracker.Securities
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
@@ -26,12 +27,22 @@ type ImportError =
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
     | Storage of string
+    /// A security the export names could not be resolved, so nothing was imported.
+    | UnresolvedSecurity of isin: Isin * reason: SecurityError
 
 module Import =
     /// Parses, merges and stores the CSV text for the account on the connection, reporting how
     /// many transactions were inserted. Written transactions are published on the bus, and the
-    /// whole import is one database transaction.
+    /// transactions are written in one database transaction.
+    ///
+    /// Before that transaction begins, every distinct ISIN a buy, sell or dividend names is
+    /// resolved with Securities.resolveMany: a stored security needs no request, and a new one is
+    /// fetched from the sources and committed on its own. When any cannot be resolved, nothing is
+    /// imported and each failing ISIN is reported as UnresolvedSecurity; the securities that did
+    /// resolve stay stored. A failing PriceUpdated subscriber names no ISIN and is reported as
+    /// Storage.
     val parse:
+        sources: SecuritySources ->
         bus: MessageBus ->
         connection: Connection ->
         accountId: AccountId ->
