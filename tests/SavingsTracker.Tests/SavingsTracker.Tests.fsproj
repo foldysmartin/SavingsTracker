@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="SecuritiesStub.fs" />
     <Compile Include="DatabaseSteps.fs" />
     <Compile Include="BusTests.fs" />
     <Compile Include="AccountIdTests.fs" />

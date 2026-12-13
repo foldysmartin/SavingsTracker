@@ -123,6 +123,8 @@ type WebFixture() =
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(Feed.eurofxref: string))
         |> ignore
 
+    let securities = SecuritiesStub()
+
     let application =
         let builder = WebApplication.CreateBuilder()
 
@@ -130,6 +132,9 @@ type WebFixture() =
 
         settings.["Rates:Url"] <-
             stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+        settings.["Securities:OpenFigiUrl"] <- securities.Url
+        settings.["Securities:YahooUrl"] <- securities.Url
 
         builder.Configuration.AddInMemoryCollection(settings) |> ignore
 
@@ -168,6 +173,9 @@ type WebFixture() =
         stub.ResetMappings()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
         |> ignore
+
+    /// The stand-in for the services securities are looked up in.
+    member _.Securities = securities
 
     member _.LastPage
         with get () = lastPage
@@ -721,6 +729,9 @@ type TestHostSteps() =
 
     [<Given("the rate feed fails")>]
     member _.GivenTheRateFeedFails() = web.StubFailure()
+
+    [<Given("the security (\\S+) cannot be found")>]
+    member _.GivenTheSecurityCannotBeFound(isin: string) = web.Securities.CannotFind isin
 
     [<When("I open the rates page")>]
     member _.WhenIOpenTheRatesPage() =

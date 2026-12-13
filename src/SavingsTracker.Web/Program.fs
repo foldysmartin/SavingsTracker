@@ -363,9 +363,26 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     else
         System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("unlimited:" + client)
 
+/// The services securities are looked up in, from the Securities section, defaulting to the public
+/// OpenFIGI and Yahoo addresses.
+let private securitySources (configuration: Microsoft.Extensions.Configuration.IConfiguration) : SecuritySources =
+    let setting (key: string) (fallback: string) =
+        configuration.[key] |> Option.ofObj |> Option.defaultValue fallback
+
+    {
+        OpenFigiUrl = setting "Securities:OpenFigiUrl" "https://api.openfigi.com"
+        YahooUrl = setting "Securities:YahooUrl" "https://query1.finance.yahoo.com"
+    }
+
 /// Registers the services the request pipeline reads.
 let configureServices (services: IServiceCollection) (database: AppDatabase) =
     services.AddSingleton database |> ignore
+
+    services.AddSingleton<SecuritySources>(
+        Func<IServiceProvider, SecuritySources>(fun provider ->
+            securitySources (provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()))
+    )
+    |> ignore
 
     services.AddRateLimiter(fun options ->
         options.RejectionStatusCode <- Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests
