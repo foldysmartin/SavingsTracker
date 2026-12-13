@@ -504,6 +504,36 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
                     refreshOnce ()
         }
 
+/// Refreshes the held securities' prices once per day, logging the report and any securities left
+/// unrefreshed, and waiting 24 hours before the next attempt. Registered only by main, so an
+/// in-process host used by tests never starts it.
+type PricesRefreshService(database: AppDatabase, sources: SecuritySources, logger: Microsoft.Extensions.Logging.ILogger<PricesRefreshService>) =
+    inherit Microsoft.Extensions.Hosting.BackgroundService()
+
+    let refreshOnce () =
+        try
+            let report = refreshHeldPrices sources database
+            logger.LogInformation("Refreshed security prices: {Report}", sprintf "%A" report)
+
+            if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
+                logger.LogWarning("Some security prices could not be refreshed: {Report}", sprintf "%A" report)
+        with error ->
+            logger.LogWarning(error, "Security prices could not be refreshed.")
+
+    override _.ExecuteAsync(stoppingToken: System.Threading.CancellationToken) =
+        task {
+            // The same cadence as the exchange rates; the on-demand button covers the time before
+            // the first refresh.
+            while not stoppingToken.IsCancellationRequested do
+                try
+                    do! System.Threading.Tasks.Task.Delay(TimeSpan.FromHours 24.0, stoppingToken)
+                with :? System.OperationCanceledException ->
+                    ()
+
+                if not stoppingToken.IsCancellationRequested then
+                    refreshOnce ()
+        }
+
 [<EntryPoint>]
 let main args =
     let builder = WebApplication.CreateBuilder args
@@ -512,6 +542,7 @@ let main args =
     configureServices builder.Services database
     builder.Services.AddAntiforgery() |> ignore
     builder.Services.AddHostedService<RatesRefreshService>() |> ignore
+    builder.Services.AddHostedService<PricesRefreshService>() |> ignore
 
     let app = builder.Build()
 

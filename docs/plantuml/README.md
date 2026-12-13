@@ -74,4 +74,5 @@ stdlib ships inside the PlantUML jar, so rendering is offline.
 | `update-current-account-cash` | `cashHandler`, `Current.updateCashAccount`, `Overview.updateCurrent` |
 | `import-avanza-export` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
 | `refresh-exchange-rates` | `ratesRefreshHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates` |
+| `refresh-security-prices` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `read-views` | `accountsHandler`, `accountPageHandler`, `transactionsHandler`, `ratesHandler`, `Overview.list`/`read`, `Transactions.read`, `Rates.exchangeRates` |
