@@ -25,6 +25,12 @@ type RefreshError =
     | ParseFailed of reason: string
     | StorageFailed of reason: string
 
+type ExchangeRatesRefreshed =
+    {
+        OnDate: DateOnly
+        Rates: CurrencyTable<ExchangeRates>
+    }
+
 module private Sql =
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.
@@ -164,6 +170,10 @@ module Rates =
         with error ->
             Error error.Message
 
+    /// The supported currencies, other than the EUR base, that the feed does not quote.
+    let private missingQuotes (quotes: (Currency * decimal) list) : Currency list =
+        [ USD; SEK; GBP ] |> List.filter (fun currency -> quotes |> List.forall (fun (quoted, _) -> quoted <> currency))
+
     let exchangeRates (database: Query) (baseCurrency: Currency) : Result<ExchangeRates, ExchangeRateError> =
         match latestDate database with
         | None -> Error NoSnapshot
@@ -171,7 +181,7 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
-        (send: ExchangeRates -> Result<unit, SendError>)
+        (send: ExchangeRatesRefreshed ->Result<unit, SendError>)
         (database: Database)
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
@@ -208,6 +218,9 @@ module Rates =
             | Ok payload ->
                 match parseFeed payload with
                 | Error reason -> Error(ParseFailed reason)
+                | Ok(_, quotes) when not (List.isEmpty (missingQuotes quotes)) ->
+                    let missing = missingQuotes quotes |> List.map Currency.code |> String.concat ", "
+                    Error(ParseFailed(sprintf "the feed does not quote %s" missing))
                 | Ok(_, quotes) ->
                     let write quoteCurrency rate =
                         database.execute (
@@ -235,10 +248,23 @@ module Rates =
                     match store with
                     | Error refreshError -> Error refreshError
                     | Ok() ->
-                        match ratesInto today EUR (Map.ofList ((EUR, 1m) :: quotes)) with
-                        | Error _ -> Error(StorageFailed "the new snapshot could not be read")
+                        let table = Map.ofList ((EUR, 1m) :: quotes)
+
+                        // The feed is complete, so every currency resolves; an error is unexpected.
+                        let into currency =
+                            match ratesInto today currency table with
+                            | Ok rates -> rates
+                            | Error error -> failwithf "the new snapshot has no rates into %s: %A" (Currency.code currency) error
+
+                        match
+                            try
+                                Ok(CurrencyTable.init into)
+                            with error ->
+                                Error error.Message
+                        with
+                        | Error reason -> Error(StorageFailed reason)
                         | Ok rates ->
-                            match send rates with
-                            | Ok() -> Ok rates
+                            match send { OnDate = today; Rates = rates } with
+                            | Ok() -> Ok rates.EUR
                             | Error(HandlerFailed(messageType, _)) ->
                                 Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))

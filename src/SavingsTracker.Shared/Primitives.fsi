@@ -13,6 +13,15 @@ module Currency =
     /// Returns the three-letter code for the currency.
     val code: currency: Currency -> string
 
+/// One value per supported currency; constructible only with all of them.
+type CurrencyTable<'a> = { SEK: 'a; USD: 'a; EUR: 'a; GBP: 'a }
+
+module CurrencyTable =
+    /// Returns the value held for the currency.
+    val get: currency: Currency -> table: CurrencyTable<'a> -> 'a
+    /// Builds a table by calling the function exactly once per currency.
+    val init: create: (Currency -> 'a) -> CurrencyTable<'a>
+
 /// Identifies the account whose data is stored.
 type AccountId = private Account of string
 

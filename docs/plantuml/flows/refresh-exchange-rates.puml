@@ -18,8 +18,9 @@ Rel(rates, db, "4 upsert er_*", "SQL")
 Rel(service, db, "5 commit or rollback", "SQL")
 
 note right of rates
-  When today's snapshot already exists, nothing is fetched and no ExchangeRates is sent.
-  Rates sends ExchangeRates on the bus, but no container subscribes to it.
+  When today's snapshot already exists, nothing is fetched and no ExchangeRatesRefreshed is sent.
+  Rates sends ExchangeRatesRefreshed on the bus, carrying a converter into each supported currency; no container subscribes to it yet.
+  A feed that does not quote every supported currency fails with ParseFailed before anything is stored or sent.
 end note
 note right of service
   FetchFailed · ParseFailed · StorageFailed → rollback, log the failure, wait 24 h.

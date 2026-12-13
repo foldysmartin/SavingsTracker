@@ -33,16 +33,26 @@ type RefreshError =
     /// The snapshot could not be stored or read back.
     | StorageFailed of reason: string
 
+/// Sent after a refresh stores a new snapshot: one converter into each supported currency.
+type ExchangeRatesRefreshed =
+    {
+        /// The day the stored snapshot is published for.
+        OnDate: DateOnly
+        /// The converter into each supported currency, keyed by its base currency.
+        Rates: CurrencyTable<ExchangeRates>
+    }
+
 module Rates =
     /// The SQL that creates the er_ tables and indexes when absent. Idempotent.
     val schemaScript: string
 
     /// Fetches the feed at url, stores today's supported quotes as the snapshot, and sends the
-    /// resulting rates. Returns the stored snapshot when it is already today's without fetching or
+    /// resulting rates. A feed that does not quote every supported currency fails with
+    /// ParseFailed naming the missing codes, and nothing is stored or sent. Returns the stored snapshot when it is already today's without fetching or
     /// sending. Does not commit; the caller owns the database transaction.
     val refreshExchangeRates:
         url: string ->
-        send: (ExchangeRates -> Result<unit, SendError>) ->
+        send: (ExchangeRatesRefreshed ->Result<unit, SendError>) ->
         database: Database ->
             Result<ExchangeRates, RefreshError>
 

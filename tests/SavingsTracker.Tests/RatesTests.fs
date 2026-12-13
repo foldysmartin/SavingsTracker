@@ -33,8 +33,8 @@ module RatesTests =
   </Cube>
 </gesmes:Envelope>"""
 
-    /// A feed that quotes only some of the currencies the tracker supports, so a fact can prove an
-    /// absent supported currency stays missing rather than being invented.
+    /// A feed that quotes only some of the currencies the tracker supports, so a fact can prove a
+    /// refresh refuses it.
     let private partialFeed =
         """<?xml version="1.0" encoding="UTF-8"?>
 <gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
@@ -87,7 +87,7 @@ module RatesTests =
 
     /// Serves the canned feed on a stub the refresh reads from, and refreshes once into the given
     /// database. Returns the stored rates.
-    let private refreshFrom (payload: string) (connection: Connection) =
+    let private refreshWith send (payload: string) (connection: Connection) =
         use stub = WireMockServer.Start()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(payload: string)) |> ignore
 
@@ -96,10 +96,13 @@ module RatesTests =
         let url =
             stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let outcome = Rates.refreshExchangeRates url (fun _ -> Ok()) work.Database
+        let outcome = Rates.refreshExchangeRates url send work.Database
 
         work.commit ()
         outcome
+
+    let private refreshFrom (payload: string) (connection: Connection) =
+        refreshWith (fun _ -> Ok()) payload connection
 
     [<Fact>]
     let ``a refresh stores today's snapshot with the feed's supported quotes`` () =
@@ -123,25 +126,98 @@ module RatesTests =
             cleanup ()
 
     [<Fact>]
-    let ``a refresh stores only the supported currencies the feed quotes`` () =
+    let ``a refresh of a feed missing a supported currency fails and stores and sends nothing`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            match refreshFrom partialFeed connection with
-            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok _ ->
+            let sent = ref 0
+
+            let outcome =
+                refreshWith
+                    (fun _ ->
+                        sent.Value <- sent.Value + 1
+                        Ok())
+                    partialFeed
+                    connection
+
+            match outcome with
+            | Ok _ -> failwith "Expected a partial feed to fail the refresh."
+            | Error(ParseFailed reason) ->
+                Assert.Contains("SEK", reason)
+                Assert.Contains("GBP", reason)
+                Assert.DoesNotContain("USD", reason)
+            | Error error -> failwithf "Expected ParseFailed but got: %A" error
+
+            let database = Connection.readDatabase connection
+            Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
+            Assert.Equal(0, sent.Value)
+        finally
+            cleanup ()
+
+    /// Refreshes the full feed into the connection, collecting every message the refresh sends.
+    let private refreshCollecting (connection: Connection) =
+        let messages = System.Collections.Generic.List<ExchangeRatesRefreshed>()
+
+        let outcome =
+            refreshWith
+                (fun message ->
+                    messages.Add message
+                    Ok())
+                eurofxref
+                connection
+
+        outcome, List.ofSeq messages
+
+    [<Fact>]
+    let ``a refresh sends one converter into every currency`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, [ message ] ->
+                Assert.Equal(DateOnly.FromDateTime DateTime.Today, message.OnDate)
+
+                for currency in [ SEK; USD; EUR; GBP ] do
+                    let rates = CurrencyTable.get currency message.Rates
+                    Assert.Equal(currency, rates.BaseCurrency)
+                    Assert.Equal(message.OnDate, rates.OnDate)
+            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``the sent converters agree with the stored snapshot`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, [ message ] ->
                 let database = Connection.readDatabase connection
-                let stored = Rates.exchangeRates database EUR |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
 
-                // USD was quoted and converts; GBP was not, so it stays missing. JPY in the feed is
-                // not a supported currency and is skipped.
-                match stored.Convert(money USD "1.00") with
-                | Ok converted -> Assert.Equal(0.92m, Money.value converted)
-                | Error error -> failwithf "Expected USD to convert but got: %A" error
+                for amount, baseCurrency in [ money USD "10.00", SEK; money GBP "10.00", EUR; money SEK "10.00", GBP ] do
+                    let stored =
+                        Rates.exchangeRates database baseCurrency
+                        |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
 
-                match stored.Convert(money GBP "1.00") with
-                | Ok _ -> failwith "Expected an unquoted currency to be reported as missing."
-                | Error error -> Assert.Equal(MissingRate GBP, error)
+                    let expected = stored.Convert amount
+                    Assert.True(Result.isOk expected)
+                    Assert.Equal(expected, (CurrencyTable.get baseCurrency message.Rates).Convert amount)
+            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a second refresh on the same day sends nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            refreshCollecting connection |> ignore
+
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok _, messages -> Assert.Empty messages
         finally
             cleanup ()
 
