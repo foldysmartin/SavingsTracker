@@ -85,6 +85,22 @@ module Currency =
         | EUR -> "EUR"
         | GBP -> "GBP"
 
+type CurrencyTable<'a> = { SEK: 'a; USD: 'a; EUR: 'a; GBP: 'a }
+
+module CurrencyTable =
+    let get (currency: Currency) (table: CurrencyTable<'a>) : 'a =
+        match currency with
+        | SEK -> table.SEK
+        | USD -> table.USD
+        | EUR -> table.EUR
+        | GBP -> table.GBP
+
+    let init (create: Currency -> 'a) : CurrencyTable<'a> =
+        { SEK = create SEK
+          USD = create USD
+          EUR = create EUR
+          GBP = create GBP }
+
 module private Decimal =
     /// Parses a decimal written with a comma or a dot and rejects more than the given scale.
     let parse (scale: int) (text: string) : Result<decimal, string> =
