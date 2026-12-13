@@ -509,47 +509,74 @@ module Securities =
         (today: DateOnly)
         (isins: Isin list)
         : RefreshReport =
-        let refreshOne (isin: Isin) : Result<bool option, SecurityError> =
-            // Ok None: skipped as already checked. Ok (Some changed): fetched.
-            match (try Ok(storedQuote connection isin) with error -> Error(StorageFailed(isin, error.Message))) with
-            | Error error -> Error error
-            | Ok None -> Error(NotFound isin)
-            | Ok(Some stored) when stored.CheckedOn >= today -> Ok None
-            | Ok(Some stored) ->
-                match Services.homeExchange isin with
-                | None -> Error(NotFound isin)
-                | Some(_, suffix) ->
-                    Services.fetchQuote sources isin (Services.quoteSymbol suffix stored.Ticker)
-                    |> Result.bind (fun (price, currency) ->
-                        if currency <> stored.Currency then
-                            Error(
-                                ParseFailed(
-                                    isin,
-                                    sprintf "the quote currency %s differs from the stored %s" (Currency.code currency) (Currency.code stored.Currency)
-                                )
-                            )
-                        else
-                            recordQuote bus connection today stored price)
-                    |> Result.map Some
-
-        let empty =
-            { Updated = []; Unchanged = []; AlreadyChecked = []; NotAttempted = []; Failed = [] }
-
-        let report =
+        let lookups =
             List.distinct isins
-            |> List.fold
-                (fun (report: RefreshReport) isin ->
-                    match refreshOne isin with
-                    | Ok None -> { report with AlreadyChecked = isin :: report.AlreadyChecked }
-                    | Ok(Some true) -> { report with Updated = isin :: report.Updated }
-                    | Ok(Some false) -> { report with Unchanged = isin :: report.Unchanged }
-                    | Error error -> { report with Failed = error :: report.Failed })
-                empty
+            |> List.map (fun isin ->
+                isin,
+                try
+                    Ok(storedQuote connection isin)
+                with error ->
+                    Error(StorageFailed(isin, error.Message)))
 
-        {
-            Updated = List.rev report.Updated
-            Unchanged = List.rev report.Unchanged
-            AlreadyChecked = List.rev report.AlreadyChecked
-            NotAttempted = List.rev report.NotAttempted
-            Failed = List.rev report.Failed
-        }
+        let unknown =
+            lookups
+            |> List.choose (fun (isin, lookup) ->
+                match lookup with
+                | Ok None -> Some(NotFound isin)
+                | Error error -> Some error
+                | Ok(Some _) -> None)
+
+        let known =
+            lookups
+            |> List.choose (fun (_, lookup) ->
+                match lookup with
+                | Ok(Some stored) -> Some stored
+                | _ -> None)
+
+        let alreadyChecked, due = known |> List.partition (fun stored -> stored.CheckedOn >= today)
+
+        // The securities checked longest ago go first, so a run cut short by throttling leaves the
+        // freshest ones for last.
+        let ordered = due |> List.sortBy (fun stored -> stored.CheckedOn, Isin.value stored.Isin)
+
+        let refreshOne (stored: StoredQuote) : Result<bool, SecurityError> =
+            match Services.homeExchange stored.Isin with
+            | None -> Error(NotFound stored.Isin)
+            | Some(_, suffix) ->
+                Services.fetchQuote sources stored.Isin (Services.quoteSymbol suffix stored.Ticker)
+                |> Result.bind (fun (price, currency) ->
+                    if currency <> stored.Currency then
+                        Error(
+                            ParseFailed(
+                                stored.Isin,
+                                sprintf "the quote currency %s differs from the stored %s" (Currency.code currency) (Currency.code stored.Currency)
+                            )
+                        )
+                    else
+                        recordQuote bus connection today stored price)
+
+        let rec run (remaining: StoredQuote list) (report: RefreshReport) : RefreshReport =
+            match remaining with
+            | [] -> report
+            | stored :: rest ->
+                match refreshOne stored with
+                | Ok true -> run rest { report with Updated = report.Updated @ [ stored.Isin ] }
+                | Ok false -> run rest { report with Unchanged = report.Unchanged @ [ stored.Isin ] }
+                | Error(Throttled isin) ->
+                    // The quote service is limiting requests, so the rest wait for the next run.
+                    {
+                        report with
+                            Failed = report.Failed @ [ Throttled isin ]
+                            NotAttempted = rest |> List.map (fun other -> other.Isin)
+                    }
+                | Error error -> run rest { report with Failed = report.Failed @ [ error ] }
+
+        run
+            ordered
+            {
+                Updated = []
+                Unchanged = []
+                AlreadyChecked = alreadyChecked |> List.map (fun stored -> stored.Isin)
+                NotAttempted = []
+                Failed = unknown
+            }

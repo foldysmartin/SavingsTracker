@@ -112,7 +112,10 @@ module Securities =
     /// work per security. A security never resolved is reported as NotFound without a request.
     /// One already checked on today is skipped. A fetched price that equals the stored one only
     /// moves its check date; a different price is stored for today and announced with
-    /// PriceUpdated. today is the day the refresh runs; callers pass
+    /// PriceUpdated. The securities checked longest ago go first (ties by ISIN). A throttled
+    /// quote stops the run: that security is reported as Throttled and the rest as NotAttempted,
+    /// while the ones already refreshed stay committed. Any other failure is reported and the run
+    /// continues. today is the day the refresh runs; callers pass
     /// DateOnly.FromDateTime DateTime.Today.
     val refreshPrices:
         sources: SecuritySources ->

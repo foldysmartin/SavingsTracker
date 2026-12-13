@@ -470,3 +470,87 @@ module SecuritiesTests =
             Assert.Equal(2, received.Count)
             Assert.Equal(tomorrow, received[1].PricedOn)
             Assert.Equal(2, priceRows connection))
+
+    // ----- refresh order and throttling -----
+
+    /// Stubs a listing and a quote for each numbered US security and resolves them all at the
+    /// given price, returning their ISINs in ascending order.
+    let private resolveNumbered (stub: WireMockServer) bus connection (count: int) (price: string) =
+        let isins = [ for index in 1..count -> sprintf "US%09d0" index ]
+        stubListingBatch stub [ for isinText in isins -> isinText, [ "SOME CORP", sprintf "T%s" (isinText.Substring(2, 9)), "US" ] ]
+
+        for isinText in isins do
+            stubQuote stub (sprintf "T%s" (isinText.Substring(2, 9))) "USD" price
+
+        Securities.resolveMany (sourcesOf stub) bus connection (isins |> List.map isin) |> resolvedMany |> ignore
+
+        isins |> List.map isin
+
+    let private symbolOf (isinValue: Isin) = sprintf "/v8/finance/chart/T%s" ((Isin.value isinValue).Substring(2, 9))
+
+    [<Fact>]
+    let ``refresh fetches the securities checked longest ago first`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 3 "10.00"
+            let first, second, third = isins[0], isins[1], isins[2]
+
+            // Check the securities on different days so their check dates differ.
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) [ first ] |> ignore
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 2) [ second ] |> ignore
+            stub.ResetLogEntries()
+
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 3) [ first; second; third ] |> ignore
+
+            // The third was never refreshed, so it is oldest, then the first, then the second.
+            Assert.Equal<string list>([ symbolOf third; symbolOf first; symbolOf second ], requestPaths stub))
+
+    [<Fact>]
+    let ``a throttled quote service stops the run and the next run starts with the rest`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 5 "10.00"
+            let first, second, third, fourth, fifth = isins[0], isins[1], isins[2], isins[3], isins[4]
+
+            stub.Reset()
+
+            for isinValue in [ first; second; fourth; fifth ] do
+                stubQuote stub ((symbolOf isinValue).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+
+            stubQuoteRaw stub ((symbolOf third).Replace("/v8/finance/chart/", "")) 429 "slow down"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) isins
+
+            Assert.Equal({ emptyReport with Updated = [ first; second ]; Failed = [ Throttled third ]; NotAttempted = [ fourth; fifth ] }, report)
+
+            let database = Connection.readDatabase connection
+            Assert.Equal(Price.parse "11.00", Ok (Securities.read database first |> Option.get).Price)
+            Assert.Equal(Price.parse "11.00", Ok (Securities.read database second |> Option.get).Price)
+            Assert.Equal(Price.parse "10.00", Ok (Securities.read database third |> Option.get).Price)
+
+            // The next run's first three requests are the three that were left over.
+            stub.Reset()
+
+            for isinValue in isins do
+                stubQuote stub ((symbolOf isinValue).Replace("/v8/finance/chart/", "")) "USD" "12.00"
+
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 2) isins |> ignore
+
+            Assert.Equal<string list>([ symbolOf third; symbolOf fourth; symbolOf fifth ], requestPaths stub |> List.take 3))
+
+    [<Fact>]
+    let ``a failing quote does not stop the run`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 3 "10.00"
+            let first, second, third = isins[0], isins[1], isins[2]
+
+            stub.Reset()
+            stubQuote stub ((symbolOf first).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+            stubQuoteRaw stub ((symbolOf second).Replace("/v8/finance/chart/", "")) 500 "boom"
+            stubQuote stub ((symbolOf third).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) isins
+
+            Assert.Equal<Isin list>([ first; third ], report.Updated)
+
+            match report.Failed with
+            | [ FetchFailed(failed, _) ] -> Assert.Equal(second, failed)
+            | other -> failwithf "Expected a single FetchFailed but got: %A" other)
