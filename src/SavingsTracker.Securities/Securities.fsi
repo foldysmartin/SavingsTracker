@@ -5,19 +5,23 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
 
-/// A stored security with its latest price.
+/// What is known about a security's price.
+type Quote =
+    /// The latest stored price, in the currency of the primary listing, and the day it was
+    /// fetched.
+    | Priced of price: Price * currency: Currency * pricedOn: DateOnly
+    /// The quote service knows the security but had no price for it when it was resolved.
+    | Unquoted
+
+/// A stored security.
 type Security =
     {
         /// The ISIN that identifies the security.
         Isin: Isin
         /// The name the listing service returned, stored once and never updated.
         Name: string
-        /// The latest stored price, in Currency.
-        Price: Price
-        /// The currency of the primary listing.
-        Currency: Currency
-        /// The day the latest stored price was fetched.
-        PricedOn: DateOnly
+        /// The latest price, or Unquoted.
+        Quote: Quote
     }
 
 /// Sent whenever a price row is written: on first resolve and on a refresh that changed the price.
@@ -69,6 +73,8 @@ type RefreshReport =
         Unchanged: Isin list
         /// Securities already checked on the day of the refresh.
         AlreadyChecked: Isin list
+        /// Securities without a quote, which are never fetched again.
+        Unquoted: Isin list
         /// Securities left unfetched because the quote service throttled the run.
         NotAttempted: Isin list
         /// Securities whose refresh failed.
@@ -83,7 +89,7 @@ module Securities =
     /// The SQL that creates the se_ tables and indexes when absent. Idempotent.
     val schemaScript: string
 
-    /// Reads a stored security with its latest price. Never fetches.
+    /// Reads a stored security, priced or unquoted. Never fetches.
     val read: database: Query -> isin: Isin -> Security option
 
     /// Reads the stored securities among the ISINs, keyed by ISIN. Never fetches; unknown ISINs
@@ -105,8 +111,11 @@ module Securities =
     ///
     /// A fetched security is stored with its first price and announced with PriceUpdated, all in
     /// one unit of work that commits on success and rolls back on any error, including a failing
-    /// PriceUpdated subscriber. A stored security is returned without any request or event.
-    /// Exceptions are reported as errors.
+    /// PriceUpdated subscriber. When the quote service answers for the symbol with neither a
+    /// price nor a currency (both null or left out), the security is stored as Unquoted and
+    /// returned, with no price and no PriceUpdated; an answer lacking only one of the two, or
+    /// without a result, is ParseFailed. A stored security, priced or unquoted, is returned
+    /// without any request or event. Exceptions are reported as errors.
     val resolve:
         sources: SecuritySources ->
         bus: MessageBus ->
@@ -125,15 +134,17 @@ module Securities =
         isins: Isin list ->
             Result<Security list, SecurityError list>
 
-    /// Refreshes the stored prices of the given ISINs from the quote service only, one unit of
-    /// work per security. A security never resolved is reported as NotFound without a request.
-    /// One already checked on today is skipped. A fetched price that equals the stored one only
-    /// moves its check date; a different price is stored for today and announced with
-    /// PriceUpdated. The securities checked longest ago go first (ties by ISIN). A throttled
+    /// Refreshes the stored prices of the given ISINs from the quote service only, one unit of work
+    /// per security. A security never resolved is reported as NotFound without a request, and an
+    /// Unquoted one as Unquoted, also without a request: it is never fetched again. A priced one
+    /// already checked on today is skipped. A fetched price that equals the stored one only moves
+    /// its check date; a different price is stored for today and announced with PriceUpdated. A
+    /// quote answer with neither price nor currency for a priced security is ParseFailed and keeps
+    /// the stored price. The securities checked longest ago go first (ties by ISIN). A throttled
     /// quote stops the run: that security is reported as Throttled and the rest as NotAttempted,
     /// while the ones already refreshed stay committed. Any other failure is reported and the run
-    /// continues. today is the day the refresh runs; callers pass
-    /// DateOnly.FromDateTime DateTime.Today.
+    /// continues. today is the day the refresh runs; callers pass DateOnly.FromDateTime
+    /// DateTime.Today.
     val refreshPrices:
         sources: SecuritySources ->
         bus: MessageBus ->
