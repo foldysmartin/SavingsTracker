@@ -85,21 +85,45 @@ type private Listing =
 
 /// The primary-listing rule and the two external services.
 module private Services =
-    /// The home exchange (OpenFIGI code) and Yahoo symbol suffix for an ISIN country prefix.
-    let private homeExchanges =
+    /// The exchanges (OpenFIGI codes) a primary listing is taken from, per ISIN country prefix,
+    /// most preferred first.
+    let private listingExchanges =
         Map.ofList
             [
-                "US", ("US", "")
-                "SE", ("SS", ".ST")
-                "GB", ("LN", ".L")
-                "DE", ("GY", ".DE")
-                "FR", ("FP", ".PA")
-                "NL", ("NA", ".AS")
-                "FI", ("FH", ".HE")
+                "US", [ "US" ]
+                "CA", [ "US" ]
+                "KY", [ "US" ]
+                "IE", [ "LN"; "GR"; "IM" ]
+                "LU", [ "LN"; "GR"; "IM" ]
+                "XS", [ "LN"; "GR"; "IM" ]
+                "NL", [ "NA"; "SM" ]
+                "SE", [ "SS" ]
+                "GB", [ "LN" ]
+                "DE", [ "GY" ]
+                "FR", [ "FP" ]
+                "FI", [ "FH" ]
             ]
 
-    let homeExchange (isin: Isin) : (string * string) option =
-        Map.tryFind ((Isin.value isin).Substring(0, 2)) homeExchanges
+    /// The Yahoo symbol suffix for each OpenFIGI exchange code a listing is taken from.
+    let private quoteSuffixes =
+        Map.ofList
+            [
+                "US", ""
+                "LN", ".L"
+                "GR", ".DE"
+                "GY", ".DE"
+                "IM", ".MI"
+                "NA", ".AS"
+                "SM", ".MC"
+                "SS", ".ST"
+                "FP", ".PA"
+                "FH", ".HE"
+            ]
+
+    let exchangesFor (isin: Isin) : string list option =
+        Map.tryFind ((Isin.value isin).Substring(0, 2)) listingExchanges
+
+    let quoteSuffix (exchangeCode: string) : string option = Map.tryFind exchangeCode quoteSuffixes
 
     /// The symbol the quote service knows a listing by.
     let quoteSymbol (suffix: string) (ticker: string) : string =
@@ -109,6 +133,7 @@ module private Services =
     /// error of whichever ISIN the caller names.
     let private send (request: HttpRequestMessage) : Result<string, Isin -> SecurityError> =
         try
+            request.Headers.UserAgent.ParseAdd "price-client/1.0"
             use client = new HttpClient()
             client.Timeout <- TimeSpan.FromSeconds 15.0
             use response = client.SendAsync(request).GetAwaiter().GetResult()
@@ -130,25 +155,29 @@ module private Services =
     /// The most jobs the listing service accepts in one request.
     let listingBatchSize = 10
 
-    /// Reads one job's answer from the listing service: its entry on the home exchange.
-    let private listingOf (isin: Isin) (exchangeCode: string) (job: JsonElement) : Result<Listing, SecurityError> =
+    /// Reads one job's answer from the listing service: its first entry on the most preferred
+    /// exchange that has one.
+    let private listingOf (isin: Isin) (exchangeCodes: string list) (job: JsonElement) : Result<Listing, SecurityError> =
         match job.TryGetProperty "data" with
         | true, data when data.ValueKind = JsonValueKind.Array ->
-            data.EnumerateArray()
-            |> Seq.choose (fun entry ->
-                match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
-                | Some code, Some name, Some ticker when code = exchangeCode ->
-                    Some { Name = name; Ticker = ticker; ExchangeCode = code }
-                | _ -> None)
-            |> Seq.tryHead
+            let listings =
+                data.EnumerateArray()
+                |> Seq.choose (fun entry ->
+                    match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
+                    | Some code, Some name, Some ticker -> Some { Name = name; Ticker = ticker; ExchangeCode = code }
+                    | _ -> None)
+                |> List.ofSeq
+
+            exchangeCodes
+            |> List.tryPick (fun code -> listings |> List.tryFind (fun listing -> listing.ExchangeCode = code))
             |> function
                 | Some listing -> Ok listing
                 | None -> Error(NotFound isin)
         | _ -> Error(NotFound isin)
 
     /// Asks the listing service for up to listingBatchSize ISINs at once, each with the exchange
-    /// code of its home exchange. Returns one result per job, in order.
-    let fetchListings (sources: SecuritySources) (jobs: (Isin * string) list) : Result<Listing, SecurityError> list =
+    /// codes its listing may be taken from. Returns one result per job, in order.
+    let fetchListings (sources: SecuritySources) (jobs: (Isin * string list) list) : Result<Listing, SecurityError> list =
         let body =
             JsonSerializer.Serialize(
                 jobs |> List.map (fun (isin, _) -> {| idType = "ID_ISIN"; idValue = Isin.value isin |}) |> Array.ofList
@@ -171,7 +200,7 @@ module private Services =
                 if root.ValueKind <> JsonValueKind.Array || root.GetArrayLength() < jobs.Length then
                     failAll (fun isin -> ParseFailed(isin, "the listing answer does not match the request"))
                 else
-                    jobs |> List.mapi (fun index (isin, exchangeCode) -> listingOf isin exchangeCode root[index])
+                    jobs |> List.mapi (fun index (isin, exchangeCodes) -> listingOf isin exchangeCodes root[index])
             with error ->
                 failAll (fun isin -> ParseFailed(isin, error.Message))
     /// Asks the quote service for a symbol's price, converting pence to pounds. Returns the price
@@ -362,19 +391,16 @@ module Securities =
                 with error ->
                     Error(StorageFailed(isin, error.Message)))
 
-        // The unstored ISINs whose prefix has a home exchange are looked up, ten per request.
+        // The unstored ISINs whose prefix has an exchange list are looked up, ten per request.
         let listings =
             stored
             |> List.choose (fun (isin, found) ->
-                match found, Services.homeExchange isin with
-                | Ok None, Some(exchangeCode, suffix) -> Some(isin, exchangeCode, suffix)
+                match found, Services.exchangesFor isin with
+                | Ok None, Some exchangeCodes -> Some(isin, exchangeCodes)
                 | _ -> None)
             |> List.chunkBySize Services.listingBatchSize
             |> List.collect (fun batch ->
-                let answers = Services.fetchListings sources (batch |> List.map (fun (isin, exchangeCode, _) -> isin, exchangeCode))
-
-                List.zip batch answers
-                |> List.map (fun ((isin, _, suffix), answer) -> isin, (answer |> Result.map (fun listing -> listing, suffix))))
+                List.zip (List.map fst batch) (Services.fetchListings sources batch))
             |> Map.ofList
 
         let today = DateOnly.FromDateTime DateTime.Today
@@ -389,9 +415,12 @@ module Securities =
                     match Map.tryFind isin listings with
                     | None -> Error(NotFound isin)
                     | Some(Error error) -> Error error
-                    | Some(Ok(listing, suffix)) ->
-                        Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
-                        |> Result.bind (fun (price, currency) -> store bus connection today isin listing price currency)
+                    | Some(Ok listing) ->
+                        match Services.quoteSuffix listing.ExchangeCode with
+                        | None -> Error(NotFound isin)
+                        | Some suffix ->
+                            Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
+                            |> Result.bind (fun (price, currency) -> store bus connection today isin listing price currency)
 
             isin, outcome)
 
@@ -417,6 +446,7 @@ module Securities =
         {
             Isin: Isin
             Ticker: string
+            ExchangeCode: string
             Currency: Currency
             CheckedOn: DateOnly
             Price: Price
@@ -427,7 +457,7 @@ module Securities =
 
         try
             work.Database.query (
-                """select s.ticker, s.currency, s.checked_on,
+                """select s.ticker, s.exch_code, s.currency, s.checked_on,
                           (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
                    from se_security s
                    where s.isin = @isin""",
@@ -441,6 +471,7 @@ module Securities =
                         {
                             Isin = isin
                             Ticker = Sql.text "ticker" row
+                            ExchangeCode = Sql.text "exch_code" row
                             Currency = currency
                             CheckedOn = Sql.date (Sql.text "checked_on" row)
                             Price = price
@@ -540,9 +571,9 @@ module Securities =
         let ordered = due |> List.sortBy (fun stored -> stored.CheckedOn, Isin.value stored.Isin)
 
         let refreshOne (stored: StoredQuote) : Result<bool, SecurityError> =
-            match Services.homeExchange stored.Isin with
+            match Services.quoteSuffix stored.ExchangeCode with
             | None -> Error(NotFound stored.Isin)
-            | Some(_, suffix) ->
+            | Some suffix ->
                 Services.fetchQuote sources stored.Isin (Services.quoteSymbol suffix stored.Ticker)
                 |> Result.bind (fun (price, currency) ->
                     if currency <> stored.Currency then

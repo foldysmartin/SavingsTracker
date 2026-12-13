@@ -44,7 +44,8 @@ type SecuritySources =
 
 /// The ways resolving or refreshing a security can fail.
 type SecurityError =
-    /// The listing service has no primary listing for the ISIN.
+    /// The ISIN has no primary listing: its prefix has no exchange list, or the listing service
+    /// reports no listing on any exchange in the list.
     | NotFound of Isin
     /// The quote is in a currency the tracker does not support.
     | UnsupportedCurrency of isin: Isin * currency: string
@@ -77,7 +78,7 @@ type RefreshReport =
 /// Resolves securities by ISIN and keeps their prices current. Each security commits in its own
 /// unit of work, so work done before a failure is never lost or fetched again; PriceUpdated
 /// handlers run inside that unit of work, and a handler error rolls the security back. Reads
-/// never fetch.
+/// never fetch. Every request to either service names the client as price-client/1.0.
 module Securities =
     /// The SQL that creates the se_ tables and indexes when absent. Idempotent.
     val schemaScript: string
@@ -90,10 +91,22 @@ module Securities =
     val readMany: database: Query -> isins: Isin list -> Map<Isin, Security>
 
     /// Returns the stored security, or fetches it when absent: the primary listing comes from the
-    /// listing service and the price from the quote service. A fetched security is stored with its
-    /// first price and announced with PriceUpdated, all in one unit of work that commits on
-    /// success and rolls back on any error, including a failing PriceUpdated subscriber. A stored
-    /// security is returned without any request or event. Exceptions are reported as errors.
+    /// listing service and the price from the quote service.
+    ///
+    /// The primary listing is chosen by the ISIN's two-letter prefix, which names an ordered list
+    /// of exchanges (OpenFIGI exchange codes): US, CA and KY take US; IE, LU and XS take LN, GR,
+    /// IM; NL takes NA, SM; SE takes SS; GB takes LN; DE takes GY; FR takes FP; FI takes FH. The
+    /// listing on the earliest exchange in the list is taken. Its quote symbol is the ticker, with
+    /// slashes and spaces replaced by dashes, plus the exchange's suffix: none for US, .L (LN),
+    /// .DE (GR, GY), .MI (IM), .AS (NA), .MC (SM), .ST (SS), .PA (FP), .HE (FH). A prefix without
+    /// a list is NotFound without a request. A failing quote for the chosen listing is reported as
+    /// it is; no other listing is tried. The chosen exchange is stored, so a refresh quotes the
+    /// same symbol.
+    ///
+    /// A fetched security is stored with its first price and announced with PriceUpdated, all in
+    /// one unit of work that commits on success and rolls back on any error, including a failing
+    /// PriceUpdated subscriber. A stored security is returned without any request or event.
+    /// Exceptions are reported as errors.
     val resolve:
         sources: SecuritySources ->
         bus: MessageBus ->
