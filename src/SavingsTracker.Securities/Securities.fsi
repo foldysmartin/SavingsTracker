@@ -107,3 +107,17 @@ module Securities =
         connection: Connection ->
         isins: Isin list ->
             Result<Security list, SecurityError list>
+
+    /// Refreshes the stored prices of the given ISINs from the quote service only, one unit of
+    /// work per security. A security never resolved is reported as NotFound without a request.
+    /// One already checked on today is skipped. A fetched price that equals the stored one only
+    /// moves its check date; a different price is stored for today and announced with
+    /// PriceUpdated. today is the day the refresh runs; callers pass
+    /// DateOnly.FromDateTime DateTime.Today.
+    val refreshPrices:
+        sources: SecuritySources ->
+        bus: MessageBus ->
+        connection: Connection ->
+        today: DateOnly ->
+        isins: Isin list ->
+            RefreshReport

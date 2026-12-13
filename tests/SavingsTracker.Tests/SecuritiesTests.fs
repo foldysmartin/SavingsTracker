@@ -391,3 +391,82 @@ module SecuritiesTests =
             Assert.True((Securities.read database (isin apple)).IsSome)
             Assert.Equal(None, Securities.read database (isin microsoft))
             Assert.Equal(1, received.Count))
+
+    // ----- refreshPrices -----
+
+    let private tomorrow = today.AddDays 1
+
+    let private emptyReport =
+        { Updated = []; Unchanged = []; AlreadyChecked = []; NotAttempted = []; Failed = [] }
+
+    let private priceRows (connection: Connection) =
+        Connection.readDatabase connection
+        |> fun database -> database.query ("select count(*) as n from se_price", [])
+        |> List.head
+        |> List.head
+        |> snd
+        |> string
+        |> int
+
+    let private resetQuote (stub: WireMockServer) (symbol: string) (price: string) =
+        stub.Reset()
+        stubQuote stub symbol "USD" price
+
+    [<Fact>]
+    let ``refresh reports an unresolved ISIN as not found without any request`` () =
+        withServices (fun stub bus _ connection ->
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
+
+            Assert.Equal({ emptyReport with Failed = [ NotFound(isin apple) ] }, report)
+            Assert.Empty(stub.LogEntries))
+
+    [<Fact>]
+    let ``refresh skips a security already checked on the day`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+            let requestsBefore = stub.LogEntries |> Seq.length
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
+
+            Assert.Equal({ emptyReport with AlreadyChecked = [ isin apple ] }, report)
+            Assert.Equal(requestsBefore, stub.LogEntries |> Seq.length))
+
+    [<Fact>]
+    let ``an unchanged price only advances the check date`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            let first = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+            let second = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            Assert.Equal({ emptyReport with Unchanged = [ isin apple ] }, first)
+            Assert.Equal({ emptyReport with AlreadyChecked = [ isin apple ] }, second)
+            Assert.Equal(1, priceRows connection)
+            Assert.Equal(1, received.Count)
+
+            let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
+            Assert.Equal(today, stored.PricedOn))
+
+    [<Fact>]
+    let ``a changed price is stored for the day and announced once`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+            resetQuote stub "AAPL" "240.00"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            Assert.Equal({ emptyReport with Updated = [ isin apple ] }, report)
+            Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], requestPaths stub)
+
+            let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
+            Assert.Equal(Price.parse "240.00", Ok stored.Price)
+            Assert.Equal(tomorrow, stored.PricedOn)
+            Assert.Equal(2, received.Count)
+            Assert.Equal(tomorrow, received[1].PricedOn)
+            Assert.Equal(2, priceRows connection))

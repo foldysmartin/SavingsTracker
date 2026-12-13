@@ -102,8 +102,8 @@ module private Services =
         Map.tryFind ((Isin.value isin).Substring(0, 2)) homeExchanges
 
     /// The symbol the quote service knows a listing by.
-    let quoteSymbol (suffix: string) (listing: Listing) : string =
-        listing.Ticker.Replace('/', '-').Replace(' ', '-') + suffix
+    let quoteSymbol (suffix: string) (ticker: string) : string =
+        ticker.Replace('/', '-').Replace(' ', '-') + suffix
 
     /// Sends one request and returns the body, mapping status codes and transport failures to the
     /// error of whichever ISIN the caller names.
@@ -390,7 +390,7 @@ module Securities =
                     | None -> Error(NotFound isin)
                     | Some(Error error) -> Error error
                     | Some(Ok(listing, suffix)) ->
-                        Services.fetchQuote sources isin (Services.quoteSymbol suffix listing)
+                        Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
                         |> Result.bind (fun (price, currency) -> store bus connection today isin listing price currency)
 
             isin, outcome)
@@ -411,3 +411,145 @@ module Securities =
         match List.choose (function Error error -> Some error | Ok _ -> None) outcomes with
         | [] -> Ok(List.choose (function Ok security -> Some security | Error _ -> None) outcomes)
         | errors -> Error errors
+
+    /// What a refresh needs to know about a stored security.
+    type private StoredQuote =
+        {
+            Isin: Isin
+            Ticker: string
+            Currency: Currency
+            CheckedOn: DateOnly
+            Price: Price
+        }
+
+    let private storedQuote (connection: Connection) (isin: Isin) : StoredQuote option =
+        let work = connection.beginTransaction ()
+
+        try
+            work.Database.query (
+                """select s.ticker, s.currency, s.checked_on,
+                          (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
+                   from se_security s
+                   where s.isin = @isin""",
+                [ "@isin", Sql.value (Isin.value isin) ]
+            )
+            |> List.tryHead
+            |> Option.bind (fun row ->
+                match Currency.parse (Sql.text "currency" row), Price.parse (Sql.text "price" row) with
+                | Ok currency, Ok price ->
+                    Some
+                        {
+                            Isin = isin
+                            Ticker = Sql.text "ticker" row
+                            Currency = currency
+                            CheckedOn = Sql.date (Sql.text "checked_on" row)
+                            Price = price
+                        }
+                | _ -> None)
+        finally
+            work.rollback ()
+
+    /// Records a fetched price: moves checked_on to today and, when the price changed, writes the
+    /// price row and announces it, all in one unit of work. Returns whether the price changed.
+    let private recordQuote
+        (bus: MessageBus)
+        (connection: Connection)
+        (today: DateOnly)
+        (stored: StoredQuote)
+        (price: Price)
+        : Result<bool, SecurityError> =
+        let work = connection.beginTransaction ()
+
+        let rollBack () =
+            try
+                work.rollback ()
+            with _ ->
+                ()
+
+        try
+            work.Database.execute (
+                "update se_security set checked_on = @today where isin = @isin",
+                [ "@today", Sql.value (Sql.dateText today); "@isin", Sql.value (Isin.value stored.Isin) ]
+            )
+            |> ignore
+
+            if price = stored.Price then
+                work.commit ()
+                Ok false
+            else
+                work.Database.execute (
+                    """insert into se_price (isin, on_date, price) values (@isin, @today, @price)
+                       on conflict (isin, on_date) do update set price = @price""",
+                    [
+                        "@isin", Sql.value (Isin.value stored.Isin)
+                        "@today", Sql.value (Sql.dateText today)
+                        "@price", Sql.value (Sql.priceText price)
+                    ]
+                )
+                |> ignore
+
+                let update: PriceUpdated =
+                    { Isin = stored.Isin; Price = price; Currency = stored.Currency; PricedOn = today }
+
+                match bus.send work.Database update with
+                | Ok() ->
+                    work.commit ()
+                    Ok true
+                | Error(HandlerFailed(messageType, error)) ->
+                    rollBack ()
+                    Error(BusFailed(messageType, error))
+        with error ->
+            rollBack ()
+            Error(StorageFailed(stored.Isin, error.Message))
+
+    let refreshPrices
+        (sources: SecuritySources)
+        (bus: MessageBus)
+        (connection: Connection)
+        (today: DateOnly)
+        (isins: Isin list)
+        : RefreshReport =
+        let refreshOne (isin: Isin) : Result<bool option, SecurityError> =
+            // Ok None: skipped as already checked. Ok (Some changed): fetched.
+            match (try Ok(storedQuote connection isin) with error -> Error(StorageFailed(isin, error.Message))) with
+            | Error error -> Error error
+            | Ok None -> Error(NotFound isin)
+            | Ok(Some stored) when stored.CheckedOn >= today -> Ok None
+            | Ok(Some stored) ->
+                match Services.homeExchange isin with
+                | None -> Error(NotFound isin)
+                | Some(_, suffix) ->
+                    Services.fetchQuote sources isin (Services.quoteSymbol suffix stored.Ticker)
+                    |> Result.bind (fun (price, currency) ->
+                        if currency <> stored.Currency then
+                            Error(
+                                ParseFailed(
+                                    isin,
+                                    sprintf "the quote currency %s differs from the stored %s" (Currency.code currency) (Currency.code stored.Currency)
+                                )
+                            )
+                        else
+                            recordQuote bus connection today stored price)
+                    |> Result.map Some
+
+        let empty =
+            { Updated = []; Unchanged = []; AlreadyChecked = []; NotAttempted = []; Failed = [] }
+
+        let report =
+            List.distinct isins
+            |> List.fold
+                (fun (report: RefreshReport) isin ->
+                    match refreshOne isin with
+                    | Ok None -> { report with AlreadyChecked = isin :: report.AlreadyChecked }
+                    | Ok(Some true) -> { report with Updated = isin :: report.Updated }
+                    | Ok(Some false) -> { report with Unchanged = isin :: report.Unchanged }
+                    | Error error -> { report with Failed = error :: report.Failed })
+                empty
+
+        {
+            Updated = List.rev report.Updated
+            Unchanged = List.rev report.Unchanged
+            AlreadyChecked = List.rev report.AlreadyChecked
+            NotAttempted = List.rev report.NotAttempted
+            Failed = List.rev report.Failed
+        }
