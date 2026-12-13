@@ -146,3 +146,11 @@ module FeatureTests =
         [<Theory; MemberData(nameof ExchangeRatesFeature.Scenarios)>]
         member _.``Exchange rates scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type PriceRefreshFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Accounts.Features.PriceRefresh.feature"
+
+        [<Theory; MemberData(nameof PriceRefreshFeature.Scenarios)>]
+        member _.``Price refresh scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

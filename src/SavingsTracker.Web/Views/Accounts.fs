@@ -2,6 +2,7 @@ namespace Views
 
 open Giraffe.ViewEngine
 open SavingsTracker.Accounts
+open SavingsTracker.Securities
 open SavingsTracker.Shared
 
 /// The list of accounts that have activity.
@@ -73,8 +74,29 @@ module Accounts =
             ]
         ]
 
-    /// Renders the accounts list, with an optional error above the table.
-    let accountsPage (token: string) (accounts: Account list) (error: string option) : XmlNode =
+    /// The banner reporting how a price refresh went.
+    let refreshOutcome (report: RefreshReport) : XmlNode =
+        Banner.success (
+            sprintf "Prices refreshed: %d updated, %d unchanged." report.Updated.Length report.Unchanged.Length
+        )
+
+    /// The form that refreshes the prices of the held securities.
+    let private refreshForm (token: string) : XmlNode =
+        form [ _method "post"; _action "/prices/refresh"; _class "mb-6" ] [
+            input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
+            button [ _type "submit"
+                     _class "rounded border border-gray-900 px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-100" ] [
+                str "Refresh prices"
+            ]
+        ]
+
+    /// Renders the accounts list, with an optional banner and error above the table.
+    let accountsPage
+        (token: string)
+        (accounts: Account list)
+        (banner: XmlNode option)
+        (error: string option)
+        : XmlNode =
         let table =
             if List.isEmpty accounts then
                 [
@@ -108,7 +130,9 @@ module Accounts =
             @ [ p [ _class "mb-6 text-sm" ] [
                     a [ _href "/rates"; _class "underline" ] [ str "Exchange rates" ]
                 ] ]
+            @ (banner |> Option.toList)
             @ errorLine
             @ [ createForm token ]
+            @ [ refreshForm token ]
             @ table
         )

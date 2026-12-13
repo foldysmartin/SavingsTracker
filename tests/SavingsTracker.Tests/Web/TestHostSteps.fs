@@ -14,6 +14,7 @@ open Microsoft.AspNetCore.TestHost
 open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
 open TickSpec
+open Giraffe.ViewEngine
 open WireMock.Server
 open WireMock.RequestBuilders
 open WireMock.ResponseBuilders
@@ -804,3 +805,39 @@ type TestHostSteps() =
 
     [<Then("the rate feed was fetched once")>]
     member _.ThenTheRateFeedWasFetchedOnce() = Assert.Equal(1, web.StubRequestCount)
+
+    [<Given("the quote for (\\S+) changes to ([\\d.]+)")>]
+    member _.GivenTheQuoteChanges(isin: string, price: string) = web.Securities.Quotes(isin, price)
+
+    /// A security resolved today is not fetched again today, so this refreshes the account's
+    /// securities through the library as of tomorrow and keeps the banner for that report.
+    [<When("the stored securities are refreshed on the following day")>]
+    member _.WhenTheStoredSecuritiesAreRefreshedTheFollowingDay() =
+        let tomorrow = DateOnly.FromDateTime(DateTime.Today).AddDays 1
+
+        let held =
+            match Overview.read (Connection.readDatabase web.Connection) accountId with
+            | Some(Account.Savings savings) -> savings.Securities |> List.map (fun security -> security.Isin)
+            | _ -> failwith "The scenario has no savings account."
+
+        let sources: SavingsTracker.Securities.SecuritySources =
+            { OpenFigiUrl = web.Securities.Url; YahooUrl = web.Securities.Url }
+
+        let report =
+            SavingsTracker.Securities.Securities.refreshPrices sources web.Bus web.Connection tomorrow held
+
+        web.LastPage <- RenderView.AsString.htmlNode (Views.Accounts.refreshOutcome report)
+
+    [<When("I refresh the prices")>]
+    member _.WhenIRefreshThePrices() =
+        let _, page = (web.Get "/").Result
+        let token = web.TokenOf page
+        let status, html = (web.PostForm("/prices/refresh", [ "__RequestVerificationToken", token ])).Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    [<When("I post a price refresh without a token")>]
+    member _.WhenIPostAPriceRefreshWithoutAToken() =
+        (web.Get "/").Result |> ignore
+        let status, _ = (web.PostForm("/prices/refresh", [])).Result
+        web.LastStatus <- status

@@ -112,7 +112,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
             let listed (error: string option) =
                 let accounts = Overview.list (Connection.readDatabase database.Connection)
-                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts error) next ctx
+                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None error) next ctx
 
             match AccountId.parse (text "name") with
             | Error reason -> return! listed (Some reason)
@@ -155,12 +155,35 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         return! listed (Some "The account could not be created.")
         }
 
+/// Renders the accounts list, with an optional banner above it.
+let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+    let database = ctx.GetService<AppDatabase>()
+    let accounts = Overview.list (Connection.readDatabase database.Connection)
+    Views.Accounts.accountsPage (csrfToken ctx) accounts banner None
+
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =
-    fun next ctx ->
+    fun next ctx -> htmlView (renderAccounts ctx None) next ctx
+
+/// Refreshes the price of every security some savings account still holds shares of.
+let private refreshHeldPrices (sources: SecuritySources) (database: AppDatabase) : RefreshReport =
+    let held =
+        Overview.list (Connection.readDatabase database.Connection)
+        |> List.collect (function
+            | Account.Savings savings -> savings.Securities
+            | Account.Current _ -> [])
+        |> List.filter (fun security -> Quantity.value security.Owned > 0)
+        |> List.map (fun security -> security.Isin)
+
+    Securities.refreshPrices sources database.Bus database.Connection (DateOnly.FromDateTime DateTime.Today) held
+
+/// Refreshes the held securities' prices and re-renders the accounts list with the outcome.
+let pricesRefreshHandler: HttpHandler =
+    fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         let database = ctx.GetService<AppDatabase>()
-        let accounts = Overview.list (Connection.readDatabase database.Connection)
-        htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None) next ctx
+
+        let report = refreshHeldPrices (ctx.GetService<SecuritySources>()) database
+        htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
 
 /// Renders the rates page from the stored snapshot, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
@@ -317,6 +340,7 @@ let webApp: HttpHandler =
 
         POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
         POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
+        POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
         POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
 
         GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler

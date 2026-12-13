@@ -59,6 +59,9 @@
     <EmbeddedResource Include="Accounts/Features/CurrentAccount.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.CurrentAccount.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Accounts/Features/PriceRefresh.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.PriceRefresh.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/AccountScoping.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountScoping.feature</LogicalName>
     </EmbeddedResource>
