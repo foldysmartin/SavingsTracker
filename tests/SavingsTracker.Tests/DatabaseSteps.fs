@@ -53,6 +53,7 @@ module private Shared =
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.Database.execute (SecuritiesModule.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.commit ()
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 

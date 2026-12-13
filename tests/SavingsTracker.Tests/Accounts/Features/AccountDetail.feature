@@ -31,3 +31,14 @@ Feature: Account overview
   Scenario: The log of an account that was never created is a missing page
     When I open the transactions page for "Ghost Log Account"
     Then the response is 404
+
+  Scenario: An import that needs exchange rates says to refresh them
+    Given a web account named "No Rates Import"
+    And the security US0378331005 is quoted in USD
+    When I import the CSV into "No Rates Import"
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;10;10,00;-100,00;SEK;;US0378331005
+      """
+    Then the page reports "Refresh exchange rates before adding transactions in another currency."
+    And the web account "No Rates Import" has no transactions

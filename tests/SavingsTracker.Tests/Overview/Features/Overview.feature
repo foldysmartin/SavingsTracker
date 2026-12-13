@@ -122,3 +122,18 @@ Feature: Account overview
     Given a valuation account in SEK
     When the overview is given a buy of the unstored security IE00B77D4428
     Then the overview refuses the unstored security IE00B77D4428
+
+  Scenario: A position in another currency is converted to the account currency
+    Given a valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    Then the position US0378331005 is worth 1000.00 USD locally and 10000.00 SEK to the account
+    And the account value of US0378331005 is the stored SEK rates' conversion of its local value
+
+  Scenario: An import needing a rate that was never fetched stores nothing
+    Given a valuation account in SEK
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account tries to buy 10 of US0378331005
+    Then the valuation import fails because no exchange rate snapshot is stored
+    And the valuation account has no transactions

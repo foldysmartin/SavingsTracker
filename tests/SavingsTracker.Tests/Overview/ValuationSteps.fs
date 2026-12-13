@@ -5,6 +5,9 @@ open System.Globalization
 open System.IO
 open global.Xunit
 open TickSpec
+open WireMock.Server
+open WireMock.RequestBuilders
+open WireMock.ResponseBuilders
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
@@ -47,6 +50,42 @@ type ValuationSteps() =
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
     let query = Connection.readDatabase connection
+    let feed = WireMockServer.Start()
+
+    /// The ECB daily feed quoting the given rates against the euro.
+    let feedOf (usd: string) (sek: string) =
+        sprintf
+            """<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+  <Cube>
+    <Cube time="2026-11-27">
+      <Cube currency="USD" rate="%s"/>
+      <Cube currency="SEK" rate="%s"/>
+      <Cube currency="GBP" rate="0.8500"/>
+    </Cube>
+  </Cube>
+</gesmes:Envelope>"""
+            usd
+            sek
+
+    /// Refreshes the rates from the feed, keeping the snapshot in the given database and sending
+    /// the new rates to this scenario's subscribers, all inside one unit of work on its database.
+    let refreshRates (snapshots: Connection) (usd: string) (sek: string) =
+        feed.ResetMappings()
+
+        feed.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(feedOf usd sek))
+        |> ignore
+
+        let url =
+            feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+        let work = snapshots.beginTransaction ()
+
+        match Rates.refreshExchangeRates url (fun rates -> bus.send work.Database rates) work.Database with
+        | Ok _ -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The rates could not be refreshed: %A" error
 
     let accountId =
         AccountId.parse "Valuation" |> Result.defaultWith (fun reason -> failwith reason)
@@ -54,6 +93,7 @@ type ValuationSteps() =
     let mutable accountCurrency = SEK
     let mutable nextDay = 1
     let mutable refusal: Result<unit, OverviewError> option = None
+    let mutable attempt: Result<int, ImportError list> option = None
 
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
@@ -118,6 +158,35 @@ type ValuationSteps() =
 
     [<Given("the valuation security (\\S+) has no quote")>]
     member _.GivenTheSecurityHasNoQuote(isin: string) = securities.WithoutQuote isin
+
+    [<Given("the valuation security (\\S+) is quoted at ([\\d.]+) (USD|EUR|GBP)")>]
+    member _.GivenTheSecurityIsQuotedIn(isin: string, price: string, currency: string) =
+        securities.Quotes(isin, price)
+        securities.QuotesIn(isin, currency)
+
+    [<Given("the valuation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
+    member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates connection usd sek
+
+    [<When("the valuation account tries to buy (\\d+) of (\\S+)")>]
+    member _.WhenTheAccountTriesToBuy(quantity: int, isin: string) =
+        attempt <- Some(import accountId (exportOf "Köp" quantity isin))
+
+    [<Then("the valuation import fails because no exchange rate snapshot is stored")>]
+    member _.ThenTheImportFailsForWantOfRates() =
+        Assert.Equal(Some(Error [ ImportError.ExchangeRate NoSnapshot ]), attempt)
+
+    [<Then("the valuation account has no transactions")>]
+    member _.ThenTheAccountHasNoTransactions() =
+        Assert.Empty(Transactions.read query accountId |> snd)
+
+    [<Then("the account value of (\\S+) is the stored SEK rates' conversion of its local value")>]
+    member _.ThenTheAccountValueIsTheConversion(isin: string) =
+        let value = (positionOf accountId isin).CurrentValue
+
+        let converted =
+            Rates.exchangeRates query SEK |> Result.bind (fun rates -> rates.Convert value.InSecurityCurrency)
+
+        Assert.Equal(Ok value.InAccountCurrency, converted)
 
     [<When("the valuation account buys (\\d+) of (\\S+)")>]
     member _.WhenTheAccountBuys(quantity: int, isin: string) = trade "Köp" quantity isin

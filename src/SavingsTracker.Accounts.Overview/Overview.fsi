@@ -3,6 +3,7 @@ namespace SavingsTracker.Accounts
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
+open SavingsTracker.Rates
 
 /// What a position is worth, in two currencies.
 type Valuation =
@@ -66,13 +67,17 @@ type OverviewError =
     | CurrencyMismatch of MoneyError
     /// A transaction names a security that is not stored.
     | UnknownSecurity of Isin
+    /// A position in another currency than its account could not be converted.
+    | ExchangeRate of ExchangeRateError
 
 module Overview =
     /// The SQL that creates the ov_ tables when absent. Idempotent.
     val schemaScript: string
     /// Applies the cash and per-security effects of the given transactions, and revalues each
-    /// position they touch at its stored security's latest price. UnknownSecurity, with nothing
-    /// written, when a named security is not stored. Does not commit.
+    /// position they touch at its stored security's latest price, converting with the latest
+    /// stored exchange rates when the security is priced in another currency than the account.
+    /// UnknownSecurity, with nothing written, when a named security is not stored. ExchangeRate
+    /// when a conversion has no rate to use; the caller rolls back. Does not commit.
     val updateSavings:
         database: Database ->
         accountId: AccountId ->

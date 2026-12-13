@@ -51,7 +51,8 @@ module ImportText =
             | VersionConflict(expected, actual) ->
                 [ sprintf "The account changed during the import (expected %d, found %d)." expected actual ]
             | Storage reason -> [ reason ]
-            | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ])
+            | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ]
+            | ImportError.ExchangeRate _ -> [ Labels.exchangeRateMessage ])
 
 /// The banner above the securities table reporting how the last import went.
 module Banner =

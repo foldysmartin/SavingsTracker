@@ -859,6 +859,9 @@ type TestHostSteps() =
             )
         ]
 
+    [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
+    member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
+
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin
 

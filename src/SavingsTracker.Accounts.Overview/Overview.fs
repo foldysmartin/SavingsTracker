@@ -7,6 +7,7 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Securities
+open SavingsTracker.Rates
 
 type Valuation =
     {
@@ -55,6 +56,7 @@ type internal AccountKind =
 type OverviewError =
     | CurrencyMismatch of MoneyError
     | UnknownSecurity of Isin
+    | ExchangeRate of ExchangeRateError
 
 module Overview =
     let schemaScript: string =
@@ -166,42 +168,72 @@ module Overview =
             ]
         | Unquoted -> [ for column in [ "@price"; "@priceCurrency"; "@pricedOn" ] -> column, (DBNull.Value :> obj) ]
 
-    /// Values one position from its stored shares and price. A position with no shares or no price
-    /// is worth nothing in both currencies.
-    let private revalue (database: Database) (name: string) (isin: Isin) =
+    let private currencyOfText (text: string) =
+        match Currency.parse text with
+        | Ok value -> value
+        | Error reason -> invalidOp reason
+
+    /// Values one position from its stored shares and price, converting into the account currency
+    /// when the price is in another one. A position with no shares or no price is worth nothing in
+    /// both currencies and needs no rate.
+    let private revalue
+        (convert: Currency -> Money -> Result<Money, ExchangeRateError>)
+        (database: Database)
+        (name: string)
+        (isin: Isin)
+        : Result<unit, OverviewError> =
         let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
 
-        database.query (
-            """select owned, price, price_currency, currency from ov_security
-               where account_id = @id and isin = @isin""",
-            key
-        )
-        |> List.iter (fun position ->
-            let owned = Row.integer "owned" position
+        let position =
+            database.query (
+                """select owned, price, price_currency, currency from ov_security
+                   where account_id = @id and isin = @isin""",
+                key
+            )
+            |> List.exactlyOne
 
-            let worth =
-                match Row.optionalText "price" position with
-                | Some price when owned > 0 ->
-                    let unit = Decimal.Parse(price, NumberStyles.Number, CultureInfo.InvariantCulture)
-                    Math.Round(decimal owned * unit, 2, MidpointRounding.AwayFromZero)
-                | _ -> 0m
+        let owned = Row.integer "owned" position
+        let accountCurrency = currencyOfText (Row.text "currency" position)
 
-            let toAccount =
-                if Row.optionalText "price_currency" position = Some(Row.text "currency" position) then
-                    worth
-                else
-                    0m
+        let worth =
+            match Row.optionalText "price" position with
+            | Some price when owned > 0 ->
+                let unit = Decimal.Parse(price, NumberStyles.Number, CultureInfo.InvariantCulture)
+                Math.Round(decimal owned * unit, 2, MidpointRounding.AwayFromZero)
+            | _ -> 0m
 
+        let toAccount =
+            match Row.optionalText "price_currency" position |> Option.map currencyOfText with
+            | Some priced when priced <> accountCurrency && worth <> 0m ->
+                convert accountCurrency (moneyOfMinor (int64 (worth * 100m)) priced)
+                |> Result.map Money.value
+                |> Result.mapError OverviewError.ExchangeRate
+            | _ -> Ok worth
+
+        toAccount
+        |> Result.map (fun converted ->
             database.execute (
                 """update ov_security set value_security = @valueSecurity, value_account = @valueAccount
                    where account_id = @id and isin = @isin""",
                 key
                 @ [
                     "@valueSecurity", boxed (int64 (worth * 100m))
-                    "@valueAccount", boxed (int64 (toAccount * 100m))
+                    "@valueAccount", boxed (int64 (converted * 100m))
                 ]
             )
             |> ignore)
+
+    /// Converts with the latest stored rates into the account currency.
+    let private storedRates (database: Database) (accountCurrency: Currency) (amount: Money) =
+        Rates.exchangeRates database accountCurrency
+        |> Result.bind (fun rates -> rates.Convert amount)
+
+    /// Values each position in turn, stopping at the first that cannot be valued.
+    let private revalueEach convert (database: Database) (positions: (string * Isin) list) =
+        positions
+        |> List.fold
+            (fun valued (name, isin) -> valued |> Result.bind (fun () -> revalue convert database name isin))
+            (Ok())
 
     let private updateSecurities
         (database: Database)
@@ -307,9 +339,9 @@ module Overview =
             |> ignore
 
             updateSecurities database name securities transactions
-            named |> List.iter (revalue database name)
-
-            Ok()
+            named
+            |> List.map (fun isin -> name, isin)
+            |> revalueEach (storedRates database) database
 
     /// The cash a stored account holds, read by the exact account_id text the row carries.
     let private cashOf (database: Query) (name: string) =
@@ -335,11 +367,6 @@ module Overview =
             [ "@id", boxed name ]
         )
             |> List.map (fun row ->
-                let currencyOfText text =
-                    match Currency.parse text with
-                    | Ok value -> value
-                    | Error reason -> invalidOp reason
-
                 let currency = currencyOfText (Row.text "currency" row)
 
                 // Without a price the security has no currency of its own.
