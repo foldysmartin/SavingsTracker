@@ -1,0 +1,556 @@
+namespace SavingsTracker.Tests
+
+open System
+open System.IO
+open System.Collections.Generic
+open global.Xunit
+open WireMock.Server
+open WireMock.RequestBuilders
+open WireMock.ResponseBuilders
+open SavingsTracker.Shared
+open SavingsTracker.Persistence
+open SavingsTracker.Messaging
+open SavingsTracker.InMemoryBus
+open SavingsTracker.Securities
+
+/// Contract checks for the securities library (ADR 0004). Each fact gets a temporary SQLite file
+/// it applies the securities schema to and deletes when it finishes.
+module SecuritiesTests =
+    let private isin (text: string) =
+        Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
+
+    /// Opens a temporary SQLite file with the securities schema applied, returning the connection
+    /// and the cleanup that deletes its files.
+    let private tempDatabase () =
+        let path =
+            Path.Combine(Path.GetTempPath(), sprintf "savings-securities-%s.db" (Guid.NewGuid().ToString("N")))
+
+        let connection = Persistence.openConnection (ConnectionString path)
+        let work = connection.beginTransaction ()
+        work.Database.execute (Securities.schemaScript, []) |> ignore
+        work.commit ()
+
+        let cleanup () =
+            for suffix in [ ""; "-wal"; "-shm" ] do
+                let candidate = path + suffix
+                if File.Exists candidate then File.Delete candidate
+
+        connection, cleanup
+
+    [<Fact>]
+    let ``the schema script can be applied twice`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let work = connection.beginTransaction ()
+            work.Database.execute (Securities.schemaScript, []) |> ignore
+            work.commit ()
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``read returns nothing for an unknown ISIN`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let database = Connection.readDatabase connection
+            Assert.Equal(None, Securities.read database (isin "US0378331005"))
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``readMany returns an empty map for unknown ISINs`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let database = Connection.readDatabase connection
+            let found = Securities.readMany database [ isin "US0378331005"; isin "SE0000115446" ]
+            Assert.True(Map.isEmpty found)
+        finally
+            cleanup ()
+
+    // ----- resolve -----
+
+    let private apple = "US0378331005"
+    let private today = DateOnly.FromDateTime DateTime.Today
+
+    /// One OpenFIGI listing: name, ticker and exchange code.
+    let private listingJson (name: string, ticker: string, exchCode: string) =
+        sprintf """{ "figi": "BBG000000000", "name": "%s", "ticker": "%s", "exchCode": "%s", "securityType": "Common Stock" }""" name ticker exchCode
+
+    let private mappingRequest (isinText: string) =
+        Request.Create().WithPath("/v3/mapping").UsingPost().WithBody(Func<string | null, bool>(fun body -> match body with null -> false | text -> text.Contains isinText))
+
+    /// Serves one batched mapping request: the stub answers any request that names the first ISIN
+    /// with one result per entry, in order.
+    let private stubListingBatch (stub: WireMockServer) (entries: (string * (string * string * string) list) list) =
+        let body =
+            entries
+            |> List.map (fun (_, listings) ->
+                sprintf """{ "data": [ %s ] }""" (listings |> List.map listingJson |> String.concat ","))
+            |> String.concat ","
+            |> sprintf "[%s]"
+
+        stub
+            .Given(mappingRequest (fst (List.head entries)))
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(body: string))
+        |> ignore
+
+    /// Serves the listings for one ISIN on the OpenFIGI mapping endpoint.
+    let private stubListings (stub: WireMockServer) (isinText: string) (listings: (string * string * string) list) =
+        stubListingBatch stub [ isinText, listings ]
+
+    /// Serves a raw status and body for one ISIN on the OpenFIGI mapping endpoint.
+    let private stubListingsRaw (stub: WireMockServer) (isinText: string) (status: int) (body: string) =
+        stub.Given(mappingRequest isinText).RespondWith(Response.Create().WithStatusCode(status).WithBody(body))
+        |> ignore
+
+    /// Serves a Yahoo chart answer for one symbol.
+    let private stubQuote (stub: WireMockServer) (symbol: string) (currency: string) (price: string) =
+        let body =
+            sprintf """{ "chart": { "result": [ { "meta": { "currency": "%s", "symbol": "%s", "regularMarketPrice": %s } } ], "error": null } }""" currency symbol price
+
+        stub
+            .Given(Request.Create().WithPath(sprintf "/v8/finance/chart/%s" symbol).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(body: string))
+        |> ignore
+
+    /// Serves a raw status and body for one Yahoo symbol.
+    let private stubQuoteRaw (stub: WireMockServer) (symbol: string) (status: int) (body: string) =
+        stub
+            .Given(Request.Create().WithPath(sprintf "/v8/finance/chart/%s" symbol).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(status).WithBody(body))
+        |> ignore
+
+    let private requestPaths (stub: WireMockServer) =
+        stub.LogEntries |> Seq.map (fun entry -> (match Option.ofObj entry.RequestMessage with Some message -> message.Path | None -> "")) |> List.ofSeq
+
+    let private yahooPaths (stub: WireMockServer) =
+        requestPaths stub |> List.filter (fun path -> path.StartsWith "/v8/finance/chart/")
+
+    let private sourcesOf (stub: WireMockServer) : SecuritySources =
+        let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The stub has no URL.")
+        { OpenFigiUrl = url; YahooUrl = url }
+
+    /// A bus that records every PriceUpdated it delivers.
+    let private recordingBus () =
+        let bus = InMemoryBus.create ()
+        let received = List<PriceUpdated>()
+
+        bus.subscribe<PriceUpdated, string> (fun _ update ->
+            received.Add update
+            Ok())
+
+        bus, received
+
+    let private resolved (outcome: Result<Security, SecurityError>) =
+        match outcome with
+        | Ok security -> security
+        | Error error -> failwithf "Expected the security to resolve but got: %A" error
+
+    /// Runs one fact against a fresh stub, bus and database.
+    let private withServices (body: WireMockServer -> MessageBus -> List<PriceUpdated> -> Connection -> unit) =
+        let connection, cleanup = tempDatabase ()
+        use stub = WireMockServer.Start()
+        let bus, received = recordingBus ()
+
+        try
+            body stub bus received connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``resolve fetches the primary listing, stores it and sends one price update`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "UW"; "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
+
+            Assert.Equal("APPLE INC", security.Name)
+            Assert.Equal(USD, security.Currency)
+            Assert.Equal(Price.parse "231.45", Ok security.Price)
+            Assert.Equal(today, security.PricedOn)
+            Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple))
+            Assert.Equal(1, received.Count)
+            Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], yahooPaths stub))
+
+    [<Fact>]
+    let ``a second resolve of a stored ISIN makes no request and sends no event`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+
+            let first = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
+            let requestsBefore = stub.LogEntries |> Seq.length
+
+            let second = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
+
+            Assert.Equal(first, second)
+            Assert.Equal(requestsBefore, stub.LogEntries |> Seq.length)
+            Assert.Equal(1, received.Count))
+
+    [<Fact>]
+    let ``a Swedish share class is quoted under its Stockholm symbol`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub "SE0000115446" [ "VOLVO AB-B SHS", "VOLV/B", "SS" ]
+            stubQuote stub "VOLV-B.ST" "SEK" "250.5"
+
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin "SE0000115446") |> resolved
+
+            Assert.Equal(SEK, security.Currency)
+            Assert.Equal<string list>([ "/v8/finance/chart/VOLV-B.ST" ], yahooPaths stub))
+
+    [<Fact>]
+    let ``a pence quote is converted to pounds`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub "GB0002634946" [ "BAE SYSTEMS PLC", "BA/", "LN" ]
+            stubQuote stub "BA-.L" "GBp" "1234.5"
+
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin "GB0002634946") |> resolved
+
+            Assert.Equal(GBP, security.Currency)
+            Assert.Equal(Price.parse "12.345", Ok security.Price))
+
+    [<Fact>]
+    let ``an unsupported quote currency stores nothing`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "NOK" "231.45"
+
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin apple)
+
+            Assert.Equal(Error(UnsupportedCurrency(isin apple, "NOK")), outcome)
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    [<Fact>]
+    let ``an identifier the listing service does not know is not found`` () =
+        withServices (fun stub bus _ connection ->
+            stubListingsRaw stub apple 200 """[{ "warning": "No identifier found." }]"""
+
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin apple)
+
+            Assert.Equal(Error(NotFound(isin apple)), outcome))
+
+    [<Fact>]
+    let ``an ISIN prefix without a home exchange is not found and calls no service`` () =
+        withServices (fun stub bus _ connection ->
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin "IE00B4L5Y983")
+
+            Assert.Equal(Error(NotFound(isin "IE00B4L5Y983")), outcome)
+            Assert.Empty(yahooPaths stub))
+
+    [<Fact>]
+    let ``a listing without the home exchange is not found`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "UW" ]
+
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin apple)
+
+            Assert.Equal(Error(NotFound(isin apple)), outcome)
+            Assert.Empty(yahooPaths stub))
+
+    [<Fact>]
+    let ``a failing listing service reports FetchFailed and stores nothing`` () =
+        withServices (fun stub bus _ connection ->
+            stubListingsRaw stub apple 500 "boom"
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
+            | Error(FetchFailed(failed, _)) -> Assert.Equal(isin apple, failed)
+            | other -> failwithf "Expected FetchFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    [<Fact>]
+    let ``a throttled quote service reports Throttled`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuoteRaw stub "AAPL" 429 "slow down"
+
+            Assert.Equal(Error(Throttled(isin apple)), Securities.resolve (sourcesOf stub) bus connection (isin apple))
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    [<Fact>]
+    let ``a quote without a price reports ParseFailed`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuoteRaw stub "AAPL" 200 "{}"
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
+            | Error(ParseFailed(failed, _)) -> Assert.Equal(isin apple, failed)
+            | other -> failwithf "Expected ParseFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    [<Fact>]
+    let ``a failing price subscriber rolls the security back`` () =
+        withServices (fun stub _ _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+
+            let bus = InMemoryBus.create ()
+            bus.subscribe<PriceUpdated, string> (fun _ _ -> Error "refused")
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
+            | Error(BusFailed(messageType, _)) -> Assert.Equal(typeof<PriceUpdated>, messageType)
+            | other -> failwithf "Expected BusFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    // ----- resolveMany -----
+
+    let private microsoft = "US5949181045"
+
+    let private mappingPosts (stub: WireMockServer) =
+        stub.LogEntries
+        |> Seq.filter (fun entry ->
+            match Option.ofObj entry.RequestMessage with
+            | Some message -> message.Path = "/v3/mapping"
+            | None -> false)
+        |> List.ofSeq
+
+    let private resolvedMany (outcome: Result<Security list, SecurityError list>) =
+        match outcome with
+        | Ok securities -> securities
+        | Error errors -> failwithf "Expected every security to resolve but got: %A" errors
+
+    /// Serves an Apple and a Microsoft listing as one batch, with a quote each.
+    let private stubAppleAndMicrosoft (stub: WireMockServer) (first: string) (second: string) =
+        let listingOf isinText =
+            if isinText = apple then "APPLE INC", "AAPL", "US" else "MICROSOFT CORP", "MSFT", "US"
+
+        stubListingBatch stub [ first, [ listingOf first ]; second, [ listingOf second ] ]
+        stubQuote stub "AAPL" "USD" "231.45"
+        stubQuote stub "MSFT" "USD" "410.10"
+
+    [<Fact>]
+    let ``resolveMany resolves a repeated ISIN once and keeps first-appearance order`` () =
+        withServices (fun stub bus received connection ->
+            stubAppleAndMicrosoft stub microsoft apple
+
+            let securities =
+                Securities.resolveMany (sourcesOf stub) bus connection [ isin microsoft; isin apple; isin microsoft ]
+                |> resolvedMany
+
+            Assert.Equal<Isin list>([ isin microsoft; isin apple ], securities |> List.map (fun security -> security.Isin))
+            Assert.Equal(2, yahooPaths stub |> List.length)
+            Assert.Equal(1, mappingPosts stub |> List.length)
+            Assert.Equal(2, received.Count))
+
+    [<Fact>]
+    let ``resolveMany sends eleven unstored ISINs as two listing requests`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = [ for index in 1..11 -> sprintf "US%09d0" index ]
+            let tickerOf (isinText: string) = sprintf "T%s" (isinText.Substring(2, 9))
+
+            let batches = List.chunkBySize 10 isins
+
+            for batch in batches do
+                stubListingBatch stub [ for isinText in batch -> isinText, [ "SOME CORP", tickerOf isinText, "US" ] ]
+
+            for isinText in isins do
+                stubQuote stub (tickerOf isinText) "USD" "10.00"
+
+            let securities = Securities.resolveMany (sourcesOf stub) bus connection (isins |> List.map isin) |> resolvedMany
+
+            Assert.Equal(11, securities.Length)
+            Assert.Equal(2, mappingPosts stub |> List.length))
+
+    [<Fact>]
+    let ``resolveMany does not send stored ISINs to the listing service`` () =
+        withServices (fun stub bus _ connection ->
+            stubAppleAndMicrosoft stub apple microsoft
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            // The earlier request named both ISINs; a stub for the remaining one alone is needed.
+            stub.Reset()
+            stubListings stub microsoft [ "MICROSOFT CORP", "MSFT", "US" ]
+            stubQuote stub "MSFT" "USD" "410.10"
+
+            Securities.resolveMany (sourcesOf stub) bus connection [ isin apple; isin microsoft ] |> resolvedMany |> ignore
+
+            let posts = mappingPosts stub
+            Assert.Equal(1, posts.Length)
+
+            let body = posts |> List.head |> fun entry -> (match Option.ofObj entry.RequestMessage with Some message -> string message.Body | None -> "")
+            Assert.DoesNotContain(apple, body)
+            Assert.Contains(microsoft, body))
+
+    [<Fact>]
+    let ``resolveMany reports a failing ISIN and keeps the others`` () =
+        withServices (fun stub bus received connection ->
+            stubListingBatch stub [ apple, [ "APPLE INC", "AAPL", "US" ]; microsoft, [ "MICROSOFT CORP", "MSFT", "US" ] ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            stubQuoteRaw stub "MSFT" 500 "boom"
+
+            match Securities.resolveMany (sourcesOf stub) bus connection [ isin apple; isin microsoft ] with
+            | Error [ FetchFailed(failed, _) ] -> Assert.Equal(isin microsoft, failed)
+            | other -> failwithf "Expected a single FetchFailed but got: %A" other
+
+            let database = Connection.readDatabase connection
+            Assert.True((Securities.read database (isin apple)).IsSome)
+            Assert.Equal(None, Securities.read database (isin microsoft))
+            Assert.Equal(1, received.Count))
+
+    // ----- refreshPrices -----
+
+    let private tomorrow = today.AddDays 1
+
+    let private emptyReport =
+        { Updated = []; Unchanged = []; AlreadyChecked = []; NotAttempted = []; Failed = [] }
+
+    let private priceRows (connection: Connection) =
+        Connection.readDatabase connection
+        |> fun database -> database.query ("select count(*) as n from se_price", [])
+        |> List.head
+        |> List.head
+        |> snd
+        |> string
+        |> int
+
+    let private resetQuote (stub: WireMockServer) (symbol: string) (price: string) =
+        stub.Reset()
+        stubQuote stub symbol "USD" price
+
+    [<Fact>]
+    let ``refresh reports an unresolved ISIN as not found without any request`` () =
+        withServices (fun stub bus _ connection ->
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
+
+            Assert.Equal({ emptyReport with Failed = [ NotFound(isin apple) ] }, report)
+            Assert.Empty(stub.LogEntries))
+
+    [<Fact>]
+    let ``refresh skips a security already checked on the day`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+            let requestsBefore = stub.LogEntries |> Seq.length
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
+
+            Assert.Equal({ emptyReport with AlreadyChecked = [ isin apple ] }, report)
+            Assert.Equal(requestsBefore, stub.LogEntries |> Seq.length))
+
+    [<Fact>]
+    let ``an unchanged price only advances the check date`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            let first = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+            let second = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            Assert.Equal({ emptyReport with Unchanged = [ isin apple ] }, first)
+            Assert.Equal({ emptyReport with AlreadyChecked = [ isin apple ] }, second)
+            Assert.Equal(1, priceRows connection)
+            Assert.Equal(1, received.Count)
+
+            let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
+            Assert.Equal(today, stored.PricedOn))
+
+    [<Fact>]
+    let ``a changed price is stored for the day and announced once`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+            resetQuote stub "AAPL" "240.00"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            Assert.Equal({ emptyReport with Updated = [ isin apple ] }, report)
+            Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], requestPaths stub)
+
+            let stored = Securities.read (Connection.readDatabase connection) (isin apple) |> Option.get
+            Assert.Equal(Price.parse "240.00", Ok stored.Price)
+            Assert.Equal(tomorrow, stored.PricedOn)
+            Assert.Equal(2, received.Count)
+            Assert.Equal(tomorrow, received[1].PricedOn)
+            Assert.Equal(2, priceRows connection))
+
+    // ----- refresh order and throttling -----
+
+    /// Stubs a listing and a quote for each numbered US security and resolves them all at the
+    /// given price, returning their ISINs in ascending order.
+    let private resolveNumbered (stub: WireMockServer) bus connection (count: int) (price: string) =
+        let isins = [ for index in 1..count -> sprintf "US%09d0" index ]
+        stubListingBatch stub [ for isinText in isins -> isinText, [ "SOME CORP", sprintf "T%s" (isinText.Substring(2, 9)), "US" ] ]
+
+        for isinText in isins do
+            stubQuote stub (sprintf "T%s" (isinText.Substring(2, 9))) "USD" price
+
+        Securities.resolveMany (sourcesOf stub) bus connection (isins |> List.map isin) |> resolvedMany |> ignore
+
+        isins |> List.map isin
+
+    let private symbolOf (isinValue: Isin) = sprintf "/v8/finance/chart/T%s" ((Isin.value isinValue).Substring(2, 9))
+
+    [<Fact>]
+    let ``refresh fetches the securities checked longest ago first`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 3 "10.00"
+            let first, second, third = isins[0], isins[1], isins[2]
+
+            // Check the securities on different days so their check dates differ.
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) [ first ] |> ignore
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 2) [ second ] |> ignore
+            stub.ResetLogEntries()
+
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 3) [ first; second; third ] |> ignore
+
+            // The third was never refreshed, so it is oldest, then the first, then the second.
+            Assert.Equal<string list>([ symbolOf third; symbolOf first; symbolOf second ], requestPaths stub))
+
+    [<Fact>]
+    let ``a throttled quote service stops the run and the next run starts with the rest`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 5 "10.00"
+            let first, second, third, fourth, fifth = isins[0], isins[1], isins[2], isins[3], isins[4]
+
+            stub.Reset()
+
+            for isinValue in [ first; second; fourth; fifth ] do
+                stubQuote stub ((symbolOf isinValue).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+
+            stubQuoteRaw stub ((symbolOf third).Replace("/v8/finance/chart/", "")) 429 "slow down"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) isins
+
+            Assert.Equal({ emptyReport with Updated = [ first; second ]; Failed = [ Throttled third ]; NotAttempted = [ fourth; fifth ] }, report)
+
+            let database = Connection.readDatabase connection
+            Assert.Equal(Price.parse "11.00", Ok (Securities.read database first |> Option.get).Price)
+            Assert.Equal(Price.parse "11.00", Ok (Securities.read database second |> Option.get).Price)
+            Assert.Equal(Price.parse "10.00", Ok (Securities.read database third |> Option.get).Price)
+
+            // The next run's first three requests are the three that were left over.
+            stub.Reset()
+
+            for isinValue in isins do
+                stubQuote stub ((symbolOf isinValue).Replace("/v8/finance/chart/", "")) "USD" "12.00"
+
+            Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 2) isins |> ignore
+
+            Assert.Equal<string list>([ symbolOf third; symbolOf fourth; symbolOf fifth ], requestPaths stub |> List.take 3))
+
+    [<Fact>]
+    let ``a failing quote does not stop the run`` () =
+        withServices (fun stub bus _ connection ->
+            let isins = resolveNumbered stub bus connection 3 "10.00"
+            let first, second, third = isins[0], isins[1], isins[2]
+
+            stub.Reset()
+            stubQuote stub ((symbolOf first).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+            stubQuoteRaw stub ((symbolOf second).Replace("/v8/finance/chart/", "")) 500 "boom"
+            stubQuote stub ((symbolOf third).Replace("/v8/finance/chart/", "")) "USD" "11.00"
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection (today.AddDays 1) isins
+
+            Assert.Equal<Isin list>([ first; third ], report.Updated)
+
+            match report.Failed with
+            | [ FetchFailed(failed, _) ] -> Assert.Equal(second, failed)
+            | other -> failwithf "Expected a single FetchFailed but got: %A" other)

@@ -12,6 +12,7 @@ open Giraffe
 open Giraffe.ViewEngine
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+open SavingsTracker.Securities
 open SavingsTracker.Rates
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Persistence
@@ -414,6 +415,7 @@ let private openDatabase (path: string) =
     work.Database.execute (Transactions.schemaScript, []) |> ignore
     work.Database.execute (Overview.schemaScript, []) |> ignore
     work.Database.execute (Rates.schemaScript, []) |> ignore
+    work.Database.execute (Securities.schemaScript, []) |> ignore
     work.Database.execute (Current.schemaScript, []) |> ignore
     work.commit ()
 
