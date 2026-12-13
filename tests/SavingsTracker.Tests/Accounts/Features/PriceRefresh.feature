@@ -1,6 +1,6 @@
 Feature: Price refresh
   The accounts list refreshes the prices of the held securities on demand. A security is fetched at
-  most once a day, so the outcomes of a later day are reported through the library's refresh.
+  most once a day.
 
   Scenario: The accounts list offers a price refresh
     When I open the accounts list
@@ -42,31 +42,39 @@ Feature: Price refresh
     Given a web account named "Fully Sold"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
     And the web account has a sell of ISIN US0378331005 on 2025-09-03 for proceeds 100.00
+    And a day has passed
     When I refresh the prices
     Then the page reports "Already up to date."
+    And the price services received 2 requests
 
   Scenario: A changed price is counted as updated
     Given a web account named "Price Change"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
     And the quote for US0378331005 changes to 240.00
-    When the stored securities are refreshed on the following day
+    And a day has passed
+    When I refresh the prices
     Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
+    And the price services received 3 requests
 
   Scenario: An unchanged price is counted as unchanged
     Given a web account named "Price Unchanged"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
-    When the stored securities are refreshed on the following day
+    And a day has passed
+    When I refresh the prices
     Then the page reports "Prices refreshed: 0 updated, 1 unchanged."
+    And the price services received 3 requests
 
   Scenario: A throttled quote service leaves the remaining securities unrefreshed
     Given a web account named "Price Throttled"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
     And the web account has a buy of ISIN US5949181045 on 2025-09-02 for cost 100.00
     And the quote for US0378331005 answers 429
-    When the stored securities are refreshed on the following day
+    And a day has passed
+    When I refresh the prices
     Then the page reports "The price service is limiting requests; 2 securities were not refreshed."
     And the page does not report "Already up to date."
     And the page does not report "Prices refreshed:"
+    And the price services received 5 requests
 
   Scenario: A failing security is listed beside the refreshed ones
     Given a web account named "Price Failing"
@@ -74,6 +82,7 @@ Feature: Price refresh
     And the web account has a buy of ISIN US5949181045 on 2025-09-02 for cost 100.00
     And the quote for US0378331005 answers 500
     And the quote for US5949181045 changes to 415.00
-    When the stored securities are refreshed on the following day
+    And a day has passed
+    When I refresh the prices
     Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."

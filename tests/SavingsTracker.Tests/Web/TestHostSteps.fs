@@ -14,7 +14,6 @@ open Microsoft.AspNetCore.TestHost
 open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
 open TickSpec
-open Giraffe.ViewEngine
 open WireMock.Server
 open WireMock.RequestBuilders
 open WireMock.ResponseBuilders
@@ -83,6 +82,17 @@ module private Feed =
   </Cube>
 </gesmes:Envelope>"""
 
+/// The system clock moved ahead by the days a scenario has let pass.
+type private ShiftedClock() =
+    inherit TimeProvider()
+
+    let mutable days = 0
+
+    member _.Advance(count: int) = days <- days + count
+
+    override _.GetUtcNow() =
+        TimeProvider.System.GetUtcNow().AddDays(float days)
+
 /// Builds the web application in process over a database of its own, so a scenario's writes and
 /// its rate limiter state are both isolated.
 type WebFixture() =
@@ -127,6 +137,9 @@ type WebFixture() =
 
     let securities = SecuritiesStub()
 
+    /// The clock the app reads, which a scenario can move ahead.
+    let clock = ShiftedClock()
+
     let application =
         let builder = WebApplication.CreateBuilder()
 
@@ -142,6 +155,7 @@ type WebFixture() =
 
         builder.WebHost.UseTestServer() |> ignore
         Program.configureServices builder.Services database
+        builder.Services.AddSingleton<TimeProvider>(clock) |> ignore
         builder.Services.AddAntiforgery() |> ignore
 
         let app = builder.Build()
@@ -175,6 +189,9 @@ type WebFixture() =
         stub.ResetMappings()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
         |> ignore
+
+    /// Moves the app's clock ahead.
+    member _.AdvanceDays(count: int) = clock.Advance count
 
     /// The stand-in for the services securities are looked up in.
     member _.Securities = securities
@@ -809,24 +826,9 @@ type TestHostSteps() =
     [<Given("the quote for (\\S+) changes to ([\\d.]+)")>]
     member _.GivenTheQuoteChanges(isin: string, price: string) = web.Securities.Quotes(isin, price)
 
-    /// A security resolved today is not fetched again today, so this refreshes the account's
-    /// securities through the library as of tomorrow and keeps the banner for that report.
-    [<When("the stored securities are refreshed on the following day")>]
-    member _.WhenTheStoredSecuritiesAreRefreshedTheFollowingDay() =
-        let tomorrow = DateOnly.FromDateTime(DateTime.Today).AddDays 1
-
-        let held =
-            match Overview.read (Connection.readDatabase web.Connection) accountId with
-            | Some(Account.Savings savings) -> savings.Securities |> List.map (fun security -> security.Isin)
-            | _ -> failwith "The scenario has no savings account."
-
-        let sources: SavingsTracker.Securities.SecuritySources =
-            { OpenFigiUrl = web.Securities.Url; YahooUrl = web.Securities.Url }
-
-        let report =
-            SavingsTracker.Securities.Securities.refreshPrices sources web.Bus web.Connection tomorrow held
-
-        web.LastPage <- RenderView.AsString.htmlNode (Views.Accounts.refreshOutcome report)
+    /// A security is fetched at most once a day, and resolving it counted as that day's fetch.
+    [<Given("a day has passed")>]
+    member _.GivenADayHasPassed() = web.AdvanceDays 1
 
     [<When("I refresh the prices")>]
     member _.WhenIRefreshThePrices() =

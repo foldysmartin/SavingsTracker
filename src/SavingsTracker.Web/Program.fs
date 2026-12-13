@@ -165,8 +165,9 @@ let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner:
 let accountsHandler: HttpHandler =
     fun next ctx -> htmlView (renderAccounts ctx None) next ctx
 
-/// Refreshes the price of every security some savings account still holds shares of.
-let private refreshHeldPrices (sources: SecuritySources) (database: AppDatabase) : RefreshReport =
+/// Refreshes the price of every security some savings account still holds shares of, as of the
+/// clock's local date.
+let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (database: AppDatabase) : RefreshReport =
     let held =
         Overview.list (Connection.readDatabase database.Connection)
         |> List.collect (function
@@ -175,14 +176,15 @@ let private refreshHeldPrices (sources: SecuritySources) (database: AppDatabase)
         |> List.filter (fun security -> Quantity.value security.Owned > 0)
         |> List.map (fun security -> security.Isin)
 
-    Securities.refreshPrices sources database.Bus database.Connection (DateOnly.FromDateTime DateTime.Today) held
+    let today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime)
+    Securities.refreshPrices sources database.Bus database.Connection today held
 
 /// Refreshes the held securities' prices and re-renders the accounts list with the outcome.
 let pricesRefreshHandler: HttpHandler =
     fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         let database = ctx.GetService<AppDatabase>()
 
-        let report = refreshHeldPrices (ctx.GetService<SecuritySources>()) database
+        let report = refreshHeldPrices (ctx.GetService<SecuritySources>()) (ctx.GetService<TimeProvider>()) database
         htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
 
 /// Renders the rates page from the stored snapshot, with an optional banner above the table.
@@ -403,6 +405,7 @@ let private securitySources (configuration: Microsoft.Extensions.Configuration.I
 /// Registers the services the request pipeline reads.
 let configureServices (services: IServiceCollection) (database: AppDatabase) =
     services.AddSingleton database |> ignore
+    services.AddSingleton<TimeProvider>(TimeProvider.System) |> ignore
 
     services.AddSingleton<SecuritySources>(
         Func<IServiceProvider, SecuritySources>(fun provider ->
@@ -507,12 +510,12 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
 /// Refreshes the held securities' prices once per day, logging the report and any securities left
 /// unrefreshed, and waiting 24 hours before the next attempt. Registered only by main, so an
 /// in-process host used by tests never starts it.
-type PricesRefreshService(database: AppDatabase, sources: SecuritySources, logger: Microsoft.Extensions.Logging.ILogger<PricesRefreshService>) =
+type PricesRefreshService(database: AppDatabase, clock: TimeProvider, sources: SecuritySources, logger: Microsoft.Extensions.Logging.ILogger<PricesRefreshService>) =
     inherit Microsoft.Extensions.Hosting.BackgroundService()
 
     let refreshOnce () =
         try
-            let report = refreshHeldPrices sources database
+            let report = refreshHeldPrices sources clock database
             logger.LogInformation("Refreshed security prices: {Report}", sprintf "%A" report)
 
             if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
