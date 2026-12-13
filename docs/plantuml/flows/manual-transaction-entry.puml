@@ -11,6 +11,7 @@ Container_Boundary(libs, "SavingsTracker libraries · in process") {
   Container(tx, "Savings.Transactions", "F#", "store + version stamp")
   Container(bus, "InMemoryBus", "F#", "Messaging contract")
   Container(overview, "Accounts.Overview", "F#", "position")
+  Container(rates, "Rates", "F#", "er_* tables")
 }
 ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
 System_Ext(figi, "OpenFIGI", "listing service")
@@ -22,25 +23,33 @@ Rel(handler, securities, "3 resolve the ISIN of a buy, sell or dividend", "in-pr
 Rel(securities, db, "4 select se_*", "SQL")
 Rel(securities, figi, "5 POST /v3/mapping when not stored", "HTTPS")
 Rel(securities, yahoo, "6 GET /v8/finance/chart/{symbol}", "HTTPS")
-Rel(securities, db, "7 insert se_* and commit", "SQL")
-Rel(handler, tx, "8 store", "in-process")
-Rel(tx, securities, "9 read the named security", "in-process")
-Rel(securities, db, "10 select se_*", "SQL")
-Rel(tx, db, "11 insert tx_*", "SQL")
-Rel(tx, bus, "12 send TransactionsWritten", "in-process")
-Rel(bus, overview, "13 dispatch updateSavings", "in-process")
-Rel(overview, db, "14 upsert ov_*", "SQL")
-Rel(handler, db, "15 commit or rollback", "SQL")
+Rel(securities, db, "7 insert se_*", "SQL")
+Rel(securities, bus, "8 send PriceUpdated", "in-process")
+Rel(bus, overview, "9 dispatch updatePrice", "in-process")
+Rel(overview, db, "10 update ov_* (no account holds a new security)", "SQL")
+Rel(securities, db, "11 commit", "SQL")
+Rel(handler, tx, "12 store", "in-process")
+Rel(tx, securities, "13 read the named security", "in-process")
+Rel(securities, db, "14 select se_*", "SQL")
+Rel(tx, db, "15 insert tx_*", "SQL")
+Rel(tx, bus, "16 send TransactionsWritten", "in-process")
+Rel(bus, overview, "17 dispatch updateSavings", "in-process")
+Rel(overview, securities, "18 readMany the named security", "in-process")
+Rel(overview, db, "19 upsert ov_*", "SQL")
+Rel(overview, rates, "20 exchangeRates for a position in another currency", "in-process")
+Rel(rates, db, "21 select er_*", "SQL")
+Rel(overview, db, "22 update ov_* values", "SQL")
+Rel(handler, db, "23 commit or rollback", "SQL")
 
 note right of securities
   A stored security needs step 4 only: no HTTPS request.
   A security that cannot be resolved stops the entry here: the page
   says why, keeps the form input and writes no transaction.
-  PriceUpdated is sent with a first price; nothing subscribes to it.
+  PriceUpdated is sent with a first price (steps 8 to 10).
 end note
 note right of handler
   Failures mapped to a banner:
   duplicate · version conflict · oversell · currency mismatch ·
-  unknown account · unknown security.
+  unknown account · unknown security · missing exchange rate.
 end note
 @enduml

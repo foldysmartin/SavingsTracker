@@ -49,6 +49,8 @@ type ValuationSteps() =
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
+        bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
+
     let query = Connection.readDatabase connection
     let feed = WireMockServer.Start()
 
@@ -89,6 +91,9 @@ type ValuationSteps() =
 
     let accountId =
         AccountId.parse "Valuation" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let secondAccountId =
+        AccountId.parse "Second Valuation" |> Result.defaultWith (fun reason -> failwith reason)
 
     let mutable accountCurrency = SEK
     let mutable nextDay = 1
@@ -131,10 +136,12 @@ type ValuationSteps() =
     let import (target: AccountId) (text: string) =
         Import.parse sources bus connection target text
 
-    let trade (kind: string) (quantity: int) (isin: string) =
-        match import accountId (exportOf kind quantity isin) with
+    let tradeFor (target: AccountId) (kind: string) (quantity: int) (isin: string) =
+        match import target (exportOf kind quantity isin) with
         | Ok 1 -> ()
         | other -> failwithf "Expected one imported trade but got %A" other
+
+    let trade = tradeFor accountId
 
     let positionOf (target: AccountId) (isin: string) : SavingsTracker.Accounts.Security =
         match Overview.read query target with
@@ -187,6 +194,50 @@ type ValuationSteps() =
             Rates.exchangeRates query SEK |> Result.bind (fun rates -> rates.Convert value.InSecurityCurrency)
 
         Assert.Equal(Ok value.InAccountCurrency, converted)
+
+    [<Given("a second valuation account in (SEK|USD|EUR|GBP)")>]
+    member _.GivenASecondValuationAccount(currency: string) =
+        createAccount secondAccountId (currencyOf currency)
+
+    [<When("the second valuation account buys (\\d+) of (\\S+)")>]
+    member _.WhenTheSecondAccountBuys(quantity: int, isin: string) =
+        tradeFor secondAccountId "Köp" quantity isin
+
+    /// Refreshes one price as the next day's run would, so the security is due again.
+    [<When("the price of (\\S+) is refreshed to ([\\d.]+) the next day")>]
+    member _.WhenThePriceIsRefreshed(isin: string, price: string) =
+        securities.Quotes(isin, price)
+        let tomorrow = DateOnly.FromDateTime(DateTime.Today).AddDays 1
+        let report = Securities.refreshPrices sources bus connection tomorrow [ isinOf isin ]
+        Assert.Equal<Isin list>([ isinOf isin ], report.Updated)
+
+    [<When("a new price of ([\\d.]+) (SEK|USD|EUR|GBP) is published for (\\S+)")>]
+    member _.WhenANewPriceIsPublished(price: string, currency: string, isin: string) =
+        let update: PriceUpdated =
+            {
+                Isin = isinOf isin
+                Price = Price.parse price |> Result.defaultWith (fun reason -> failwith reason)
+                Currency = currencyOf currency
+                PricedOn = DateOnly(2025, 7, 1)
+            }
+
+        let work = connection.beginTransaction ()
+
+        match bus.send work.Database update with
+        | Ok() -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The price could not be published: %A" error
+
+    [<Then("the second account's position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP)")>]
+    member _.ThenTheSecondPositionIsWorth(isin: string, amount: string, currency: string) =
+        assertMoney amount currency (positionOf secondAccountId isin).CurrentValue.InAccountCurrency
+
+    [<Then("the valuation account holds (\\d+) position")>]
+    member _.ThenTheAccountHoldsPositions(count: int) =
+        match Overview.read query accountId with
+        | Some(Account.Savings savings) -> Assert.Equal(count, savings.Securities.Length)
+        | other -> failwithf "Expected a savings account but the overview reports %A" other
 
     [<When("the valuation account buys (\\d+) of (\\S+)")>]
     member _.WhenTheAccountBuys(quantity: int, isin: string) = trade "Köp" quantity isin

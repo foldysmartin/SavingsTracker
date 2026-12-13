@@ -87,3 +87,12 @@ Feature: Price refresh
     When I refresh the prices
     Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."
+
+  Scenario: A new price that cannot be converted asks for exchange rates
+    Given a web account named "Price Without Rates"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And no exchange rate is available for the next new price
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
+    Then the page reports "A new price could not be stored: refresh the exchange rates and try again."

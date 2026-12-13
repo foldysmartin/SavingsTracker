@@ -343,6 +343,20 @@ module Overview =
             |> List.map (fun isin -> name, isin)
             |> revalueEach (storedRates database) database
 
+    let updatePrice (database: Database) (update: PriceUpdated) : Result<unit, OverviewError> =
+        let key = [ "@isin", boxed (Isin.value update.Isin) ]
+
+        database.execute (
+            """update ov_security set price = @price, price_currency = @priceCurrency, priced_on = @pricedOn
+               where isin = @isin""",
+            key @ quoteParameters (Priced(update.Price, update.Currency, update.PricedOn))
+        )
+        |> ignore
+
+        database.query ("select account_id from ov_security where isin = @isin order by account_id", key)
+        |> List.map (fun row -> Row.text "account_id" row, update.Isin)
+        |> revalueEach (storedRates database) database
+
     /// The cash a stored account holds, read by the exact account_id text the row carries.
     let private cashOf (database: Query) (name: string) =
         match cashRow database name with

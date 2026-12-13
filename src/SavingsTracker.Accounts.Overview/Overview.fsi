@@ -3,6 +3,7 @@ namespace SavingsTracker.Accounts
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
+open SavingsTracker.Securities
 open SavingsTracker.Rates
 
 /// What a position is worth, in two currencies.
@@ -83,6 +84,11 @@ module Overview =
         accountId: AccountId ->
         transactions: Transaction list ->
             Result<unit, OverviewError>
+    /// Records a security's new price on every position holding it and revalues them,
+    /// converting with the latest stored exchange rates. Does nothing for a security no account
+    /// holds. Subscribed to PriceUpdated, so it runs in the unit of work that stores the price.
+    /// ExchangeRate when a conversion has no rate to use; the caller rolls back. Does not commit.
+    val updatePrice: database: Database -> update: PriceUpdated -> Result<unit, OverviewError>
     /// Registers a savings account at zero cash in its currency. Subscribed to
     /// SavingsAccountCreated, so a created account is listed before it has any transaction. Does
     /// not commit.

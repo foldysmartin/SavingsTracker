@@ -115,6 +115,9 @@ type WebFixture() =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
+            Overview.updatePrice database update)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
@@ -861,6 +864,12 @@ type TestHostSteps() =
 
     [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
+
+    /// Refuses the next new prices as the overview does when a position cannot be converted.
+    [<Given("no exchange rate is available for the next new price")>]
+    member _.GivenNoRateForTheNextPrice() =
+        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun _ _ ->
+            Error(OverviewError.ExchangeRate SavingsTracker.Rates.ExchangeRateError.NoSnapshot))
 
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin

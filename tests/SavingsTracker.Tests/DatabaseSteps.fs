@@ -48,6 +48,9 @@ module private Shared =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
+            Overview.updatePrice database update)
+
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
