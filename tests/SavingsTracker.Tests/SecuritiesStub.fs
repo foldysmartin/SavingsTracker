@@ -98,6 +98,19 @@ type SecuritiesStub() =
     /// Makes the quote service answer the ISIN with another price.
     member _.Quotes(isin: string, price: string) = prices.[isin] <- price
 
+    /// Makes the quote service answer the ISIN's quote with the status.
+    member _.QuoteFails(isin: string, status: int) =
+        let symbol = "/v8/finance/chart/" + isin
+
+        let namesIsin =
+            Func<string, bool>(fun path ->
+                path = symbol || path.StartsWith(symbol + ".", StringComparison.Ordinal))
+
+        server
+            .Given(Request.Create().WithPath(namesIsin).UsingGet())
+            .AtPriority(-1)
+            .RespondWith(Response.Create().WithStatusCode(status))
+
     /// Makes both services answer every request with the status.
     member _.Fail(status: int) =
         server.ResetMappings()

@@ -74,11 +74,55 @@ module Accounts =
             ]
         ]
 
-    /// The banner reporting how a price refresh went.
+    /// The line for one security that could not be refreshed, or None for throttling, which is
+    /// reported once for the whole run.
+    let private failureLine (error: SecurityError) : string option =
+        match error with
+        | Throttled _ -> None
+        | NotFound isin
+        | UnsupportedCurrency(isin, _)
+        | FetchFailed(isin, _)
+        | ParseFailed(isin, _)
+        | StorageFailed(isin, _) -> Some(SecurityText.unrefreshedLine isin error)
+        | BusFailed _ -> Some "A new price could not be stored."
+
+    /// The banner reporting how a price refresh went: the counts, then throttling, then one line per
+    /// failure. A run with none of these had nothing due. Red when any security was left
+    /// unrefreshed, green otherwise.
     let refreshOutcome (report: RefreshReport) : XmlNode =
-        Banner.success (
-            sprintf "Prices refreshed: %d updated, %d unchanged." report.Updated.Length report.Unchanged.Length
-        )
+        let throttled =
+            report.Failed
+            |> List.filter (function
+                | Throttled _ -> true
+                | _ -> false)
+
+        // The security the service refused counts with the ones never asked for.
+        let unrefreshed = throttled.Length + report.NotAttempted.Length
+        let failures = report.Failed |> List.choose failureLine
+
+        let lines =
+            [
+                if not (List.isEmpty report.Updated && List.isEmpty report.Unchanged) then
+                    sprintf "Prices refreshed: %d updated, %d unchanged." report.Updated.Length report.Unchanged.Length
+
+                if unrefreshed > 0 then
+                    sprintf "The price service is limiting requests; %d securities were not refreshed." unrefreshed
+
+                yield! failures
+            ]
+
+        let colours =
+            if unrefreshed = 0 && List.isEmpty failures then
+                "border-green-300 bg-green-50 text-green-900"
+            else
+                "border-red-300 bg-red-50 text-red-900"
+
+        let shown =
+            if List.isEmpty lines then [ "Already up to date." ] else lines
+
+        div [ _class ("mb-6 rounded border px-4 py-3 " + colours) ] [
+            for line in shown -> p [] [ str line ]
+        ]
 
     /// The form that refreshes the prices of the held securities.
     let private refreshForm (token: string) : XmlNode =

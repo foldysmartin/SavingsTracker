@@ -19,6 +19,16 @@ module SecurityText =
         | SecurityError.StorageFailed(_, detail) -> sprintf "it could not be stored: %s" detail
         | SecurityError.BusFailed _ -> "it could not be stored"
 
+    /// One line naming the security and why its price could not be refreshed. A refresh reports
+    /// NotFound for a security that is not stored.
+    let unrefreshedLine (isin: Isin) (error: SecurityError) : string =
+        let why =
+            match error with
+            | SecurityError.NotFound _ -> "it is not known"
+            | _ -> (reason error).TrimEnd '.'
+
+        sprintf "The security %s could not be refreshed: %s." (Isin.value isin) why
+
     /// One line naming the security and why it could not be resolved.
     let unresolvedLine (isin: Isin) (error: SecurityError) : string =
         sprintf "The security %s could not be resolved: %s." (Isin.value isin) ((reason error).TrimEnd '.')
