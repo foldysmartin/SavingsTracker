@@ -6,6 +6,7 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Messaging
+open SavingsTracker.Rates
 
 /// One row that could not be parsed, with the line it came from.
 type ParseError =
@@ -29,6 +30,9 @@ type ImportError =
     | Storage of string
     /// A security the export names could not be resolved, so nothing was imported.
     | UnresolvedSecurity of isin: Isin * reason: SecurityError
+    /// A position in another currency than the account could not be converted, so no transaction
+    /// was written.
+    | ExchangeRate of ExchangeRateError
 
 module Import =
     /// Parses, merges and stores the CSV text for the account on the connection, reporting how
@@ -41,6 +45,9 @@ module Import =
     /// imported and each failing ISIN is reported as UnresolvedSecurity; the securities that did
     /// resolve stay stored. A failing PriceUpdated subscriber names no ISIN and is reported as
     /// Storage.
+    ///
+    /// A subscriber that cannot convert a position for want of an exchange rate is reported as
+    /// ExchangeRate instead, and no transaction is written.
     val parse:
         sources: SecuritySources ->
         bus: MessageBus ->

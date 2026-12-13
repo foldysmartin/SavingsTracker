@@ -16,6 +16,7 @@ type SecuritiesStub() =
     let unlisted = ConcurrentDictionary<string, bool>()
     let unpriced = ConcurrentDictionary<string, bool>()
     let prices = ConcurrentDictionary<string, string>()
+    let currencies = ConcurrentDictionary<string, string>()
 
     let exchangeCodes = [ "US"; "LN"; "GR"; "IM"; "NA"; "SM"; "SS"; "GY"; "FP"; "FH" ]
 
@@ -56,7 +57,12 @@ type SecuritiesStub() =
                     | true, changed -> changed
                     | false, _ -> "100"
 
-                sprintf """{ "currency": "SEK", "regularMarketPrice": %s }""" price
+                let currency =
+                    match currencies.TryGetValue isin with
+                    | true, quoted -> quoted
+                    | false, _ -> "SEK"
+
+                sprintf """{ "currency": "%s", "regularMarketPrice": %s }""" currency price
 
         sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta
 
@@ -97,6 +103,9 @@ type SecuritiesStub() =
 
     /// Makes the quote service answer the ISIN with another price.
     member _.Quotes(isin: string, price: string) = prices.[isin] <- price
+
+    /// Makes the quote service answer the ISIN's price in the currency.
+    member _.QuotesIn(isin: string, currency: string) = currencies.[isin] <- currency
 
     /// Makes the quote service answer the ISIN's quote with the status.
     member _.QuoteFails(isin: string, status: int) =

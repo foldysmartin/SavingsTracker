@@ -7,6 +7,7 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Messaging
+open SavingsTracker.Rates
 
 type ParseError = { Line: int; Reason: string }
 
@@ -19,6 +20,7 @@ type ImportError =
     | VersionConflict of expected: int * actual: int
     | Storage of string
     | UnresolvedSecurity of isin: Isin * reason: SecurityError
+    | ExchangeRate of ExchangeRateError
 
 /// One row of the export with every column located by header name.
 type private Row =
@@ -528,6 +530,16 @@ module private Merge =
                 Error errors
 
 module Import =
+    /// What a subscriber's refusal means for the import: a missing exchange rate is reported as
+    /// such, anything else as a storage failure.
+    let private handlerFailure (HandlerError reported) : ImportError =
+        match reported with
+        | :? SavingsTracker.Accounts.OverviewError as overview ->
+            match overview with
+            | SavingsTracker.Accounts.OverviewError.ExchangeRate reason -> ImportError.ExchangeRate reason
+            | _ -> Storage(sprintf "message handler failed: %A" overview)
+        | other -> Storage(sprintf "message handler failed: %A" other)
+
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
         | TransactionError.Duplicates duplicates ->
@@ -538,7 +550,7 @@ module Import =
         | TransactionError.UnknownAccount accountId ->
             [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
-        | TransactionError.BusFailed(_, error) -> [ Storage(sprintf "message handler failed: %A" error) ]
+        | TransactionError.BusFailed(_, error) -> [ handlerFailure error ]
 
     /// The securities the transactions name, each once, in order of first appearance.
     let private securitiesNamed (transactions: Transaction list) : Isin list =
@@ -561,7 +573,7 @@ module Import =
         | SecurityError.FetchFailed(isin, _)
         | SecurityError.ParseFailed(isin, _)
         | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
-        | SecurityError.BusFailed(_, handlerError) -> Storage(sprintf "message handler failed: %A" handlerError)
+        | SecurityError.BusFailed(_, error) -> handlerFailure error
 
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
     /// fresh unit of work. The failed unit is rolled back before the retry, so nothing of the

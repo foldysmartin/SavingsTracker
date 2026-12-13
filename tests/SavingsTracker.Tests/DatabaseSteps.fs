@@ -48,11 +48,18 @@ module private Shared =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
+            Overview.updatePrice database update)
+
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
+            Overview.updateRates database rates)
+
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.Database.execute (SecuritiesModule.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.commit ()
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 

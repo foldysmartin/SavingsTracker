@@ -3,6 +3,7 @@ namespace Views
 open Giraffe.ViewEngine
 open SavingsTracker.Accounts
 open SavingsTracker.Securities
+open SavingsTracker.Messaging
 open SavingsTracker.Shared
 
 /// The list of accounts that have activity.
@@ -31,7 +32,22 @@ module Accounts =
         | Account.Current _ -> "—"
         | Account.Savings savings -> string (List.length savings.Securities)
 
-    /// One row of the list: the account's name, its kind, its cash and its security count.
+    /// A savings account's cash plus what its positions are worth in its currency, or a dash for
+    /// a kind that cannot hold securities.
+    let private totalValueText account =
+        match account with
+        | Account.Current _ -> "—"
+        | Account.Savings savings ->
+            savings.Securities
+            |> List.fold
+                (fun total security ->
+                    Money.add total security.CurrentValue.InAccountCurrency
+                    |> Result.defaultWith (fun mismatch ->
+                        invalidOp (sprintf "A position is not valued in the account currency: %A" mismatch)))
+                savings.Cash
+            |> Labels.cashText
+
+    /// One row of the list: the account's name, kind, cash, security count and total value.
     let private accountRow (account: Account) : XmlNode =
         let name = AccountId.value (accountName account)
 
@@ -45,6 +61,7 @@ module Accounts =
             td [ _class "py-2 pr-4" ] [ str (kindText account) ]
             td [ _class "py-2 pr-4" ] [ str (Labels.cashText (accountCash account)) ]
             td [ _class "py-2 pr-4" ] [ str (securityText account) ]
+            td [ _class "py-2 pr-4" ] [ str (totalValueText account) ]
         ]
 
     /// The form that creates a savings account by name and currency.
@@ -84,7 +101,14 @@ module Accounts =
         | FetchFailed(isin, _)
         | ParseFailed(isin, _)
         | StorageFailed(isin, _) -> Some(SecurityText.unrefreshedLine isin error)
-        | BusFailed _ -> Some "A new price could not be stored."
+        | BusFailed(_, HandlerError reported) ->
+            match reported with
+            | :? OverviewError as overview ->
+                match overview with
+                | OverviewError.ExchangeRate _ ->
+                    Some "A new price could not be stored: refresh the exchange rates and try again."
+                | _ -> Some "A new price could not be stored."
+            | _ -> Some "A new price could not be stored."
 
     /// The banner reporting how a price refresh went: the counts, then throttling, then one line per
     /// failure. A run with none of these had nothing due. Red when any security was left
@@ -158,6 +182,7 @@ module Accounts =
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Kind" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Cash" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Securities" ]
+                                th [ _class "py-2 pr-4 font-semibold" ] [ str "Total value" ]
                             ]
                         ]
                         tbody [] (accounts |> List.map accountRow)

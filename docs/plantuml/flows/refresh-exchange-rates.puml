@@ -7,6 +7,8 @@ Container_Boundary(web, "SavingsTracker.Web") {
 }
 Container_Boundary(libs, "SavingsTracker libraries · in process") {
   Container(rates, "Rates", "F#", "er_* tables")
+  Container(bus, "InMemoryBus", "F#", "Messaging contract")
+  Container(overview, "Accounts.Overview", "F#", "ov_* tables")
 }
 ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
 System_Ext(ecb, "ECB daily feed", "HTTPS", "eurofxref-daily.xml")
@@ -15,14 +17,18 @@ Rel(service, rates, "1 every 24 h", "in-process")
 Rel(rates, db, "2 check er_snapshot for today", "SQL")
 Rel(rates, ecb, "3 GET eurofxref-daily.xml", "HTTPS")
 Rel(rates, db, "4 upsert er_*", "SQL")
-Rel(service, db, "5 commit or rollback", "SQL")
+Rel(rates, bus, "5 send ExchangeRatesRefreshed", "in-process")
+Rel(bus, overview, "6 dispatch updateRates", "in-process")
+Rel(overview, db, "7 select and update ov_* positions in another currency", "SQL")
+Rel(service, db, "8 commit or rollback", "SQL")
 
 note right of rates
   When today's snapshot already exists, nothing is fetched and no ExchangeRatesRefreshed is sent.
-  Rates sends ExchangeRatesRefreshed on the bus, carrying a converter into each supported currency; no container subscribes to it yet.
+  ExchangeRatesRefreshed carries a converter into each supported currency; updateRates converts with those.
   A feed that does not quote every supported currency fails with ParseFailed before anything is stored or sent.
 end note
 note right of service
   FetchFailed · ParseFailed · StorageFailed → rollback, log the failure, wait 24 h.
+  A position that cannot be revalued is a StorageFailed, so the snapshot is rolled back with it.
 end note
 @enduml

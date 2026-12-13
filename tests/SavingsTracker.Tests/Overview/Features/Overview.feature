@@ -95,3 +95,82 @@ Feature: Account overview
       """
     Then the import reports 2 inserted
     And the security IE00B77D4428 has owned 15, cost 160.00 and sold 0.00
+
+  Scenario: A position is named and valued at the latest price
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    Then the position IE00B77D4428 is named "IE00B77D4428 NAME"
+    And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
+    And no exchange rate snapshot is stored
+
+  Scenario: A fully sold position is worth nothing
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    And the valuation account sells 10 of IE00B77D4428
+    Then the position IE00B77D4428 is worth 0.00 SEK locally and 0.00 SEK to the account
+
+  Scenario: A held security without a quote is worth nothing
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 has no quote
+    When the valuation account buys 10 of IE00B77D4428
+    Then the position IE00B77D4428 is named "IE00B77D4428 NAME"
+    And the position IE00B77D4428 is worth 0.00 SEK locally and 0.00 SEK to the account
+
+  Scenario: A position in a security that is not stored is refused
+    Given a valuation account in SEK
+    When the overview is given a buy of the unstored security IE00B77D4428
+    Then the overview refuses the unstored security IE00B77D4428
+
+  Scenario: A position in another currency is converted to the account currency
+    Given a valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    Then the position US0378331005 is worth 1000.00 USD locally and 10000.00 SEK to the account
+    And the account value of US0378331005 is the stored SEK rates' conversion of its local value
+
+  Scenario: An import needing a rate that was never fetched stores nothing
+    Given a valuation account in SEK
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account tries to buy 10 of US0378331005
+    Then the valuation import fails because no exchange rate snapshot is stored
+    And the valuation account has no transactions
+
+  Scenario: A changed price revalues every account holding the security
+    Given a valuation account in SEK
+    And a second valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    And the second valuation account buys 3 of IE00B77D4428
+    And the price of IE00B77D4428 is refreshed to 120 the next day
+    Then the position IE00B77D4428 is worth 1200.00 SEK locally and 1200.00 SEK to the account
+    And the second account's position IE00B77D4428 is worth 360.00 SEK
+
+  Scenario: A changed price in another currency revalues both sides
+    Given a valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    And the price of US0378331005 is refreshed to 120 the next day
+    Then the position US0378331005 is worth 1200.00 USD locally and 12000.00 SEK to the account
+
+  Scenario: A new price for a security nobody holds changes nothing
+    Given a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    And a new price of 50 SEK is published for US0378331005
+    Then the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
+    And the valuation account holds 1 position
+
+  Scenario: New exchange rates revalue the positions in other currencies
+    Given a valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of US0378331005
+    And the valuation account buys 10 of IE00B77D4428
+    And a later rate refresh quotes USD 1.10 and SEK 12.10 to the euro
+    Then the position US0378331005 is worth 1000.00 USD locally and 11000.00 SEK to the account
+    And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account

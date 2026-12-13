@@ -142,3 +142,12 @@ Feature: Manual transaction entry
     And the form keeps the fee "1.50"
     And the web account "Manual Unresolved Account" has no transactions
     And the web application has not stored the security US88160R1014
+
+  Scenario: A buy that needs exchange rates says to refresh them
+    Given the security US0378331005 is quoted in USD
+    When I add a transaction to "Manual No Rates Account"
+      | kind | isin         | date       | quantity | price | amount |
+      | Buy  | US0378331005 | 2025-09-01 | 5        | 10.00 | 50.00  |
+    Then the page reports "Refresh exchange rates before adding transactions in another currency."
+    And the form keeps the isin "US0378331005"
+    And the web account "Manual No Rates Account" has no transactions

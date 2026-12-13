@@ -115,6 +115,12 @@ type WebFixture() =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
+            Overview.updatePrice database update)
+
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
+            Overview.updateRates database rates)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
@@ -859,36 +865,48 @@ type TestHostSteps() =
             )
         ]
 
+    [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
+    member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
+
+    /// Refuses the next new prices as the overview does when a position cannot be converted.
+    [<Given("no exchange rate is available for the next new price")>]
+    member _.GivenNoRateForTheNextPrice() =
+        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun _ _ ->
+            Error(OverviewError.ExchangeRate SavingsTracker.Rates.ExchangeRateError.NoSnapshot))
+
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin
 
     [<Given("the quote for (\\S+) answers (\\d+)")>]
     member _.GivenTheQuoteAnswers(isin: string, status: int) = web.Securities.QuoteFails(isin, status)
 
-    /// Writes the position straight into the overview, as for one written before securities were
-    /// stored: the account holds it, and no security is stored for it.
-    [<Given("the overview holds a share of the never stored ISIN (\\S+)")>]
-    member _.GivenTheOverviewHoldsANeverStoredShare(isin: string) =
-        let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
+    [<Given("the web rates have been refreshed")>]
+    member this.GivenTheRatesHaveBeenRefreshed() = this.RefreshRates()
 
-        let buy =
-            Buy(
-                parsed,
-                dateOf "2025-09-02",
-                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
-                money "1",
-                None,
-                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
-            )
+    /// Reads one cell of the page's table: the row is the one with a cell reading ``key``, and the
+    /// column the one headed ``column``.
+    [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
+    member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
+        let textsOf (pattern: string) (html: string) =
+            [
+                for matched in Regex.Matches(html, pattern, RegexOptions.Singleline) ->
+                    WebUtility.HtmlDecode(Regex.Replace(matched.Groups.[1].Value, "<[^>]+>", ""))
+            ]
 
-        ensureAccount ()
-        let work = web.Connection.beginTransaction ()
+        let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" web.LastPage
 
-        match Overview.updateSavings work.Database accountId [ buy ] with
-        | Ok() -> work.commit ()
-        | Error error ->
-            work.rollback ()
-            failwithf "The position could not be written: %A" error
+        let index =
+            headings
+            |> List.tryFindIndex ((=) column)
+            |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
+
+        let row =
+            [ for matched in Regex.Matches(web.LastPage, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Value ]
+            |> List.map (textsOf "<td[^>]*>(.*?)</td>")
+            |> List.tryFind (List.contains key)
+            |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key web.LastPage)
+
+        Assert.Equal(expected, row.[index])
 
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =

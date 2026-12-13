@@ -31,13 +31,6 @@ Feature: Price refresh
     When I refresh the prices
     Then the page reports "Already up to date."
 
-  Scenario: A held security that was never stored is listed as failed
-    Given a web account named "Never Stored"
-    And the overview holds a share of the never stored ISIN IE00B77D4428
-    When I refresh the prices
-    Then the page reports "The security IE00B77D4428 could not be refreshed: it is not known."
-    And the page does not report "Already up to date."
-
   Scenario: A fully sold position is not refreshed
     Given a web account named "Fully Sold"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
@@ -94,3 +87,21 @@ Feature: Price refresh
     When I refresh the prices
     Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."
+
+  Scenario: A new price that cannot be converted asks for exchange rates
+    Given a web account named "Price Without Rates"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And no exchange rate is available for the next new price
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
+    Then the page reports "A new price could not be stored: refresh the exchange rates and try again."
+
+  Scenario: A changed price changes the value the account page shows
+    Given a web account named "Revalued Holder"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
+    And I open the account page for "Revalued Holder"
+    Then the row "US0378331005" shows "240.00" under "Value"

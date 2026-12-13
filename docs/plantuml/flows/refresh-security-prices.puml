@@ -7,8 +7,9 @@ Container_Boundary(web, "SavingsTracker.Web") {
   Container(service, "PricesRefreshService", "F# / BackgroundService", "daily, registered only by main")
 }
 Container_Boundary(libs, "SavingsTracker libraries · in process") {
-  Container(overview, "Accounts.Overview", "F#", "list")
+  Container(overview, "Accounts.Overview", "F#", "list · updatePrice · ov_* tables")
   Container(securities, "Securities", "F#", "se_* tables")
+  Container(rates, "Rates", "F#", "er_* tables")
 }
 ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
 System_Ext(yahoo, "Yahoo chart service", "HTTPS", "/v8/finance/chart/{symbol}")
@@ -20,7 +21,12 @@ Rel(handler, securities, "3a refreshPrices for held ISINs", "in-process")
 Rel(service, securities, "3b refreshPrices for held ISINs", "in-process")
 Rel(securities, db, "4 select se_*", "SQL")
 Rel(securities, yahoo, "5 GET quote per due security", "HTTPS")
-Rel(securities, db, "6 update se_security, upsert se_price, commit", "SQL")
+Rel(securities, db, "6 update se_security, upsert se_price", "SQL")
+Rel(securities, overview, "7 send PriceUpdated → updatePrice", "in-process · via InMemoryBus")
+Rel(overview, rates, "8 exchangeRates for a position in another currency", "in-process")
+Rel(rates, db, "9 select er_*", "SQL")
+Rel(overview, db, "10 update ov_*", "SQL")
+Rel(securities, db, "11 commit", "SQL")
 
 note right of handler
   Two scenarios (a button, b daily); steps without a letter are shared by both.
@@ -30,7 +36,9 @@ note right of handler
 end note
 note right of securities
   Securities checked today and unquoted ones are not fetched. The rest go oldest first, each in its own unit of work.
-  A changed price writes a row and sends PriceUpdated on the bus; no container subscribes to it yet.
+  A changed price writes a row and sends PriceUpdated, and steps 7–10 revalue every account holding the security
+  in the same unit of work. An unchanged price commits after step 6.
+  A position that needs an exchange rate that is not stored rolls that security back and is reported as a failure.
   The first 429 stops the run and the rest are reported as not attempted. Any other failure is reported and the run goes on.
 end note
 note right of service

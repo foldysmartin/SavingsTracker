@@ -26,8 +26,14 @@ module Account =
     let header (accountId: AccountId) : XmlNode =
         h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountId.value accountId) ]
 
-    /// One securities row. A fully exited position is greyed out.
-    let securityRow (security: Security) : XmlNode =
+    /// Whether the security is priced in another currency than the account holds.
+    let private hasLocalValue (security: Security) =
+        Money.currency security.CurrentValue.InSecurityCurrency
+        <> Money.currency security.CurrentValue.InAccountCurrency
+
+    /// One securities row. A fully exited position is greyed out. When the table has a local value
+    /// column, the cell is filled only for a security priced in another currency.
+    let securityRow (showLocalValue: bool) (security: Security) : XmlNode =
         let owned = Quantity.value security.Owned
 
         let rowClass =
@@ -38,10 +44,18 @@ module Account =
 
         tr [ _class rowClass ] [
             td [ _class "py-2 pr-4 font-mono" ] [ str (Isin.value security.Isin) ]
+            td [ _class "py-2 pr-4" ] [ str security.Name ]
             td [ _class "py-2 pr-4" ] [ str (string owned) ]
             td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.TotalCost) ]
             td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.TotalSold) ]
             td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.Dividends) ]
+            td [ _class "py-2 pr-4" ] [ str (Labels.amountText security.CurrentValue.InAccountCurrency) ]
+            if showLocalValue then
+                td [ _class "py-2 pr-4" ] [
+                    if hasLocalValue security then
+                        // In another currency than the rest of the row, so the code is shown.
+                        str (Labels.cashText security.CurrentValue.InSecurityCurrency)
+                ]
         ]
 
     /// The securities table, or the empty state when the account has traded none.
@@ -49,18 +63,24 @@ module Account =
         if List.isEmpty securities then
             [ p [ _class "text-gray-600" ] [ str "No securities yet." ] ]
         else
+            let showLocalValue = securities |> List.exists hasLocalValue
+
             [
                 table [ _class "w-full border-collapse text-left text-sm" ] [
                     thead [] [
                         tr [ _class "border-b border-gray-300 text-gray-700" ] [
                             th [ _class "py-2 pr-4 font-semibold" ] [ str "ISIN" ]
+                            th [ _class "py-2 pr-4 font-semibold" ] [ str "Name" ]
                             th [ _class "py-2 pr-4 font-semibold" ] [ str "Owned" ]
                             th [ _class "py-2 pr-4 font-semibold" ] [ str "Total cost" ]
                             th [ _class "py-2 pr-4 font-semibold" ] [ str "Total sold" ]
                             th [ _class "py-2 pr-4 font-semibold" ] [ str "Dividends" ]
+                            th [ _class "py-2 pr-4 font-semibold" ] [ str "Value" ]
+                            if showLocalValue then
+                                th [ _class "py-2 pr-4 font-semibold" ] [ str "Value (local)" ]
                         ]
                     ]
-                    tbody [] (securities |> List.map securityRow)
+                    tbody [] (securities |> List.map (securityRow showLocalValue))
                 ]
             ]
 

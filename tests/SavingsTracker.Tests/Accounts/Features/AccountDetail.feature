@@ -31,3 +31,34 @@ Feature: Account overview
   Scenario: The log of an account that was never created is a missing page
     When I open the transactions page for "Ghost Log Account"
     Then the response is 404
+
+  Scenario: An import that needs exchange rates says to refresh them
+    Given a web account named "No Rates Import"
+    And the security US0378331005 is quoted in USD
+    When I import the CSV into "No Rates Import"
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;10;10,00;-100,00;SEK;;US0378331005
+      """
+    Then the page reports "Refresh exchange rates before adding transactions in another currency."
+    And the web account "No Rates Import" has no transactions
+
+  Scenario: The account page names each position and shows what it is worth
+    Given a web account named "Valued Account"
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 50.00
+    When I open the account page for "Valued Account"
+    Then the row "IE00B77D4428" shows "IE00B77D4428 NAME" under "Name"
+    And the row "IE00B77D4428" shows "100.00" under "Value"
+    And the page does not report "Value (local)"
+
+  Scenario: A position in another currency also shows its local value
+    Given the web rates have been refreshed
+    And the security US0378331005 is quoted in USD
+    And a web account named "Foreign Holder"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 50.00
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-03 for cost 50.00
+    When I open the account page for "Foreign Holder"
+    Then the row "US0378331005" shows "1,059.91" under "Value"
+    And the row "US0378331005" shows "100.00 USD" under "Value (local)"
+    And the row "IE00B77D4428" shows "100.00" under "Value"
+    And the row "IE00B77D4428" shows "" under "Value (local)"
