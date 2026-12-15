@@ -1,0 +1,54 @@
+@startuml allocations-update
+title Allocations are kept up to date
+autonumber
+participant InMemoryBus
+participant "Overview.Allocations" as allocations
+participant Rates
+database SQLite
+
+== Transactions are written ==
+InMemoryBus -> allocations : TransactionsWritten
+allocations -> SQLite : Read the account's stored cash (al_*)
+allocations -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for an amount in another currency than SEK.
+allocations -> SQLite : Save the account's new cash and its worth in SEK (al_*)
+allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
+allocations -> SQLite : Read the price of each security traded (al_*)
+allocations -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for a security priced in another currency than SEK.
+allocations -> SQLite : Save each position's worth in SEK (al_*)
+note right
+  A security with no stored price is worth nothing. A missing exchange rate is
+  returned as an ExchangeRate error and the sender's unit of work is rolled back.
+end note
+
+== A current account's cash is set ==
+InMemoryBus -> allocations : CashUpdate
+allocations -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for an amount in another currency than SEK.
+allocations -> SQLite : Save the account's cash and its worth in SEK (al_*)
+note right: A missing exchange rate rolls back the sender's unit of work, so the cash is not saved.
+
+== A security's price changes ==
+InMemoryBus -> allocations : PriceUpdated
+allocations -> SQLite : Save the price, whether or not an account holds the security (al_*)
+allocations -> SQLite : Read the positions holding the security (al_*)
+allocations -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for a price in another currency than SEK.
+allocations -> SQLite : Save each position's worth in SEK (al_*)
+
+== A security is categorised ==
+InMemoryBus -> allocations : SecurityCategorised
+allocations -> SQLite : Save the category, whether or not an account holds the security (al_*)
+note right: No position is revalued: the category only decides which bucket a position falls into when the allocation is read.
+
+== Exchange rates are refreshed ==
+InMemoryBus -> allocations : ExchangeRatesRefreshed
+allocations -> SQLite : Read the cash and positions held in another currency than SEK (al_*)
+note right: The converter comes with the event, so Rates is not asked again.
+allocations -> SQLite : Save their worth in SEK (al_*)
+
+note over allocations
+  The allocation is read by Allocations.read; that read belongs to the page that shows it.
+end note
+@enduml

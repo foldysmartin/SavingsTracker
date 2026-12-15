@@ -123,6 +123,14 @@ module FeatureTests =
         member _.``Security categories scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type AllocationsFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Allocations.Features.Allocations.feature"
+
+        [<Theory; MemberData(nameof AllocationsFeature.Scenarios)>]
+        member _.``Allocations scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type SavingsCreationFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Savings.Features.SavingsCreation.feature"

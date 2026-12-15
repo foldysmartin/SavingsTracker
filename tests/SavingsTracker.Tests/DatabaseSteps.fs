@@ -54,12 +54,28 @@ module private Shared =
         bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
             Overview.updateRates database rates)
 
+        bus.subscribe<TransactionsWritten, SavingsTracker.Overview.AllocationError> (fun database written ->
+            SavingsTracker.Overview.Allocations.updateSavings database written)
+
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, SavingsTracker.Overview.AllocationError> (fun database update ->
+            SavingsTracker.Overview.Allocations.updateCurrent database update)
+
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, SavingsTracker.Overview.AllocationError> (fun database update ->
+            SavingsTracker.Overview.Allocations.updatePrice database update)
+
+        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, SavingsTracker.Overview.AllocationError> (fun database categorised ->
+            SavingsTracker.Overview.Allocations.updateCategory database categorised)
+
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, SavingsTracker.Overview.AllocationError> (fun database rates ->
+            SavingsTracker.Overview.Allocations.updateRates database rates)
+
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.Database.execute (SecuritiesModule.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Overview.Allocations.schemaScript, []) |> ignore
         work.commit ()
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 

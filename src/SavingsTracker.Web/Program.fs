@@ -12,6 +12,7 @@ open Giraffe
 open Giraffe.ViewEngine
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+open SavingsTracker.Overview
 open SavingsTracker.Securities
 open SavingsTracker.Rates
 open SavingsTracker.InMemoryBus
@@ -528,12 +529,26 @@ let private openDatabase (path: string) =
 
     bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates -> Overview.updateRates database rates)
 
+    bus.subscribe<TransactionsWritten, AllocationError> (fun database written ->
+        Allocations.updateSavings database written)
+
+    bus.subscribe<CashUpdate, AllocationError> (fun database update -> Allocations.updateCurrent database update)
+
+    bus.subscribe<PriceUpdated, AllocationError> (fun database update -> Allocations.updatePrice database update)
+
+    bus.subscribe<SecurityCategorised, AllocationError> (fun database categorised ->
+        Allocations.updateCategory database categorised)
+
+    bus.subscribe<ExchangeRatesRefreshed, AllocationError> (fun database rates ->
+        Allocations.updateRates database rates)
+
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore
     work.Database.execute (Overview.schemaScript, []) |> ignore
     work.Database.execute (Rates.schemaScript, []) |> ignore
     work.Database.execute (Securities.schemaScript, []) |> ignore
     work.Database.execute (Current.schemaScript, []) |> ignore
+    work.Database.execute (Allocations.schemaScript, []) |> ignore
     work.commit ()
 
     AppDatabase(connection, bus)

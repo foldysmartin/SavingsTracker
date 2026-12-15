@@ -5,6 +5,7 @@
     <Project Path="src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <Project Path="src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
     <Project Path="src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <Project Path="src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <Project Path="src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <Project Path="src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <Project Path="src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />

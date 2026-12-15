@@ -35,6 +35,7 @@
     <ProjectReference Include="../SavingsTracker.Shared/SavingsTracker.Shared.fsproj" />
     <ProjectReference Include="../SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <ProjectReference Include="../SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
+    <ProjectReference Include="../SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <ProjectReference Include="../SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
   </ItemGroup>
 

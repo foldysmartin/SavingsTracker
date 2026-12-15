@@ -43,14 +43,6 @@ documentation of behaviour that already exists. They never describe planned work
   goes in parentheses (`(se_*)`) only when it is the only way to say which data is meant.
 - A return arrow (`-->`) is drawn only when what comes back matters to the next step.
 
-| Module | Prefix |
-|---|---|
-| `Savings.Transactions` | `tx_*` |
-| `Accounts.Overview` | `ov_*` |
-| `Accounts.Current` | `ca_*` |
-| `Rates` | `er_*` |
-| `Securities` | `se_*` |
-
 ## What a flow diagram leaves to notes
 
 - The happy path is the diagram. A decision is drawn as `alt` only when the flow really takes two
@@ -92,3 +84,4 @@ One diagram per focus module, with its entry points as sections.
 | `overview-savings` | `Accounts.Overview` | `openDatabase` subscriptions, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
+| `allocations-update` | `Overview.Allocations` | `openDatabase` subscriptions, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates` |

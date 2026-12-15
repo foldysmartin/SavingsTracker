@@ -15,6 +15,7 @@
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Overview/ValuationSteps.fs" />
     <Compile Include="Securities/CategorySteps.fs" />
+    <Compile Include="Allocations/AllocationSteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
@@ -37,6 +38,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Securities/Features/Categories.feature">
       <LogicalName>SavingsTracker.Tests.Securities.Features.Categories.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Allocations/Features/Allocations.feature">
+      <LogicalName>SavingsTracker.Tests.Allocations.Features.Allocations.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
@@ -95,6 +99,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />

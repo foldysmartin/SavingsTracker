@@ -25,11 +25,15 @@ them is fixed:
 Shared ← Persistence ← Messaging ← Savings.Transactions
                      ← Messaging ← Accounts.Current
                      ← Messaging ← Rates
+                     ← Messaging ← Securities
                      ← Messaging ← Avanza.Import
                      ← Messaging ← InMemoryBus
-Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current
-Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Accounts.Overview,
-       Accounts.Current
+Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current,
+                    Securities, Rates
+Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
+                       Securities, Rates
+Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
+       Accounts.Overview, Accounts.Current, Overview.Allocations
 ```
 
 - `Messaging` is the bus contract and nothing else: `MessageBus`, `SendError`, `HandlerError`.
@@ -42,7 +46,12 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Accounts.Ove
   `InMemoryBus`. `Savings.Transactions` takes the curried `send`, so a handler failure surfaces
   as `TransactionError.BusFailed` and the import rolls its unit of work back.
 - `Accounts.Overview` references `Accounts.Current` to subscribe to `CurrentAccountCreated` and
-  `CashUpdate`; record types stay in the module that owns them rather than in `Shared`.
+  `CashUpdate`, and `Securities` and `Rates` to value positions; record types stay in the module
+  that owns them rather than in `Shared`.
+- `Overview.Allocations` is a second read model, over all accounts per security category in SEK,
+  with table prefix `al_`. It references the same modules as `Accounts.Overview`, does not
+  reference `Messaging`, and is independent of `Accounts.Overview`: it keeps its own quantities,
+  prices, categories and cash, and never reads `ov_` tables. It reads and writes only `al_`.
 - `Accounts.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
   updates through `Database`, returning its own error type; the composition root adapts that
   to a handler result.
@@ -62,8 +71,9 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Accounts.Ove
 - The public surface of each concern is its `.fsi` file, and its data boundary is its table
   prefix; both are readable without reading the implementations.
 - Wiring lives at the edges: the web app opens one connection string, runs the schema scripts
-  in a unit of work, subscribes the overview update once at startup, and hands the bus and the
-  connection to the import. Tests do the same against one shared temp-file database.
+  in a unit of work, subscribes the overview and allocation updates once at startup, and hands
+  the bus and the connection to the import. Tests do the same against one shared temp-file
+  database.
 - A concern that genuinely needs another module's tables will surface as an architecture-test
   failure, which is the point: the shortcut is visible, not silent.
 - Swapping the bus is a change at the composition root only; the domain modules keep taking
