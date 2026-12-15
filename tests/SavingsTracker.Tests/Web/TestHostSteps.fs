@@ -13,6 +13,7 @@ open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.TestHost
 open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Logging
 open TickSpec
 open WireMock.Server
 open WireMock.RequestBuilders
@@ -82,15 +83,51 @@ module private Feed =
   </Cube>
 </gesmes:Envelope>"""
 
+/// One entry the application logged: its level, its message and the exception it carried, if any.
+type LogEntry =
+    {
+        Level: LogLevel
+        Message: string
+        Error: exn option
+    }
+
+/// Writes every entry it receives into a shared queue.
+type private CapturingLogger(entries: Collections.Concurrent.ConcurrentQueue<LogEntry>) =
+    interface ILogger with
+        member _.BeginScope<'state when 'state: not null>(_: 'state) : IDisposable | null = null
+
+        member _.IsEnabled(_: LogLevel) = true
+
+        member _.Log<'state>(level: LogLevel, _: EventId, state: 'state, error: exn | null, formatter: Func<'state, exn | null, string>) =
+            entries.Enqueue { Level = level; Message = formatter.Invoke(state, error); Error = Option.ofObj error }
+
+/// Keeps what the application logs, so a scenario can check that a failure was reported.
+type private CapturingLoggerProvider() =
+    let entries = Collections.Concurrent.ConcurrentQueue<LogEntry>()
+
+    member _.Entries = List.ofSeq entries
+
+    interface ILoggerProvider with
+        member _.CreateLogger(_: string) = CapturingLogger entries :> ILogger
+
+        member _.Dispose() = ()
+
 /// The system clock moved ahead by the days a scenario has let pass.
 type private ShiftedClock() =
     inherit TimeProvider()
 
     let mutable days = 0
+    let mutable broken = false
 
     member _.Advance(count: int) = days <- days + count
 
+    /// Makes every later read of the time throw.
+    member _.Break() = broken <- true
+
     override _.GetUtcNow() =
+        if broken then
+            failwith "The clock failed."
+
         TimeProvider.System.GetUtcNow().AddDays(float days)
 
 /// Builds the web application in process over a database of its own, so a scenario's writes and
@@ -146,8 +183,12 @@ type WebFixture() =
     /// The clock the app reads, which a scenario can move ahead.
     let clock = ShiftedClock()
 
+    let logs = new CapturingLoggerProvider()
+
     let application =
         let builder = WebApplication.CreateBuilder()
+
+        builder.Logging.AddProvider logs |> ignore
 
         let settings = Collections.Generic.Dictionary<string, string>()
 
@@ -186,6 +227,9 @@ type WebFixture() =
 
     member _.Bus = bus
 
+    /// What the application has logged so far.
+    member _.Logged = logs.Entries
+
     /// The number of requests the rate-feed stub has received, so a scenario can prove a refresh
     /// did not reach the network.
     member _.StubRequestCount = stub.LogEntries.Count
@@ -195,6 +239,15 @@ type WebFixture() =
         stub.ResetMappings()
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(500))
         |> ignore
+
+    /// Replaces the stub's response with a body no rate can be read from.
+    member _.StubGarbage() =
+        stub.ResetMappings()
+        stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody("not a feed"))
+        |> ignore
+
+    /// Makes the app's clock throw whenever it is read.
+    member _.BreakClock() = clock.Break()
 
     /// Moves the app's clock ahead.
     member _.AdvanceDays(count: int) = clock.Advance count
@@ -355,6 +408,42 @@ type TestHostSteps() =
     [<When("I create a current account named \"([^\"]+)\"")>]
     member this.WhenICreateACurrentAccount(name: string) = this.CreateAccountAt("/current", name, "SEK")
 
+    [<When("I create a savings account in the currency \"([^\"]+)\" named \"([^\"]+)\"")>]
+    member this.WhenICreateASavingsAccountIn(currency: string, name: string) =
+        this.CreateAccountAt("/savings", name, currency)
+
+    [<When("I create a current account in the currency \"([^\"]+)\" named \"([^\"]+)\"")>]
+    member this.WhenICreateACurrentAccountIn(currency: string, name: string) =
+        this.CreateAccountAt("/current", name, currency)
+
+    [<Given("a subscriber of created savings accounts fails")>]
+    member _.GivenASubscriberOfSavingsAccountsFails() =
+        web.Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+
+    [<Given("a subscriber of created savings accounts throws")>]
+    member _.GivenASubscriberOfSavingsAccountsThrows() =
+        web.Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+
+    [<Given("a subscriber of created current accounts fails")>]
+    member _.GivenASubscriberOfCurrentAccountsFails() =
+        web.Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+
+    [<Given("a subscriber of created current accounts throws")>]
+    member _.GivenASubscriberOfCurrentAccountsThrows() =
+        web.Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+
+    [<Then("the accounts list has no account named \"([^\"]+)\"")>]
+    member _.ThenTheAccountsListHasNoAccount(name: string) =
+        let accounts = Overview.list (Connection.readDatabase web.Connection)
+
+        let named =
+            accounts
+            |> List.exists (function
+                | Account.Current current -> current.AccountId = accountOf name
+                | Account.Savings savings -> savings.AccountId = accountOf name)
+
+        Assert.False(named, sprintf "The account %s exists." name)
+
     [<Given("a current account named \"([^\"]+)\"")>]
     member this.GivenACurrentAccountNamed(name: string) =
         accountId <- accountOf name
@@ -369,6 +458,23 @@ type TestHostSteps() =
         let status, html = (web.PostForm(sprintf "/accounts/%s/cash" slug, fields)).Result
         web.LastStatus <- status
         web.LastPage <- html
+
+    [<When("I set the cash of \"([^\"]+)\" to the text \"([^\"]*)\"")>]
+    member _.WhenISetTheCashToText(name: string, amount: string) =
+        let slug = Uri.EscapeDataString name
+        let _, page = (web.Get "/").Result
+        let fields = [ "__RequestVerificationToken", web.TokenOf page; "amount", amount ]
+        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" slug, fields)).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    [<Given("a subscriber of cash updates fails")>]
+    member _.GivenASubscriberOfCashUpdatesFails() =
+        web.Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> Error "The subscriber failed.")
+
+    [<Given("a subscriber of cash updates throws")>]
+    member _.GivenASubscriberOfCashUpdatesThrows() =
+        web.Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> failwith "The subscriber threw.")
 
     [<Given("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
     member this.GivenISetTheCashOf(name: string, amount: string) = this.WhenISetTheCashOf(name, amount)
@@ -397,6 +503,30 @@ type TestHostSteps() =
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
         let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
         web.LastStatus <- postStatus
+
+    [<When("I post no file to \"([^\"]+)\"")>]
+    member this.WhenIPostNoFileTo(name: string) =
+        accountId <- accountOf name
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let _, page = (web.Get "/").Result
+        let status, html = (web.PostForm(sprintf "/accounts/%s/import" slug, [ "__RequestVerificationToken", web.TokenOf page ])).Result
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    [<Given("a subscriber of written transactions throws once")>]
+    member _.GivenASubscriberOfWrittenTransactionsThrowsOnce() =
+        let thrown = ref false
+
+        web.Bus.subscribe<TransactionsWritten, string> (fun _ _ ->
+            if thrown.Value then
+                Ok()
+            else
+                thrown.Value <- true
+                failwith "The subscriber threw.")
+
+    [<Given("a subscriber of written transactions fails")>]
+    member _.GivenASubscriberOfWrittenTransactionsFails() =
+        web.Bus.subscribe<TransactionsWritten, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<When("I add a transaction to the uncreated account \"([^\"]+)\"")>]
     member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
@@ -522,7 +652,7 @@ type TestHostSteps() =
         let token = web.TokenOf web.LastPage
         let path = sprintf "/accounts/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
         let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
-        Assert.Equal(200, status)
+        web.LastStatus <- status
         web.LastPage <- html
 
     [<Then("the page reports \"([^\"]+)\"")>]
@@ -579,7 +709,7 @@ type TestHostSteps() =
         web.LastPage <- page
         let token = web.TokenOf page
         let postStatus, html = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
-        Assert.Equal(200, postStatus)
+        web.LastStatus <- postStatus
         web.LastPage <- html
 
     [<When("I import the CSV into \"([^\"]+)\"")>]
@@ -640,13 +770,23 @@ type TestHostSteps() =
         let complete = known |> List.map (fun key -> key, valueOf key)
 
         let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
-        Assert.Equal(200, postStatus)
+        web.LastStatus <- postStatus
         web.LastPage <- html
         html
 
     [<When("I add a transaction to \"([^\"]+)\"")>]
     member this.WhenIAddATransactionTo(name: string, table: TickSpec.Table) =
         this.PostTransactionInto(name, table) |> ignore
+
+    [<When("I post a manual transaction without its fields to \"([^\"]+)\"")>]
+    member this.WhenIPostWithoutFields(name: string) =
+        accountId <- accountOf name
+        ensureAccount ()
+        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let status, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, [ "__RequestVerificationToken", web.TokenOf page ])).Result
+        web.LastStatus <- status
+        web.LastPage <- html
 
     [<When("I post an invalid manual transaction to \"([^\"]+)\"")>]
     member this.WhenIPostAnInvalidManualTransactionTo(name: string, table: TickSpec.Table) =
@@ -785,6 +925,30 @@ type TestHostSteps() =
     [<Given("the rate feed fails")>]
     member _.GivenTheRateFeedFails() = web.StubFailure()
 
+    [<Given("the rate feed answers with something that is not a feed")>]
+    member _.GivenTheRateFeedAnswersGarbage() = web.StubGarbage()
+
+    [<Given("a subscriber of refreshed exchange rates fails")>]
+    member _.GivenASubscriberOfRatesFails() =
+        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ -> Error "The subscriber failed.")
+
+    [<Given("a subscriber of refreshed exchange rates throws once")>]
+    member _.GivenASubscriberOfRatesThrowsOnce() =
+        let thrown = ref false
+
+        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ ->
+            if thrown.Value then
+                Ok()
+            else
+                thrown.Value <- true
+                failwith "The subscriber threw.")
+
+    [<Given("a subscriber of refreshed exchange rates ends the unit of work early")>]
+    member _.GivenASubscriberOfRatesEndsTheUnitOfWorkEarly() =
+        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun database _ ->
+            database.execute ("ROLLBACK", []) |> ignore
+            Ok())
+
     [<Given("the security (\\S+) cannot be found")>]
     member _.GivenTheSecurityCannotBeFound(isin: string) = web.Securities.CannotFind isin
 
@@ -826,7 +990,7 @@ type TestHostSteps() =
         let _, page = (web.Get "/rates").Result
         let token = web.TokenOf page
         let status, html = (web.PostForm("/rates/refresh", [ "__RequestVerificationToken", token ])).Result
-        Assert.Equal(200, status)
+        web.LastStatus <- status
         web.LastPage <- html
 
     [<When("I refresh the rates")>]
@@ -848,12 +1012,26 @@ type TestHostSteps() =
     [<Given("a day has passed")>]
     member _.GivenADayHasPassed() = web.AdvanceDays 1
 
+    [<Given("the clock fails")>]
+    member _.GivenTheClockFails() = web.BreakClock()
+
+    [<Given("a subscriber of price updates throws once")>]
+    member _.GivenASubscriberOfPriceUpdatesThrowsOnce() =
+        let thrown = ref false
+
+        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ ->
+            if thrown.Value then
+                Ok()
+            else
+                thrown.Value <- true
+                failwith "The subscriber threw.")
+
     [<When("I refresh the prices")>]
     member _.WhenIRefreshThePrices() =
         let _, page = (web.Get "/").Result
         let token = web.TokenOf page
         let status, html = (web.PostForm("/prices/refresh", [ "__RequestVerificationToken", token ])).Result
-        Assert.Equal(200, status)
+        web.LastStatus <- status
         web.LastPage <- html
 
     [<When("I post a price refresh without a token")>]
@@ -953,6 +1131,23 @@ type TestHostSteps() =
     member _.GivenASubscriberOfSecurityCategoriesThrows() =
         web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ ->
             failwith "The subscriber threw.")
+
+    /// Ends the unit of work the handler holds, as a failing disk would, so its own commit throws.
+    [<Given("a subscriber of security categories ends the unit of work early")>]
+    member _.GivenASubscriberEndsTheUnitOfWorkEarly() =
+        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun database _ ->
+            database.execute ("ROLLBACK", []) |> ignore
+            Ok())
+
+    [<Then("the application logged the error \"([^\"]+)\"")>]
+    member _.ThenTheApplicationLoggedTheError(text: string) =
+        let found =
+            web.Logged
+            |> List.exists (fun entry ->
+                entry.Level = LogLevel.Error
+                && (entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
+
+        Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Logged)
 
     [<When("I open the securities page")>]
     member _.WhenIOpenTheSecuritiesPage() =

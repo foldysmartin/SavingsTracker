@@ -32,6 +32,10 @@ let private notFound: HttpHandler =
         ctx.Response.StatusCode <- 404
         System.Threading.Tasks.Task.FromResult(Some ctx)
 
+/// The logger a handler reports its failures to.
+let private loggerOf (ctx: Microsoft.AspNetCore.Http.HttpContext) : ILogger =
+    ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger "SavingsTracker.Web"
+
 /// Whether the account has ever been created, which every write path requires.
 let private accountExists (database: AppDatabase) (accountId: AccountId) =
     Overview.list (Connection.readDatabase database.Connection)
@@ -70,13 +74,24 @@ let importHandler: string -> HttpHandler =
 
                 let! form = ctx.Request.ReadFormAsync()
 
-                let outcome =
+                let failure, outcome =
                     match Api.Import.readFile form with
-                    | Error errors -> Error errors
+                    | Error errors -> Some InvalidInput, Error errors
                     | Ok text ->
                         let sources = ctx.GetService<SecuritySources>()
-                        SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
 
+                        let parsed =
+                            try
+                                SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
+                            with error ->
+                                (loggerOf ctx).LogError(error, "Importing into {Account} failed.", AccountId.value target)
+                                Error [ SavingsTracker.Avanza.Import.ImportError.Storage "The import could not be saved." ]
+
+                        match parsed with
+                        | Ok inserted -> None, Ok inserted
+                        | Error errors -> Some(Api.Import.failureOf errors), Error errors
+
+                failure |> Option.iter (fun failure -> ctx.Response.StatusCode <- FailureClass.status failure)
                 return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) [] None) next ctx
         }
 
@@ -111,49 +126,44 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                 | true, values when values.Count > 0 -> string values.[0]
                 | _ -> ""
 
-            let listed (error: string option) =
+            let listed (failure: FailureClass) (error: string) =
+                ctx.Response.StatusCode <- FailureClass.status failure
                 let accounts = Overview.list (Connection.readDatabase database.Connection)
-                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None error) next ctx
+                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None (Some error)) next ctx
 
             match AccountId.parse (text "name") with
-            | Error reason -> return! listed (Some reason)
+            | Error reason -> return! listed InvalidInput reason
             | Ok accountId ->
                 match Currency.parse (text "currency") with
-                | Error reason -> return! listed (Some reason)
+                | Error reason -> return! listed InvalidInput reason
                 | Ok currency ->
-                    let work = database.Connection.beginTransaction ()
-
-                    let send message = database.Bus.send work.Database message
-
                     let outcome =
-                        match kind with
-                        | SavingsAccount ->
-                            match Transactions.create send work.Database accountId currency with
-                            | Ok() -> Ok()
-                            | Error(SavingsTracker.Savings.CreateError.AlreadyExists _) -> Error "exists"
-                            | Error(SavingsTracker.Savings.CreateError.BusFailed _) -> Error "failed"
-                        | CurrentAccountKind ->
-                            match Current.create send work.Database accountId currency with
-                            | Ok() -> Ok()
-                            | Error(SavingsTracker.Accounts.CreateError.AlreadyExists _) -> Error "exists"
-                            | Error(SavingsTracker.Accounts.CreateError.BusFailed _) -> Error "failed"
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountId.value accountId)) database.Connection (fun work ->
+                            let send message = database.Bus.send work.Database message
+
+                            match kind with
+                            | SavingsAccount ->
+                                match Transactions.create send work.Database accountId currency with
+                                | Ok() -> Ok()
+                                | Error(SavingsTracker.Savings.CreateError.AlreadyExists _) -> Error Conflict
+                                | Error(SavingsTracker.Savings.CreateError.BusFailed _) -> Error Failed
+                            | CurrentAccountKind ->
+                                match Current.create send work.Database accountId currency with
+                                | Ok() -> Ok()
+                                | Error(SavingsTracker.Accounts.CreateError.AlreadyExists _) -> Error Conflict
+                                | Error(SavingsTracker.Accounts.CreateError.BusFailed _) -> Error Failed)
 
                     match outcome with
-                    | Ok() ->
-                        work.commit ()
-                        let target = accountId
+                    | Committed() ->
                         let overview =
-                            Overview.read (Connection.readDatabase database.Connection) target
+                            Overview.read (Connection.readDatabase database.Connection) accountId
                             |> Option.defaultWith (fun () -> invalidOp "A created account must be readable.")
 
-                        let entryForm = Api.ManualEntry.form target (csrfToken ctx) [] None
+                        let entryForm = Api.ManualEntry.form accountId (csrfToken ctx) [] None
                         return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
-                    | Error "exists" ->
-                        work.rollback ()
-                        return! listed (Some "An account with that name already exists.")
-                    | Error _ ->
-                        work.rollback ()
-                        return! listed (Some "The account could not be created.")
+                    | Refused Conflict -> return! listed Conflict "An account with that name already exists."
+                    | Refused failure -> return! listed failure "The account could not be created."
+                    | Threw -> return! listed Failed "The account could not be created."
         }
 
 /// Renders the accounts list, with an optional banner above it.
@@ -180,13 +190,48 @@ let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (
     let today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime)
     Securities.refreshPrices sources database.Bus database.Connection today held
 
-/// Refreshes the held securities' prices and re-renders the accounts list with the outcome.
+/// The failure class of a price refresh, or none when every security was refreshed or had nothing
+/// due. A new price that cannot be converted for want of an exchange rate is a conflict with the
+/// stored rates; any other failure, and a run the quote service throttled, is a failed refresh.
+let private refreshFailureClass (report: RefreshReport) : FailureClass option =
+    let classOf (error: SecurityError) : FailureClass =
+        match error with
+        | SecurityError.BusFailed(_, SavingsTracker.Messaging.HandlerError reported) ->
+            match reported with
+            | :? OverviewError as overview ->
+                match overview with
+                | OverviewError.ExchangeRate _ -> Conflict
+                | _ -> Failed
+            | _ -> Failed
+        | _ -> Failed
+
+    let unattempted = if List.isEmpty report.NotAttempted then [] else [ Failed ]
+    let failures = (report.Failed |> List.map classOf) @ unattempted
+
+    if List.isEmpty failures then None else Some(FailureClass.worst failures)
+
+/// Refreshes the held securities' prices and re-renders the accounts list with the outcome. Each
+/// security commits in a unit of work of its own, so a failure never loses what was refreshed.
 let pricesRefreshHandler: HttpHandler =
     fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         let database = ctx.GetService<AppDatabase>()
 
-        let report = refreshHeldPrices (ctx.GetService<SecuritySources>()) (ctx.GetService<TimeProvider>()) database
-        htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
+        let outcome =
+            try
+                Ok(refreshHeldPrices (ctx.GetService<SecuritySources>()) (ctx.GetService<TimeProvider>()) database)
+            with error ->
+                (loggerOf ctx).LogError(error, "Refreshing the security prices failed.")
+                Error()
+
+        match outcome with
+        | Ok report ->
+            refreshFailureClass report
+            |> Option.iter (fun failure -> ctx.Response.StatusCode <- FailureClass.status failure)
+
+            htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
+        | Error() ->
+            ctx.Response.StatusCode <- FailureClass.status Failed
+            htmlView (renderAccounts ctx (Some(Views.Banner.failure "The prices could not be refreshed."))) next ctx
 
 /// Renders the rates page from the stored snapshot, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
@@ -218,23 +263,20 @@ let ratesRefreshHandler: HttpHandler =
             url |> Option.ofObj |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
         let today = DateOnly.FromDateTime DateTime.Today
-        let work = database.Connection.beginTransaction ()
 
         let outcome =
-            try
-                Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database
-            with error ->
-                Error(StorageFailed error.Message)
+            UnitOfWorkGuard.run (loggerOf ctx) "Refreshing the exchange rates" database.Connection (fun work ->
+                Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database)
 
         let banner =
             match outcome with
-            | Ok rates ->
-                work.commit ()
-
-                if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
-            | Error _ ->
-                work.rollback ()
-                refreshFailure outcome
+            | Committed rates -> if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
+            | Refused error ->
+                ctx.Response.StatusCode <- FailureClass.status Failed
+                refreshFailure (Error error)
+            | Threw ->
+                ctx.Response.StatusCode <- FailureClass.status Failed
+                Some(Views.Rates.refreshFailed "The rates could not be stored.")
 
         htmlView (renderRates ctx banner) next ctx
 
@@ -274,32 +316,22 @@ let categoryHandler (rawIsin: string) : HttpHandler =
                 let reason = if posted = "" then "Choose a category." else sprintf "%s is not a category." posted
                 return! page 400 (Views.Banner.failure reason)
             | Ok isin, Some category ->
-                let work = database.Connection.beginTransaction ()
-
                 let outcome =
-                    try
-                        match Securities.categorise (fun message -> database.Bus.send work.Database message) work.Database isin category with
-                        | Ok() ->
-                            work.commit ()
-                            Ok()
-                        | Error error ->
-                            work.rollback ()
-                            Error(Some error)
-                    with _ ->
-                        work.rollback ()
-                        Error None
+                    UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Saving the category of %s" (Isin.value isin)) database.Connection (fun work ->
+                        Securities.categorise (fun message -> database.Bus.send work.Database message) work.Database isin category)
 
                 match outcome with
-                | Ok() ->
+                | Committed() ->
                     let name =
                         Securities.read (Connection.readDatabase database.Connection) isin
                         |> Option.map (fun security -> security.Name)
                         |> Option.defaultValue (Isin.value isin)
 
                     return! page 200 (Views.Banner.success (sprintf "Saved %s: %s" name (Views.Securities.categoryLabel category)))
-                | Error(Some(CategoryError.UnknownSecurity _)) ->
+                | Refused(CategoryError.UnknownSecurity _) ->
                     return! page 404 (Views.Banner.failure (sprintf "Unknown security %s" (Isin.value isin)))
-                | Error _ ->
+                | Refused _
+                | Threw ->
                     return! page 500 (Views.Banner.failure (sprintf "The category of %s could not be saved." (Isin.value isin)))
         }
 
@@ -322,21 +354,25 @@ let manualEntryHandler (rawName: string) : HttpHandler =
                     return! notFound next ctx
                 else
 
+                let invalid (banner: XmlNode option) (fieldErrors: (string * string) list) (posted: Api.TransactionForm option) =
+                    ctx.Response.StatusCode <- FailureClass.status InvalidInput
+                    htmlView (renderPage ctx target banner fieldErrors posted) next ctx
+
                 match! ctx.TryBindFormAsync<Api.TransactionForm>() with
-                | Error reason ->
-                    return! htmlView (renderPage ctx target (Some(Views.Banner.success reason)) [ "kind", reason ] None) next ctx
+                | Error reason -> return! invalid (Some(Views.Banner.failure reason)) [ "kind", reason ] None
                 | Ok posted ->
                     match Api.TransactionForm.toTransaction posted with
-                    | Error fieldErrors ->
-                        return! htmlView (renderPage ctx target None fieldErrors (Some posted)) next ctx
+                    | Error fieldErrors -> return! invalid None fieldErrors (Some posted)
                     | Ok transaction ->
                         let sources = ctx.GetService<SecuritySources>()
 
-                        match Api.ManualEntry.store sources database target transaction with
+                        match Api.ManualEntry.store (loggerOf ctx) sources database target transaction with
                         | Ok _ ->
                             return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) [] None) next ctx
-                        | Error message ->
-                            return! htmlView (renderPage ctx target (Some(Views.Banner.success message)) [] (Some posted)) next ctx
+                        | Error(UnknownTarget, _) -> return! notFound next ctx
+                        | Error(failure, message) ->
+                            ctx.Response.StatusCode <- FailureClass.status failure
+                            return! htmlView (renderPage ctx target (Some(Views.Banner.failure message)) [] (Some posted)) next ctx
         }
 
 /// Shows an account's transaction log. The log route is matched before the account route,
@@ -377,25 +413,22 @@ let cashHandler (rawName: string) : HttpHandler =
                     | true, values when values.Count > 0 -> string values.[0]
                     | _ -> ""
 
-                match Decimal.TryParse(posted, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture) with
-                | false, _ ->
-                    return! htmlView (renderPage ctx target (Some(Views.Banner.success "Enter an amount.")) [ "amount", "Enter an amount." ] None) next ctx
-                | true, amount ->
-                    let work = database.Connection.beginTransaction ()
+                let failed (failure: FailureClass) (message: string) (fieldErrors: (string * string) list) =
+                    ctx.Response.StatusCode <- FailureClass.status failure
+                    htmlView (renderPage ctx target (Some(Views.Banner.failure message)) fieldErrors None) next ctx
 
+                match Decimal.TryParse(posted, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture) with
+                | false, _ -> return! failed InvalidInput "Enter an amount." [ "amount", "Enter an amount." ]
+                | true, amount ->
                     let outcome =
-                        Current.updateCashAccount (fun message -> database.Bus.send work.Database message) work.Database target amount
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountId.value target)) database.Connection (fun work ->
+                            Current.updateCashAccount (fun message -> database.Bus.send work.Database message) work.Database target amount)
 
                     match outcome with
-                    | Ok() ->
-                        work.commit ()
-                        return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
-                    | Error(CashError.UnknownAccount _) ->
-                        work.rollback ()
-                        return! notFound next ctx
-                    | Error(CashError.BusFailed _) ->
-                        work.rollback ()
-                        return! htmlView (renderPage ctx target (Some(Views.Banner.success "The transaction could not be saved.")) [] None) next ctx
+                    | Committed() -> return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
+                    | Refused(CashError.UnknownAccount _) -> return! notFound next ctx
+                    | Refused(CashError.BusFailed _)
+                    | Threw -> return! failed Failed "The cash could not be saved." []
         }
 
 /// The route that imports an export into one account.

@@ -40,7 +40,8 @@ Feature: Account overview
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
       2025-07-15;Köp;10;10,00;-100,00;SEK;;US0378331005
       """
-    Then the page reports "Refresh exchange rates before adding transactions in another currency."
+    Then the response status is 409
+    And the page reports "Refresh exchange rates before adding transactions in another currency."
     And the web account "No Rates Import" has no transactions
 
   Scenario: The account page names each position and shows what it is worth

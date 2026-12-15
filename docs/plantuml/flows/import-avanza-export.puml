@@ -10,8 +10,8 @@ participant "Accounts.Overview" as overview
 
 handler -> imp : Send the uploaded export (POST /accounts/{name}/import)
 note right of imp
-  CSV parse and merge errors (ParseFailed, Merge.rows disagreements)
-  never reach the database: the handler renders the error list with line numbers.
+  CSV parse and merge errors (ParseFailed, Merge.rows disagreements) and a missing file
+  never reach the database: the handler renders the error list with line numbers (400).
 end note
 imp -> Securities : Resolve each distinct ISIN (resolveMany)
 note right: How a security is resolved: see get-security.
@@ -25,9 +25,10 @@ alt duplicates found
 end
 handler -> overview : Read the account overview
 note over handler
-  Stored failures reported on the page:
-  Oversell · VersionConflict · CurrencyMismatch · duplicates after one retry.
-  A position in another currency than the account with no stored exchange rate rolls the
-  transactions back: "Refresh exchange rates before adding transactions in another currency."
+  Stored failures reported on the page with a status: Oversell · VersionConflict ·
+  CurrencyMismatch · duplicates after one retry · a position in another currency than the account
+  with no stored exchange rate, "Refresh exchange rates before adding transactions in another
+  currency." (409). A security the services do not know (400). A security service that failed,
+  a failing or throwing subscriber, rolled back (500).
 end note
 @enduml

@@ -4,6 +4,7 @@ open System
 open Giraffe
 open Giraffe.ViewEngine
 open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.Logging
 open SavingsTracker.Securities
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
@@ -155,65 +156,85 @@ module ManualEntry =
             ]
         ]
 
+    /// The failure class and banner text of a security that could not be resolved. A security the
+    /// listing service does not know, or quotes in an unsupported currency, is input the person
+    /// can correct; a service that failed is not.
+    let private unresolved (isin: Isin) (error: SecurityError) : FailureClass * string =
+        let text = Views.SecurityText.unresolvedLine isin error
+
+        match error with
+        | SecurityError.NotFound _
+        | SecurityError.UnsupportedCurrency _ -> InvalidInput, text
+        | SecurityError.BusFailed(_, HandlerError(:? OverviewError as overview)) ->
+            match overview with
+            | OverviewError.ExchangeRate _ -> Conflict, text
+            | _ -> Failed, text
+        | _ -> Failed, text
+
     /// Stores the security a buy, sell or dividend names before anything is written, fetching it
     /// when it is new. Cash-only transactions name none.
-    let private resolveSecurity (sources: SecuritySources) (database: AppDatabase) (transaction: Transaction) : Result<unit, string> =
+    let private resolveSecurity (sources: SecuritySources) (database: AppDatabase) (transaction: Transaction) : Result<unit, FailureClass * string> =
         match transaction with
         | Buy(isin, _, _, _, _, _)
         | Sell(isin, _, _, _, _, _)
         | Dividend(isin, _, _, _, _, _) ->
             match Securities.resolve sources database.Bus database.Connection isin with
             | Ok _ -> Ok()
-            | Error error -> Error(Views.SecurityText.unresolvedLine isin error)
+            | Error error -> Error(unresolved isin error)
         | Deposit _
         | LendingInterest _
         | InterestPayment _
         | CapitalGainsTax _ -> Ok()
 
-    /// Applies the transaction in one unit of work and reports what happened.
-    let private apply (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
-        let work = database.Connection.beginTransaction ()
-
-        match Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database accountId [ transaction ] with
-        | Ok written ->
-            work.commit ()
-            Ok written
-        | Error(TransactionError.UnknownAccount _) ->
-            work.rollback ()
-            Error "The account has not been created."
-        | Error(TransactionError.Duplicates _) ->
-            work.rollback ()
-            Error Views.Labels.duplicateMessage
-        | Error(TransactionError.VersionConflict _) ->
-            work.rollback ()
-            Error "The account changed while saving; try again."
-        | Error(TransactionError.CurrencyMismatch _) ->
-            work.rollback ()
-            Error "This account holds a different currency."
-        | Error(TransactionError.Oversell(isin, owned, shortfall)) ->
-            work.rollback ()
-            Error(sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned))
-        | Error(TransactionError.UnknownSecurity isin) ->
-            work.rollback ()
-            Error(sprintf "The security %s is not known." (Isin.value isin))
-        | Error(TransactionError.BusFailed(_, HandlerError boxed)) ->
-            work.rollback ()
-
+    /// The failure class and banner text of a transaction the account refused.
+    let private refused (error: TransactionError) : FailureClass * string =
+        match error with
+        | TransactionError.UnknownAccount _ -> UnknownTarget, "The account has not been created."
+        | TransactionError.Duplicates _ -> Conflict, Views.Labels.duplicateMessage
+        | TransactionError.VersionConflict _ -> Conflict, "The account changed while saving; try again."
+        | TransactionError.CurrencyMismatch _ -> Conflict, "This account holds a different currency."
+        | TransactionError.Oversell(isin, owned, shortfall) ->
+            Conflict,
+            sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned)
+        | TransactionError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
+        | TransactionError.BusFailed(_, HandlerError boxed) ->
             // The overview reports its own error through the bus, so the currency refusal it raises
             // surfaces here rather than as a generic storage failure.
             match boxed with
             | :? OverviewError as overviewError ->
                 match overviewError with
-                | OverviewError.CurrencyMismatch _ -> Error "This account holds a different currency."
-                | OverviewError.UnknownSecurity isin ->
-                    Error(sprintf "The security %s is not known." (Isin.value isin))
-                | OverviewError.ExchangeRate _ -> Error Views.Labels.exchangeRateMessage
-            | _ -> Error "The transaction could not be saved."
+                | OverviewError.CurrencyMismatch _ -> Conflict, "This account holds a different currency."
+                | OverviewError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
+                | OverviewError.ExchangeRate _ -> Conflict, Views.Labels.exchangeRateMessage
+            | _ -> Failed, "The transaction could not be saved."
+
+    /// Applies the transaction in one unit of work and reports what happened.
+    let private apply (logger: ILogger) (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, FailureClass * string> =
+        let outcome =
+            UnitOfWorkGuard.run logger "Saving the transaction" database.Connection (fun work ->
+                Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database accountId [ transaction ]
+                |> Result.mapError refused)
+
+        match outcome with
+        | Committed written -> Ok written
+        | Refused failure -> Error failure
+        | Threw -> Error(Failed, "The transaction could not be saved.")
 
     /// Resolves the transaction's security, then stores the transaction in its own unit of work and
-    /// reports what happened. A security that cannot be resolved writes nothing.
-    let store (sources: SecuritySources) (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, string> =
-        // Resolved first: the security commits in a unit of work of its own, which could not start
-        // while the transaction's unit of work holds the write lock.
-        resolveSecurity sources database transaction
-        |> Result.bind (fun () -> apply database accountId transaction)
+    /// reports what happened, with the class of any failure. A security that cannot be resolved
+    /// writes nothing.
+    let store
+        (logger: ILogger)
+        (sources: SecuritySources)
+        (database: AppDatabase)
+        (accountId: AccountId)
+        (transaction: Transaction)
+        : Result<int, FailureClass * string> =
+        try
+            // Resolved first: the security commits in a unit of work of its own, which could not start
+            // while the transaction's unit of work holds the write lock.
+            resolveSecurity sources database transaction
+            |> Result.bind (fun () -> apply logger database accountId transaction)
+        with error ->
+            logger.LogError(error, "Storing a transaction for {Account} failed.", AccountId.value accountId)
+            Error(Failed, "The transaction could not be saved.")

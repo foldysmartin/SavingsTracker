@@ -6,14 +6,16 @@ Feature: Manual transaction entry
     When I add a transaction to "Manual Deposit Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 750.50 |
-    Then the page reports "Transaction added."
+    Then the response status is 200
+    And the page reports "Transaction added."
     And the web account "Manual Deposit Account" has cash 750.50
 
   Scenario: An invalid ISIN is a field error and stores nothing
     When I add a transaction to "Manual Invalid Isin Account"
       | kind | isin      | date       | quantity | price | amount |
       | Buy  | IE00B77D4 | 2025-09-01 | 5        | 10.00 | 50.00  |
-    Then the page reports "ISIN must be 12 characters"
+    Then the response status is 400
+    And the page reports "ISIN must be 12 characters"
     And the web account "Manual Invalid Isin Account" has cash 0.00
 
   Scenario: A deposit is stored through the form
@@ -89,7 +91,8 @@ Feature: Manual transaction entry
     And I add a transaction to "Manual Duplicate Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
-    Then the page reports "This transaction already exists."
+    Then the response status is 409
+    And the page reports "This transaction already exists."
     When I open the transactions page for "Manual Duplicate Account"
     Then the page reports "Version 2"
 
@@ -100,7 +103,8 @@ Feature: Manual transaction entry
     And I add a transaction to "Manual Currency Account"
       | kind    | date       | amount | currency |
       | Deposit | 2025-09-02 | 100.00 | USD      |
-    Then the page reports "This account holds a different currency."
+    Then the response status is 409
+    And the page reports "This account holds a different currency."
 
   Scenario: A deposit form shows only the fields a deposit uses
     Given a web account named "Manual Deposit Fields Account"
@@ -132,7 +136,8 @@ Feature: Manual transaction entry
     When I add a transaction to "Manual Unresolved Account"
       | kind | isin         | date       | quantity | price | amount | fee  |
       | Buy  | US88160R1014 | 2025-09-01 | 5        | 10.00 | 50.00  | 1.50 |
-    Then the page reports "The security US88160R1014 could not be resolved: no listing was found for it."
+    Then the response status is 400
+    And the page reports "The security US88160R1014 could not be resolved: no listing was found for it."
     And the form selects the kind "Buy"
     And the form keeps the isin "US88160R1014"
     And the form keeps the date "2025-09-01"
@@ -148,6 +153,59 @@ Feature: Manual transaction entry
     When I add a transaction to "Manual No Rates Account"
       | kind | isin         | date       | quantity | price | amount |
       | Buy  | US0378331005 | 2025-09-01 | 5        | 10.00 | 50.00  |
-    Then the page reports "Refresh exchange rates before adding transactions in another currency."
+    Then the response status is 409
+    And the page reports "Refresh exchange rates before adding transactions in another currency."
     And the form keeps the isin "US0378331005"
     And the web account "Manual No Rates Account" has no transactions
+
+  Scenario: A form posted without its fields is invalid input
+    Given a web account named "Manual Incomplete Account"
+    When I post a manual transaction without its fields to "Manual Incomplete Account"
+    Then the response status is 400
+    And the web account "Manual Incomplete Account" has no transactions
+
+  Scenario: A sell of more shares than the account holds is a conflict
+    Given a web account named "Manual Oversell Account"
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-01 for cost 50.00
+    When I add a transaction to "Manual Oversell Account"
+      | kind | isin         | date       | quantity | price | amount |
+      | Sell | IE00B77D4428 | 2025-09-02 | 5        | 12.00 | 60.00  |
+    Then the response status is 409
+    And the page reports "The sell of IE00B77D4428 takes 4 more shares than the account holds (1)."
+    And the form keeps the quantity "5"
+
+  Scenario: A failing listing service is a failed save and writes nothing
+    Given the securities services answer 503
+    When I add a transaction to "Manual Unreachable Account"
+      | kind | isin         | date       | quantity | price | amount |
+      | Buy  | US88160R1014 | 2025-09-01 | 5        | 10.00 | 50.00  |
+    Then the response status is 500
+    And the page reports "The security US88160R1014 could not be resolved: the service answered 503."
+    And the web account "Manual Unreachable Account" has no transactions
+
+  Scenario: A failing subscriber is a failed save and writes nothing
+    Given a web account named "Manual Failing Account"
+    And a subscriber of written transactions fails
+    When I add a transaction to "Manual Failing Account"
+      | kind    | date       | amount |
+      | Deposit | 2025-09-01 | 100.00 |
+    Then the response status is 500
+    And the page reports "The transaction could not be saved."
+    And the form keeps the amount "100.00"
+    And the web account "Manual Failing Account" has no transactions
+
+  Scenario: A throwing subscriber is a failed save, is rolled back and leaves the app usable
+    Given a web account named "Manual Throwing Account"
+    And a subscriber of written transactions throws once
+    When I add a transaction to "Manual Throwing Account"
+      | kind    | date       | amount |
+      | Deposit | 2025-09-01 | 100.00 |
+    Then the response status is 500
+    And the page reports "The transaction could not be saved."
+    And the application logged the error "The subscriber threw."
+    And the web account "Manual Throwing Account" has no transactions
+    When I add a transaction to "Manual Throwing Account"
+      | kind    | date       | amount |
+      | Deposit | 2025-09-01 | 100.00 |
+    Then the response status is 200
+    And the web account "Manual Throwing Account" has cash 100.00

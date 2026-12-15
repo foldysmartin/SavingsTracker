@@ -15,8 +15,8 @@ note right: The creation row occupies version 1 and is hidden when transactions 
 tx -> InMemoryBus : Announce the new account (SavingsAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  AlreadyExists: roll back and show the account list with a banner.
-  BusFailed: roll back and show "The account could not be created."
+  The account list is shown with a banner and a status: invalid name or currency (400) ·
+  AlreadyExists (409) · BusFailed or a subscriber that threw, rolled back (500).
 end note
 
 == Write a manual transaction ==
@@ -29,8 +29,10 @@ tx -> SQLite : Save the transaction (tx_*)
 tx -> InMemoryBus : Announce the written transactions (TransactionsWritten)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  Failures mapped to a banner: duplicate · version conflict · oversell ·
-  currency mismatch · unknown account · unknown security · missing exchange rate.
+  The account page is shown with a banner, the posted input kept, and a status: invalid field,
+  or a security that does not exist (400) · unknown account (404) · duplicate · version conflict ·
+  oversell · currency mismatch · missing exchange rate (409) · a security service that failed,
+  a failing or throwing subscriber, rolled back (500).
 end note
 note over tx
   The Avanza import writes through the same call: see import-avanza-export.

@@ -26,3 +26,41 @@ Feature: Savings accounts are created explicitly
     Given an account that was never created
     When I apply a deposit to it
     Then apply reports an unknown account
+
+  Scenario: A blank name is refused as invalid input
+    When I create a savings account named " "
+    Then the response status is 400
+    And the page reports "account id is blank"
+
+  Scenario: An unsupported currency is refused as invalid input
+    When I create a savings account in the currency "NOK" named "Savings Currency Refused"
+    Then the response status is 400
+    And the page reports "unsupported currency: NOK"
+    And the accounts list has no account named "Savings Currency Refused"
+
+  Scenario: Creating an account that exists is a conflict
+    Given a savings account named "Savings Twice"
+    When I create a savings account named "Savings Twice"
+    Then the response status is 409
+    And the page reports "An account with that name already exists."
+
+  Scenario: A created savings account answers 200
+    When I create a savings account named "Savings Answered"
+    Then the response status is 200
+
+  Scenario: A failing subscriber is a failed save
+    Given a subscriber of created savings accounts fails
+    When I create a savings account named "Savings Subscriber Fails"
+    Then the response status is 500
+    And the page reports "The account could not be created."
+    And the accounts list has no account named "Savings Subscriber Fails"
+
+  Scenario: A throwing subscriber is a failed save and the app stays usable
+    Given a subscriber of created savings accounts throws
+    When I create a savings account named "Savings Subscriber Throws"
+    Then the response status is 500
+    And the page reports "The account could not be created."
+    And the application logged the error "The subscriber threw."
+    And the accounts list has no account named "Savings Subscriber Throws"
+    When I open the accounts list
+    Then the page reports "No accounts yet."

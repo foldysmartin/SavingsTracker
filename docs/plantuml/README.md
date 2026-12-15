@@ -49,6 +49,8 @@ documentation of behaviour that already exists. They never describe planned work
   paths (the import retry); otherwise it is a `note`.
 - Failures go in a `note` on the participant that owns the unit of work, naming the mapped error
   and what the page does with it.
+- Failure notes name the status class: 400 invalid input, 404 unknown target, 409 conflict with
+  stored state, 500 failed save.
 - A shortcut that skips steps (for example, today's rates already stored) is a note beside the
   step it skips.
 

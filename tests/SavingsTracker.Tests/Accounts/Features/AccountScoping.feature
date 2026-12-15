@@ -37,4 +37,11 @@ Feature: Import is scoped to one account
     Given a web account named "Scoped Existing Account"
     And the web account has a deposit of 1000.00 on 2025-09-01
     When I import an empty file into "Scoped Existing Account"
-    Then the page reports "No new transactions."
+    Then the response status is 200
+    And the page reports "No new transactions."
+
+  Scenario: Posting no file is invalid input
+    Given a web account named "Scoped No File Account"
+    When I post no file to "Scoped No File Account"
+    Then the response status is 400
+    And the page reports "no file was uploaded"

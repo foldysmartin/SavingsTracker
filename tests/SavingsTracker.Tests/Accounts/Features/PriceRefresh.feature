@@ -29,7 +29,8 @@ Feature: Price refresh
 
   Scenario: Holding no securities is up to date
     When I refresh the prices
-    Then the page reports "Already up to date."
+    Then the response status is 200
+    And the page reports "Already up to date."
 
   Scenario: A fully sold position is not refreshed
     Given a web account named "Fully Sold"
@@ -46,7 +47,8 @@ Feature: Price refresh
     And the quote for US0378331005 changes to 240.00
     And a day has passed
     When I refresh the prices
-    Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
+    Then the response status is 200
+    And the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the price services received 3 requests
 
   Scenario: An unchanged price is counted as unchanged
@@ -64,7 +66,8 @@ Feature: Price refresh
     And the quote for US0378331005 answers 429
     And a day has passed
     When I refresh the prices
-    Then the page reports "The price service is limiting requests; 2 securities were not refreshed."
+    Then the response status is 500
+    And the page reports "The price service is limiting requests; 2 securities were not refreshed."
     And the page does not report "Already up to date."
     And the page does not report "Prices refreshed:"
     And the price services received 5 requests
@@ -75,7 +78,8 @@ Feature: Price refresh
     And the quote for US0378331005 answers 429
     And a day has passed
     When I refresh the prices
-    Then the page reports "The price service is limiting requests; 1 security was not refreshed."
+    Then the response status is 500
+    And the page reports "The price service is limiting requests; 1 security was not refreshed."
 
   Scenario: A failing security is listed beside the refreshed ones
     Given a web account named "Price Failing"
@@ -85,7 +89,8 @@ Feature: Price refresh
     And the quote for US5949181045 changes to 415.00
     And a day has passed
     When I refresh the prices
-    Then the page reports "Prices refreshed: 1 updated, 0 unchanged."
+    Then the response status is 500
+    And the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."
 
   Scenario: A new price that cannot be converted asks for exchange rates
@@ -95,7 +100,8 @@ Feature: Price refresh
     And the quote for US0378331005 changes to 240.00
     And a day has passed
     When I refresh the prices
-    Then the page reports "A new price could not be stored: refresh the exchange rates and try again."
+    Then the response status is 409
+    And the page reports "A new price could not be stored: refresh the exchange rates and try again."
 
   Scenario: A changed price changes the value the account page shows
     Given a web account named "Revalued Holder"
@@ -105,3 +111,23 @@ Feature: Price refresh
     When I refresh the prices
     And I open the account page for "Revalued Holder"
     Then the row "US0378331005" shows "240.00" under "Value"
+
+  Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
+    Given a web account named "Price Throwing"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And a subscriber of price updates throws once
+    And a day has passed
+    When I refresh the prices
+    Then the response status is 500
+    And the page reports "The security US0378331005 could not be refreshed"
+    When I refresh the prices
+    Then the response status is 200
+    And the page reports "Prices refreshed: 1 updated, 0 unchanged."
+
+  Scenario: A failure outside the refresh is a failed refresh and is logged
+    Given the clock fails
+    When I refresh the prices
+    Then the response status is 500
+    And the page reports "The prices could not be refreshed."
+    And the application logged the error "The clock failed."

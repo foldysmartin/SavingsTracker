@@ -32,7 +32,8 @@ note over service
   A feed that does not quote every supported currency fails with ParseFailed
   before anything is stored or sent.
   FetchFailed, ParseFailed, StorageFailed: roll back. The service logs the failure and waits 24 hours.
-  The handler shows the failure on the rates page, or "Already up to date." when today's rates were stored.
+  The handler shows the failure on the rates page with status 500, or "Already up to date."
+  when today's rates were stored.
   A position that cannot be revalued is a StorageFailed, so the snapshot is rolled back with it.
 end note
 

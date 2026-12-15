@@ -27,6 +27,8 @@ type ImportError =
     /// shortfall, so an operator can see by how much the export exceeds the position.
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
+    /// Transactions the account already holds were rejected again on the retry that dropped them.
+    | DuplicatesRemained
     | Storage of string
     /// A security the export names could not be resolved, so nothing was imported.
     | UnresolvedSecurity of isin: Isin * reason: SecurityError

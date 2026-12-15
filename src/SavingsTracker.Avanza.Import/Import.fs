@@ -18,6 +18,7 @@ type ImportError =
     | CurrencyMismatch of MoneyError
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | VersionConflict of expected: int * actual: int
+    | DuplicatesRemained
     | Storage of string
     | UnresolvedSecurity of isin: Isin * reason: SecurityError
     | ExchangeRate of ExchangeRateError
@@ -530,20 +531,20 @@ module private Merge =
                 Error errors
 
 module Import =
-    /// What a subscriber's refusal means for the import: a missing exchange rate is reported as
-    /// such, anything else as a storage failure.
+    /// What a subscriber's refusal means for the import: a missing exchange rate or a currency the
+    /// account does not hold is reported as such, anything else as a storage failure.
     let private handlerFailure (HandlerError reported) : ImportError =
         match reported with
         | :? SavingsTracker.Accounts.OverviewError as overview ->
             match overview with
             | SavingsTracker.Accounts.OverviewError.ExchangeRate reason -> ImportError.ExchangeRate reason
+            | SavingsTracker.Accounts.OverviewError.CurrencyMismatch mismatch -> ImportError.CurrencyMismatch mismatch
             | _ -> Storage(sprintf "message handler failed: %A" overview)
         | other -> Storage(sprintf "message handler failed: %A" other)
 
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
-        | TransactionError.Duplicates duplicates ->
-            [ Storage(sprintf "%d transaction(s) already exist" (List.length duplicates)) ]
+        | TransactionError.Duplicates _ -> [ DuplicatesRemained ]
         | TransactionError.VersionConflict(expected, actual) -> [ VersionConflict(expected, actual) ]
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
         | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
@@ -575,6 +576,19 @@ module Import =
         | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
         | SecurityError.BusFailed(_, error) -> handlerFailure error
 
+    /// Runs the apply on the unit of work. When it throws, the unit is rolled back before the
+    /// exception goes on, so a failing subscriber never leaves the write lock held.
+    let private applyOrRollBack (work: UnitOfWork) (apply: unit -> Result<int, TransactionError>) : Result<int, TransactionError> =
+        try
+            apply ()
+        with _ ->
+            try
+                work.rollback ()
+            with _ ->
+                ()
+
+            reraise ()
+
     /// Applies the transactions, dropping any the unique index rejected and retrying once on a
     /// fresh unit of work. The failed unit is rolled back before the retry, so nothing of the
     /// rejected attempt survives. Returns the unit the caller commits or rolls back.
@@ -587,7 +601,7 @@ module Import =
         let work = connection.beginTransaction ()
         let send message = bus.send work.Database message
 
-        match Transactions.apply send work.Database accountId transactions with
+        match applyOrRollBack work (fun () -> Transactions.apply send work.Database accountId transactions) with
         | Ok inserted -> Ok(inserted, work)
         | Error(TransactionError.Duplicates duplicates) ->
             work.rollback ()
@@ -596,11 +610,11 @@ module Import =
 
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match Transactions.apply sendRetry retry.Database accountId remaining with
+            match applyOrRollBack retry (fun () -> Transactions.apply sendRetry retry.Database accountId remaining) with
             | Ok inserted -> Ok(inserted, retry)
             | Error(TransactionError.Duplicates _) ->
                 retry.rollback ()
-                Error [ Storage "duplicates remained after one retry" ]
+                Error [ DuplicatesRemained ]
             | Error error ->
                 retry.rollback ()
                 Error(errorOf error)

@@ -110,6 +110,25 @@ Feature: Securities page
     When I open the securities page
     Then the category form of US0378331005 has Bonds selected
 
+  Scenario: A throwing subscriber is logged with its exception
+    Given the web security US0378331005 is stored
+    And a subscriber of security categories throws
+    When I save the category Gold for the security US0378331005
+    Then the response status is 500
+    And the application logged the error "The subscriber threw."
+
+  Scenario: A save that cannot be committed shows a failure banner and leaves the app usable
+    Given the web security US0378331005 is stored
+    And the web security US0378331005 is categorised as Bonds
+    And a subscriber of security categories ends the unit of work early
+    When I save the category Gold for the security US0378331005
+    Then the page reports "The category of US0378331005 could not be saved."
+    And the response status is 500
+    And the application logged the error "This SqliteTransaction has completed"
+    And the web security US0378331005 has the category Bonds
+    When I open the securities page
+    Then the category form of US0378331005 has Bonds selected
+
   Scenario: A category posted without a token is rejected
     Given the web security US0378331005 is stored
     When I save the category Gold for the security US0378331005 without a token

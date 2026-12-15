@@ -35,3 +35,78 @@ Feature: Current accounts
     Given a current account named "Current Large Account"
     When I set the cash of "Current Large Account" to 30000000.00
     Then the web account "Current Large Account" has cash 30000000.00
+
+  Scenario: A created current account answers 200
+    When I create a current account named "Current Answered"
+    Then the response status is 200
+
+  Scenario: A blank name is refused as invalid input
+    When I create a current account named " "
+    Then the response status is 400
+    And the page reports "account id is blank"
+
+  Scenario: An unsupported currency is refused as invalid input
+    When I create a current account in the currency "NOK" named "Current Currency Refused"
+    Then the response status is 400
+    And the page reports "unsupported currency: NOK"
+
+  Scenario: Creating an account that exists is a conflict
+    Given a current account named "Current Twice"
+    When I create a current account named "Current Twice"
+    Then the response status is 409
+    And the page reports "An account with that name already exists."
+
+  Scenario: A failing subscriber is a failed save
+    Given a subscriber of created current accounts fails
+    When I create a current account named "Current Subscriber Fails"
+    Then the response status is 500
+    And the page reports "The account could not be created."
+    And the accounts list has no account named "Current Subscriber Fails"
+
+  Scenario: A throwing subscriber is a failed save and the app stays usable
+    Given a subscriber of created current accounts throws
+    When I create a current account named "Current Subscriber Throws"
+    Then the response status is 500
+    And the page reports "The account could not be created."
+    And the application logged the error "The subscriber threw."
+    And the accounts list has no account named "Current Subscriber Throws"
+    When I open the accounts list
+    Then the page reports "No accounts yet."
+
+  Scenario: Setting the cash answers 200
+    Given a current account named "Current Answered Cash"
+    When I set the cash of "Current Answered Cash" to 10.00
+    Then the response status is 200
+
+  Scenario: Cash that is not a number is invalid input and changes nothing
+    Given a current account named "Current Text Cash"
+    And I set the cash of "Current Text Cash" to 5.00
+    When I set the cash of "Current Text Cash" to the text "lots"
+    Then the response status is 400
+    And the page reports "Enter an amount."
+    And the web account "Current Text Cash" has cash 5.00
+
+  Scenario: Setting the cash of an account that was never created is not found
+    When I set the cash of "Current Missing Cash" to 10.00
+    Then the response status is 404
+
+  Scenario: A failing subscriber is a failed save and keeps the old cash
+    Given a current account named "Current Cash Fails"
+    And I set the cash of "Current Cash Fails" to 5.00
+    And a subscriber of cash updates fails
+    When I set the cash of "Current Cash Fails" to 9.00
+    Then the response status is 500
+    And the page reports "The cash could not be saved."
+    And the web account "Current Cash Fails" has cash 5.00
+
+  Scenario: A throwing subscriber is a failed save and the app stays usable
+    Given a current account named "Current Cash Throws"
+    And I set the cash of "Current Cash Throws" to 5.00
+    And a subscriber of cash updates throws
+    When I set the cash of "Current Cash Throws" to 9.00
+    Then the response status is 500
+    And the page reports "The cash could not be saved."
+    And the application logged the error "The subscriber threw."
+    And the web account "Current Cash Throws" has cash 5.00
+    When I open the account page for "Current Cash Throws"
+    Then the page reports "5.00 SEK"

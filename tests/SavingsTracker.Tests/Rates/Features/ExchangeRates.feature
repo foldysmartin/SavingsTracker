@@ -10,7 +10,8 @@ Feature: Exchange rates
   Scenario: A refresh stores the day's quotes and reports the date
     When I open the rates page
     And I refresh the rates
-    Then the page shows today's refresh date
+    Then the response status is 200
+    And the page shows today's refresh date
     And the page reports "USD"
 
   Scenario: A second refresh performs no fetch and reports it is up to date
@@ -24,4 +25,40 @@ Feature: Exchange rates
     Given the rate feed fails
     When I open the rates page
     And I refresh the rates
-    Then the page reports "The rates could not be fetched:"
+    Then the response status is 500
+    And the page reports "The rates could not be fetched:"
+
+  Scenario: A feed that cannot be read shows the read-failure banner
+    Given the rate feed answers with something that is not a feed
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 500
+    And the page reports "The rates could not be read:"
+
+  Scenario: A failing subscriber is a failed refresh and stores nothing
+    Given a subscriber of refreshed exchange rates fails
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 500
+    And the page reports "The rates could not be stored:"
+    And the page reports "Last refreshed: never"
+
+  Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
+    Given a subscriber of refreshed exchange rates throws once
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 500
+    And the page reports "The rates could not be stored."
+    And the application logged the error "The subscriber threw."
+    And the page reports "Last refreshed: never"
+    When I refresh the rates
+    Then the response status is 200
+    And the page shows today's refresh date
+
+  Scenario: A refresh that cannot be committed is a failed refresh and is logged
+    Given a subscriber of refreshed exchange rates ends the unit of work early
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 500
+    And the page reports "The rates could not be stored."
+    And the application logged the error "This SqliteTransaction has completed"

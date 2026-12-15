@@ -12,8 +12,8 @@ current -> SQLite : Save the current account (ca_*)
 current -> InMemoryBus : Announce the new account (CurrentAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  AlreadyExists: roll back and show the account list with a banner.
-  BusFailed: roll back and show "The account could not be created."
+  The account list is shown with a banner and a status: invalid name or currency (400) ·
+  AlreadyExists (409) · BusFailed or a subscriber that threw, rolled back (500).
 end note
 
 == Set the cash ==
@@ -24,8 +24,8 @@ current -> InMemoryBus : Announce the cash update (CashUpdate)
 note right: Always sent, with no check for an unchanged amount.
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  UnknownAccount: respond with 404.
-  BusFailed: roll back and show a banner.
+  The account page is shown with a banner and a status: an amount that is not a number (400) ·
+  UnknownAccount (404) · BusFailed or a subscriber that threw, rolled back (500).
 end note
 
 note over InMemoryBus

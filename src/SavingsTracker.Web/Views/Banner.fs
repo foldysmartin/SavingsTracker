@@ -50,6 +50,7 @@ module ImportText =
                 [ sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned) ]
             | VersionConflict(expected, actual) ->
                 [ sprintf "The account changed during the import (expected %d, found %d)." expected actual ]
+            | DuplicatesRemained -> [ "Some of these transactions already exist and could not be skipped." ]
             | Storage reason -> [ reason ]
             | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ]
             | ImportError.ExchangeRate _ -> [ Labels.exchangeRateMessage ])

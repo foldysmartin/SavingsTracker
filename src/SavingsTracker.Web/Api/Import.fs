@@ -15,3 +15,25 @@ module Import =
             use reader = new StreamReader(uploaded.OpenReadStream())
             Ok(reader.ReadToEnd())
         | _ -> Error [ ImportError.Storage "no file was uploaded" ]
+
+    /// The failure class of one import error: input the export cannot supply, a conflict with what
+    /// the account stores, or a failed save or lookup.
+    let private classOf (error: ImportError) : SavingsTracker.Web.FailureClass =
+        match error with
+        | ImportError.ParseFailed _
+        | ImportError.UnattachableAdr _
+        | ImportError.RedemptionDisagreement _ -> SavingsTracker.Web.InvalidInput
+        | ImportError.CurrencyMismatch _
+        | ImportError.Oversell _
+        | ImportError.VersionConflict _
+        | ImportError.DuplicatesRemained
+        | ImportError.ExchangeRate _ -> SavingsTracker.Web.Conflict
+        | ImportError.UnresolvedSecurity(_, SavingsTracker.Securities.SecurityError.NotFound _)
+        | ImportError.UnresolvedSecurity(_, SavingsTracker.Securities.SecurityError.UnsupportedCurrency _) ->
+            SavingsTracker.Web.InvalidInput
+        | ImportError.UnresolvedSecurity _
+        | ImportError.Storage _ -> SavingsTracker.Web.Failed
+
+    /// The class that decides the response when an import reports several errors.
+    let failureOf (errors: ImportError list) : SavingsTracker.Web.FailureClass =
+        errors |> List.map classOf |> SavingsTracker.Web.FailureClass.worst
