@@ -52,9 +52,9 @@ type CreateError =
 type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list }
 
 module private Units =
-    let moneyToMinor (money: Money) = int (Money.value money * 100m)
+    let moneyToMinor (money: Money) = int64 (Money.value money * 100m)
 
-    let moneyOfMinor (minor: int) (currency: Currency) =
+    let moneyOfMinor (minor: int64) (currency: Currency) =
         match Money.parse currency (string (decimal minor / 100m)) with
         | Ok money -> money
         | Error reason -> invalidOp reason
@@ -97,11 +97,11 @@ type private StoredRow =
         Date: DateOnly
         Quantity: int option
         UnitPrice: string option
-        Amount: int
+        Amount: int64
         Currency: Currency
-        Fee: int option
-        Tax: int option
-        AdrFee: int option
+        Fee: int64 option
+        Tax: int64 option
+        AdrFee: int64 option
     }
 
 module private StoredRow =
@@ -165,7 +165,7 @@ module private StoredRow =
         let fee = row.Fee |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
         let tax = row.Tax |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
         let adrFee = row.AdrFee |> Option.map (fun minor -> Units.moneyOfMinor minor row.Currency)
-        let zero = Units.moneyOfMinor 0 row.Currency
+        let zero = Units.moneyOfMinor 0L row.Currency
         let shares = row.Quantity |> Option.map Units.quantity |> Option.defaultValue (Units.quantity 0)
 
         match row.Kind with
@@ -206,6 +206,18 @@ module private Row =
         | Some(_, :? DBNull)
         | None -> None
         | Some(_, _) -> Some(text name row)
+
+    /// An integer column read at 64 bits, as money in minor units needs.
+    let long name row =
+        match required name row with
+        | :? DBNull -> failwithf "The %s column is null" name
+        | value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
+
+    let optionalLong name row =
+        match find name row with
+        | Some(_, :? DBNull)
+        | None -> None
+        | Some(_, value) -> Some(Convert.ToInt64(value, CultureInfo.InvariantCulture))
 
     let optionalInteger name row =
         match find name row with
@@ -265,6 +277,11 @@ module Transactions =
         | Some number -> value number
         | None -> (DBNull.Value :> obj)
 
+    let private optionalMinor (input: int64 option) : obj =
+        match input with
+        | Some number -> value number
+        | None -> (DBNull.Value :> obj)
+
     let private optionalText (input: string option) : obj =
         match input with
         | Some text -> value text
@@ -284,9 +301,9 @@ module Transactions =
                 "@price", optionalText row.UnitPrice
                 "@amount", value row.Amount
                 "@currency", value (Units.currencyText row.Currency)
-                "@fee", optional row.Fee
-                "@tax", optional row.Tax
-                "@adr", optional row.AdrFee
+                "@fee", optionalMinor row.Fee
+                "@tax", optionalMinor row.Tax
+                "@adr", optionalMinor row.AdrFee
                 "@version", value version
             ]
         )
@@ -446,11 +463,11 @@ module Transactions =
                     Date = Units.date (Row.text "occurred_on" row)
                     Quantity = Row.optionalInteger "quantity" row
                     UnitPrice = Row.optionalText "unit_price" row
-                    Amount = Row.integer "amount" row
+                    Amount = Row.long "amount" row
                     Currency = Units.currency (Row.text "currency" row)
-                    Fee = Row.optionalInteger "fee" row
-                    Tax = Row.optionalInteger "tax" row
-                    AdrFee = Row.optionalInteger "adr_fee" row
+                    Fee = Row.optionalLong "fee" row
+                    Tax = Row.optionalLong "tax" row
+                    AdrFee = Row.optionalLong "adr_fee" row
                 })
 
         readVersion database accountId, rows |> List.map StoredRow.toTransaction

@@ -70,6 +70,9 @@ module Overview =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
+    /// Converts an amount to the 64-bit minor units that are stored.
+    let private minorOf (amount: decimal) : int64 = int64 (amount * 100m)
+
     let private moneyOfMinor (minor: int64) (currency: Currency) =
         match Money.parse currency ((decimal minor / 100m).ToString(CultureInfo.InvariantCulture)) with
         | Ok money -> money
@@ -205,7 +208,7 @@ module Overview =
         let toAccount =
             match Row.optionalText "price_currency" position |> Option.map currencyOfText with
             | Some priced when priced <> accountCurrency && worth <> 0m ->
-                convert accountCurrency (moneyOfMinor (int64 (worth * 100m)) priced)
+                convert accountCurrency (moneyOfMinor (minorOf worth) priced)
                 |> Result.map Money.value
                 |> Result.mapError OverviewError.ExchangeRate
             | _ -> Ok worth
@@ -217,8 +220,8 @@ module Overview =
                    where account_id = @id and isin = @isin""",
                 key
                 @ [
-                    "@valueSecurity", boxed (int64 (worth * 100m))
-                    "@valueAccount", boxed (int64 (converted * 100m))
+                    "@valueSecurity", boxed (minorOf worth)
+                    "@valueAccount", boxed (minorOf converted)
                 ]
             )
             |> ignore)
@@ -267,9 +270,9 @@ module Overview =
                         "@id", boxed name
                         "@isin", boxed (Isin.value isin)
                         "@owned", boxed owned
-                        "@cost", boxed (int (cost * 100m))
-                        "@sold", boxed (int (sold * 100m))
-                        "@dividends", boxed (int (dividends * 100m))
+                        "@cost", boxed (minorOf cost)
+                        "@sold", boxed (minorOf sold)
+                        "@dividends", boxed (minorOf dividends)
                         "@currency", boxed (Currency.code (currencyOf transaction))
                         "@name", boxed security.Name
                     ]
@@ -300,7 +303,7 @@ module Overview =
                 | Ok value -> value
                 | Error reason -> invalidOp reason)
 
-        let storedAmount = stored |> Option.map (Row.integer "amount") |> Option.defaultValue 0
+        let storedAmount = stored |> Option.map (Row.long "amount") |> Option.defaultValue 0L
 
         let currentCurrency =
             match storedCurrency with
@@ -324,7 +327,7 @@ module Overview =
         | None, Some isin -> Error(OverviewError.UnknownSecurity isin)
         | None, None ->
             let delta = transactions |> List.sumBy cashEffect
-            let total = storedAmount + int (delta * 100m)
+            let total = storedAmount + minorOf delta
 
             database.execute (
                 """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, @amount, @currency)
@@ -475,7 +478,7 @@ module Overview =
             [
                 "@id", boxed (accountName update.AccountId)
                 "@kind", boxed AccountKind.CurrentKind.Text
-                "@amount", boxed (int (Money.value update.Cash * 100m))
+                "@amount", boxed (minorOf (Money.value update.Cash))
                 "@currency", boxed (Currency.code (Money.currency update.Cash))
             ]
         )
