@@ -4,31 +4,44 @@ How this repository draws its user-facing flows, and the rules a diagram must fo
 
 ## What a flow diagram is
 
-A C4 **dynamic** diagram, one per user-facing flow, under [`flows/`](flows/). A reader opens one
-file and can answer: which `src/*.fsproj` projects a request touches, in what order, what each one
-reads or writes, and which part of the database it owns.
+A PlantUML **sequence diagram**, one per user-facing flow, under [`flows/`](flows/). A reader opens
+one file and can answer: what a request or job asks of one module, in what order, what that module
+reads or saves, what it announces on the bus, and which part of the database it owns.
 
-The diagrams are documentation of behaviour that already exists. They never describe planned work.
+Every diagram starts with `@startuml <slug>`, a `title` and `autonumber`. The diagrams are
+documentation of behaviour that already exists. They never describe planned work.
 
-## Containers
+## Participants
 
-- One `Container` per participating `src/*.fsproj`. A flow draws only the projects it reaches.
+- One participant per `src/*.fsproj` the focus touches, named as the project is (`Securities`,
+  `"Savings.Transactions" as tx`).
+- The entry point is a participant too: `"Giraffe handlers"`, or the background service that runs
+  the job (`RatesRefreshService`).
+- `SQLite` is the one `database` participant: `savingstracker.db`, a single shared file.
+- `InMemoryBus` is a `participant`, drawn only when the focus sends an event.
+- Systems outside the process (OpenFIGI, Yahoo, the ECB feed) are `participant ... <<external>>`,
+  drawn only where the focus calls them.
 - `SavingsTracker.Shared`, `SavingsTracker.Persistence` and `SavingsTracker.Messaging` never get a
-  container, even when a flow passes through them.
-- `SQLite` is the one `ContainerDb`: `savingstracker.db`, a single shared file.
-- The bus is a `Container` named `InMemoryBus`, annotated with its `Messaging` contract.
-- Systems outside the process are `System_Ext`: the ECB feed, OpenFIGI and Yahoo.
-- Web-side participants sit in a `Container_Boundary("SavingsTracker.Web")`; library participants
-  sit in `Container_Boundary("SavingsTracker libraries · in process")`.
+  participant, even when a flow passes through them.
 
-## Relationships
+## Focus
 
-- `Rel(source, target, "n label", "techn")`.
-- `n` numbers the step. When a file holds more than one scenario, the number restarts at 1 per
-  scenario and carries a scenario letter (`1a`, `2a`, `1b`, …).
-- `label` names the call or the SQL effect. A SQL effect carries the schema prefix it touches
-  (`insert tx_*`, `upsert ov_*`, `select er_*`), so the diagram doubles as a table-owner map.
-- `techn` is exactly one of `in-process`, `SQL`, `HTTPS`.
+- A diagram has one focus module, plus at most a couple of handlers or entry points that call it.
+- It draws the calls the focus makes one level deep. What a called module does in turn belongs to
+  that module's own diagram and is left out. Where a flow's behaviour continues in another
+  diagram, a one-line `note` says so or points to that diagram.
+- An event is drawn as the focus sending it to `InMemoryBus`, not as what its subscribers do.
+- Do not duplicate content between diagrams. A diagram holds one focus; its entry points (a handler, a background service, the bus) are `==` sections or `alt`/`else` branches of that diagram, not separate files.
+- When two entry points run the same steps (a button and a daily job), draw the steps once and show who calls them with `alt`/`else`.
+
+## Labels and actions
+
+- Arrow labels are descriptive sentences saying what is done ("Read the stored security",
+  "Save the transactions"), with the technical name in parentheses only when it helps find the
+  code: a message type, a function, an endpoint path.
+- Database steps are `read`, `save`, `commit` and `roll back`, never SQL verbs. The schema prefix
+  goes in parentheses (`(se_*)`) only when it is the only way to say which data is meant.
+- A return arrow (`-->`) is drawn only when what comes back matters to the next step.
 
 | Module | Prefix |
 |---|---|
@@ -38,53 +51,42 @@ The diagrams are documentation of behaviour that already exists. They never desc
 | `Rates` | `er_*` |
 | `Securities` | `se_*` |
 
-## Focus
+## What a flow diagram leaves to notes
 
-- A diagram has one focus module, plus at most a couple of handlers or entry points that call it.
-- It draws the calls the focus makes one level deep. What a called module does in turn belongs to
-  that module's own diagram and is left out.
-- An event is drawn as the focus sending it to `InMemoryBus`, not as what its subscribers do.
-- A flow diagram may be a sequence diagram. Database steps are written as actions (read, save,
-  commit, roll back) on the data they touch ("Read the stored security"); the schema prefix goes
-  in parentheses only when it is the only way to say which data (`(se_*)`).
-- Arrow labels are descriptive sentences saying what is done, with the technical name in
-  parentheses only when it helps find the code (a message type, a function, an endpoint path).
-
-## What a dynamic diagram cannot say
-
-- No decisions and no stop terminals. The happy path is the diagram.
-- Failures go in a `note` on the step that owns the unit of work, naming the mapped error and what
-  the page does with it.
-- A shortcut that skips hops (for example, today's rates already stored) is a note, not a second
-  edge.
+- The happy path is the diagram. A decision is drawn as `alt` only when the flow really takes two
+  paths (the import retry); otherwise it is a `note`.
+- Failures go in a `note` on the participant that owns the unit of work, naming the mapped error
+  and what the page does with it.
+- A shortcut that skips steps (for example, today's rates already stored) is a note beside the
+  step it skips.
 
 ## When to change a diagram
 
 | Code change | Diagram change |
 |---|---|
 | New route in `Program.webApp` | a new file, or extend the owning flow |
-| New bus subscription in `openDatabase` | extend every flow that sends that message |
-| New `.fsproj` referenced by a flow | a new container in that flow only |
+| New bus subscription in `openDatabase` | no change to the subscriber's flow; the sender's diagram already ends at the bus |
+| New call from the focus to another module | add that call, one level deep |
 | Route or module removed | reduce, then delete the file and its SVG together |
-| Label or endpoint path renamed | edit the label; keep the hops |
+| Label or endpoint path renamed | edit the label; keep the steps |
 
 ## Rendering
 
 [`render.sh`](render.sh) renders every `flows/*.puml` into `svg/<slug>.svg`. Run it after editing a
 diagram and commit the regenerated SVG with the source.
 
-The script uses PlantUML's built-in Smetana layout, so no Graphviz install is needed. The C4
-stdlib ships inside the PlantUML jar, so rendering is offline.
+The script uses PlantUML's built-in Smetana layout, so no Graphviz install is needed.
 
 ## Source of truth per flow
 
-| Flow | Re-read to check for drift |
-|---|---|
-| `create-current-account` | `createAccountHandler CurrentAccountKind`, `Current.create`, `Overview.registerCurrentAccount` |
-| `create-savings-account` | `createAccountHandler SavingsAccount`, `Transactions.create`, `Overview.registerSavingsAccount` |
-| `manual-transaction-entry` | `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Securities.resolve`, `Transactions.apply` |
-| `update-current-account-cash` | `cashHandler`, `Current.updateCashAccount`, `Overview.updateCurrent` |
-| `import-avanza-export` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
-| `refresh-exchange-rates` | `ratesRefreshHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates` |
-| `refresh-security-prices` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
-| `read-views` | `accountsHandler`, `accountPageHandler`, `transactionsHandler`, `ratesHandler`, `Overview.list`/`read`, `Transactions.read`, `Rates.exchangeRates` |
+One diagram per focus module, with its entry points as sections.
+
+| Flow | Focus | Re-read to check for drift |
+|---|---|---|
+| `update-current-account` | `Accounts.Current` | `createAccountHandler CurrentAccountKind`, `Current.create`, `cashHandler`, `Current.updateCashAccount` |
+| `transactions` | `Savings.Transactions` | `createAccountHandler SavingsAccount`, `Transactions.create`, `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply`, `transactionsHandler`, `Transactions.read` |
+| `import-avanza-export` | `Avanza.Import` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
+| `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
+| `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
+| `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
+| `overview-savings` | `Accounts.Overview` | `openDatabase` subscriptions, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |

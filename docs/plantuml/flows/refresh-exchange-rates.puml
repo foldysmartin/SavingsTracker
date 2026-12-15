@@ -1,34 +1,44 @@
 @startuml refresh-exchange-rates
-!include <C4/C4_Dynamic>
-title Refresh exchange rates
+title Refresh and read exchange rates
+autonumber
+participant "RatesRefreshService\n(daily)" as service
+participant "Giraffe handlers\n(rates page)" as handler
+participant Rates
+database SQLite
+participant ECB <<external>>
+participant InMemoryBus
 
-Container_Boundary(web, "SavingsTracker.Web") {
-  Container(service, "RatesRefreshService", "F# / BackgroundService", "daily, registered only by main")
-}
-Container_Boundary(libs, "SavingsTracker libraries · in process") {
-  Container(rates, "Rates", "F#", "er_* tables")
-  Container(bus, "InMemoryBus", "F#", "Messaging contract")
-  Container(overview, "Accounts.Overview", "F#", "ov_* tables")
-}
-ContainerDb(db, "SQLite", "savingstracker.db", "one shared file")
-System_Ext(ecb, "ECB daily feed", "HTTPS", "eurofxref-daily.xml")
-
-Rel(service, rates, "1 every 24 h", "in-process")
-Rel(rates, db, "2 check er_snapshot for today", "SQL")
-Rel(rates, ecb, "3 GET eurofxref-daily.xml", "HTTPS")
-Rel(rates, db, "4 upsert er_*", "SQL")
-Rel(rates, bus, "5 send ExchangeRatesRefreshed", "in-process")
-Rel(bus, overview, "6 dispatch updateRates", "in-process")
-Rel(overview, db, "7 select and update ov_* positions in another currency", "SQL")
-Rel(service, db, "8 commit or rollback", "SQL")
-
-note right of rates
-  When today's snapshot already exists, nothing is fetched and no ExchangeRatesRefreshed is sent.
-  ExchangeRatesRefreshed carries a converter into each supported currency; updateRates converts with those.
-  A feed that does not quote every supported currency fails with ParseFailed before anything is stored or sent.
+== Refresh the rates ==
+alt every 24 hours
+  service -> Rates : Refresh the exchange rates (refreshExchangeRates)
+else the refresh button is pressed
+  handler -> Rates : Refresh the exchange rates (POST /rates/refresh, refreshExchangeRates)
+end
+Rates -> SQLite : Read whether today's snapshot is stored (er_*)
+note right: When it is, nothing is fetched and no event is sent.
+Rates -> ECB : Get the daily euro reference rates (eurofxref-daily.xml)
+Rates -> SQLite : Save the snapshot and its rates (er_*)
+Rates -> InMemoryBus : Announce the new rates (ExchangeRatesRefreshed)
+note right
+  The event carries a converter into each supported currency.
+  Accounts.Overview revalues positions in other currencies; see overview-savings.
 end note
-note right of service
-  FetchFailed · ParseFailed · StorageFailed → rollback, log the failure, wait 24 h.
+alt called by the service
+  service -> SQLite : Commit, or roll back on failure
+else called by the handler
+  handler -> SQLite : Commit, or roll back on failure
+end
+note over service
+  A feed that does not quote every supported currency fails with ParseFailed
+  before anything is stored or sent.
+  FetchFailed, ParseFailed, StorageFailed: roll back. The service logs the failure and waits 24 hours.
+  The handler shows the failure on the rates page, or "Already up to date." when today's rates were stored.
   A position that cannot be revalued is a StorageFailed, so the snapshot is rolled back with it.
 end note
+
+== Read the stored rates: GET /rates ==
+handler -> Rates : Read the latest exchange rates (exchangeRates)
+Rates -> SQLite : Read the stored rates (er_*)
+Rates --> handler : Return the rates
+note right: Read-only through Connection.readDatabase: no unit of work, no events.
 @enduml

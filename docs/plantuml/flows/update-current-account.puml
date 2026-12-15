@@ -1,0 +1,35 @@
+@startuml update-current-account
+title Create a current account and set its cash
+autonumber
+participant "Giraffe handlers" as handler
+participant "Accounts.Current" as current
+database SQLite
+participant InMemoryBus
+
+== Create the account ==
+handler -> current : Create the account with its name and currency (POST /current)
+current -> SQLite : Save the current account (ca_*)
+current -> InMemoryBus : Announce the new account (CurrentAccountCreated)
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  AlreadyExists: roll back and show the account list with a banner.
+  BusFailed: roll back and show "The account could not be created."
+end note
+
+== Set the cash ==
+handler -> current : Set the account's cash amount (POST /accounts/{name}/cash)
+note right: The amount is parsed as an invariant decimal before the unit of work starts.
+current -> SQLite : Save the cash amount (ca_*)
+current -> InMemoryBus : Announce the cash update (CashUpdate)
+note right: Always sent, with no check for an unchanged amount.
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  UnknownAccount: respond with 404.
+  BusFailed: roll back and show a banner.
+end note
+
+note over InMemoryBus
+  Accounts.Overview subscribes to both events and saves the account and its cash
+  in its own tables; it is not drawn here.
+end note
+@enduml

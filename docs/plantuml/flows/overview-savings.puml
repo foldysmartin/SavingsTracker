@@ -1,0 +1,61 @@
+@startuml overview-savings
+title Savings account overview
+autonumber
+participant InMemoryBus
+participant "Giraffe handlers" as handler
+participant "Accounts.Overview" as overview
+participant Securities
+participant Rates
+database SQLite
+
+== A savings account is created ==
+InMemoryBus -> overview : SavingsAccountCreated
+overview -> SQLite : Save the account with zero cash (ov_*)
+
+== Transactions are written ==
+InMemoryBus -> overview : TransactionsWritten
+overview -> SQLite : Read the account's stored cash (ov_*)
+overview -> Securities : Read the securities the transactions name (readMany)
+overview -> SQLite : Save the new cash and each position's shares, costs, dividends and price (ov_*)
+overview -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for a position priced in another currency than the account.
+overview -> SQLite : Save each position's value (ov_*)
+note right
+  A currency mismatch, an unknown security or a missing exchange rate
+  is returned as an error and the sender's unit of work is rolled back.
+end note
+
+== A security's price changes ==
+InMemoryBus -> overview : PriceUpdated
+overview -> SQLite : Save the price on every account holding the security (ov_*)
+overview -> Rates : Look up the stored exchange rates (exchangeRates)
+note right: Only for a position priced in another currency than the account.
+overview -> SQLite : Save each position's value (ov_*)
+
+== Exchange rates are refreshed ==
+InMemoryBus -> overview : ExchangeRatesRefreshed
+overview -> SQLite : Read the positions priced in another currency (ov_*)
+note right: The converters come with the event, so Rates is not asked again.
+overview -> SQLite : Save each position's value (ov_*)
+
+== Home page: GET / ==
+handler -> overview : List the accounts (list)
+overview -> SQLite : Read the accounts and their positions (ov_*)
+overview --> handler : Return the accounts
+
+== Account page: GET /accounts/{name} ==
+handler -> overview : List the accounts to check this one was created (list)
+handler -> overview : Read the account's overview (read)
+overview -> SQLite : Read the account, its cash and its positions (ov_*)
+overview --> handler : Return the account
+note right
+  The handler responds with 404 when the name is not a valid account name
+  or the account was never created.
+  Page reads go through Connection.readDatabase: read-only, no unit of work, no events.
+end note
+
+note over overview
+  Overview also registers current accounts and stores their cash
+  (CurrentAccountCreated, CashUpdate): see update-current-account.
+end note
+@enduml

@@ -1,0 +1,53 @@
+@startuml transactions
+title Write and read an account's transactions
+autonumber
+participant "Giraffe handlers" as handler
+participant "Api.TransactionForm" as form
+participant Securities
+participant "Savings.Transactions" as tx
+database SQLite
+participant InMemoryBus
+
+== Create a savings account ==
+handler -> tx : Create the account with its name and currency (POST /savings)
+tx -> SQLite : Save the account's creation row (tx_*)
+note right: The creation row occupies version 1 and is hidden when transactions are read.
+tx -> InMemoryBus : Announce the new account (SavingsAccountCreated)
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  AlreadyExists: roll back and show the account list with a banner.
+  BusFailed: roll back and show "The account could not be created."
+end note
+
+== Write a manual transaction ==
+handler -> form : Bind the posted form (POST /accounts/{name}/transactions)
+form --> handler : Return the transaction (toTransaction)
+handler -> Securities : Resolve the ISIN of a buy, sell or dividend
+note right: How a security is resolved: see get-security.
+handler -> tx : Store the transaction
+tx -> SQLite : Save the transaction (tx_*)
+tx -> InMemoryBus : Announce the written transactions (TransactionsWritten)
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  Failures mapped to a banner: duplicate · version conflict · oversell ·
+  currency mismatch · unknown account · unknown security · missing exchange rate.
+end note
+note over tx
+  The Avanza import writes through the same call: see import-avanza-export.
+end note
+
+== Read the transaction log ==
+handler -> tx : Read the account's transactions (GET /accounts/{name}/transactions)
+tx -> SQLite : Read the transactions (tx_*)
+tx --> handler : Return the version and the transactions
+note right
+  The creation row is hidden.
+  The handler responds with 404 when the account was never created.
+  Read-only through Connection.readDatabase: no unit of work, no events.
+end note
+
+note over InMemoryBus
+  Accounts.Overview subscribes to both events and saves its own data;
+  see overview-savings.
+end note
+@enduml
