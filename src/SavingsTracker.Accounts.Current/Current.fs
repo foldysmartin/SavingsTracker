@@ -33,7 +33,7 @@ module Current =
         reader.ReadToEnd()
 
     /// Money is stored as integer minor units, so no precision is lost at the boundary.
-    let private minorUnits (amount: decimal) = int (amount * 100m)
+    let private minorUnits (amount: decimal) = int64 (amount * 100m)
 
     let private storedRow (database: Query) (accountId: AccountId) =
         database.query (

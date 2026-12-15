@@ -174,3 +174,26 @@ Feature: Account overview
     And a later rate refresh quotes USD 1.10 and SEK 12.10 to the euro
     Then the position US0378331005 is worth 1000.00 USD locally and 11000.00 SEK to the account
     And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
+
+  Scenario: A buy and sell above the 32-bit minor unit range keep exact totals
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;1;25000000,00;-25000000,00;SEK;;IE00B77D4428
+      2025-08-15;Sälj;-1;25000000,00;25000000,00;SEK;;IE00B77D4428
+      """
+    Then the import reports 2 inserted
+    And the security IE00B77D4428 has owned 0, cost 25000000.00 and sold 25000000.00
+    And the overview cash is 0.00
+
+  Scenario: Dividends above the 32-bit minor unit range keep exact totals
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-10-29;Utdelning;1;30000000,00;30000000,00;SEK;;US20030N1019
+      """
+    Then the import reports 1 inserted
+    And the security US20030N1019 has dividends 30000000.00
+    And the overview cash is 30000000.00

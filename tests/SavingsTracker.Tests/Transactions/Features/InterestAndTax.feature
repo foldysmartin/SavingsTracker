@@ -19,3 +19,10 @@ Feature: Interest and capital gains tax transactions
     And a capital gains tax of 7.00 on 2025-09-03
     When I apply them and commit
     Then there are 2 stored transactions
+
+  Scenario: A deposit above the 32-bit minor unit range round-trips
+    Given a fresh account
+    And a deposit of 30000000.00 on 2025-09-01
+    When I apply them and commit
+    Then there is one deposit of 30000000.00 on 2025-09-01
+    And the overview cash is 30000000.00

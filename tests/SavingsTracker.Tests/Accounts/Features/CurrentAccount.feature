@@ -30,3 +30,8 @@ Feature: Current accounts
     When I open the accounts list
     Then the page reports "Current Mixed Savings"
     And the page reports "Current Mixed Current"
+
+  Scenario: Cash above the 32-bit minor unit range is stored exactly
+    Given a current account named "Current Large Account"
+    When I set the cash of "Current Large Account" to 30000000.00
+    Then the web account "Current Large Account" has cash 30000000.00
