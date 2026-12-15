@@ -38,6 +38,18 @@ The diagrams are documentation of behaviour that already exists. They never desc
 | `Rates` | `er_*` |
 | `Securities` | `se_*` |
 
+## Focus
+
+- A diagram has one focus module, plus at most a couple of handlers or entry points that call it.
+- It draws the calls the focus makes one level deep. What a called module does in turn belongs to
+  that module's own diagram and is left out.
+- An event is drawn as the focus sending it to `InMemoryBus`, not as what its subscribers do.
+- A flow diagram may be a sequence diagram. Database steps are written as actions (read, save,
+  commit, roll back) on the data they touch ("Read the stored security"); the schema prefix goes
+  in parentheses only when it is the only way to say which data (`(se_*)`).
+- Arrow labels are descriptive sentences saying what is done, with the technical name in
+  parentheses only when it helps find the code (a message type, a function, an endpoint path).
+
 ## What a dynamic diagram cannot say
 
 - No decisions and no stop terminals. The happy path is the diagram.

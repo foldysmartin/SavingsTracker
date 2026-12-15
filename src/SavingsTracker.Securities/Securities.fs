@@ -14,11 +14,46 @@ type Quote =
     | Priced of price: Price * currency: Currency * pricedOn: DateOnly
     | Unquoted
 
+type Category =
+    | Cash
+    | Bonds
+    | Stocks
+    | Gold
+    | Cta
+
+type CategoryTable<'a> =
+    {
+        Cash: 'a
+        Bonds: 'a
+        Stocks: 'a
+        Gold: 'a
+        Cta: 'a
+    }
+
+module CategoryTable =
+    let get (category: Category) (table: CategoryTable<'a>) : 'a =
+        match category with
+        | Cash -> table.Cash
+        | Bonds -> table.Bonds
+        | Stocks -> table.Stocks
+        | Gold -> table.Gold
+        | Cta -> table.Cta
+
+    let init (create: Category -> 'a) : CategoryTable<'a> =
+        {
+            Cash = create Cash
+            Bonds = create Bonds
+            Stocks = create Stocks
+            Gold = create Gold
+            Cta = create Cta
+        }
+
 type Security =
     {
         Isin: Isin
         Name: string
         Quote: Quote
+        Category: Category option
     }
 
 type PriceUpdated =
@@ -29,11 +64,17 @@ type PriceUpdated =
         PricedOn: DateOnly
     }
 
+type SecurityCategorised = { Isin: Isin; Category: Category }
+
 type SecuritySources =
     {
         OpenFigiUrl: string
         YahooUrl: string
     }
+
+type CategoryError =
+    | UnknownSecurity of Isin
+    | BusFailed of messageType: Type * error: HandlerError
 
 type SecurityError =
     | NotFound of Isin
@@ -90,6 +131,8 @@ type private Listing =
         Name: string
         Ticker: string
         ExchangeCode: string
+        /// The listing service's security type, when it reports one.
+        SecurityType: string option
     }
 
 /// The primary-listing rule and the two external services.
@@ -173,7 +216,7 @@ module private Services =
                 data.EnumerateArray()
                 |> Seq.choose (fun entry ->
                     match tryText "exchCode" entry, tryText "name" entry, tryText "ticker" entry with
-                    | Some code, Some name, Some ticker -> Some { Name = name; Ticker = ticker; ExchangeCode = code }
+                    | Some code, Some name, Some ticker -> Some { Name = name; Ticker = ticker; ExchangeCode = code; SecurityType = tryText "securityType" entry }
                     | _ -> None)
                 |> List.ofSeq
 
@@ -237,8 +280,13 @@ module private Services =
             | Error reason -> Error(ParseFailed(isin, reason)))
 
     /// Asks the quote service for a symbol's price. Returns the price and its supported currency,
-    /// or None when the service knows the symbol but has neither a price nor a currency for it.
-    let fetchQuote (sources: SecuritySources) (isin: Isin) (symbol: string) : Result<(Price * Currency) option, SecurityError> =
+    /// or None when the service knows the symbol but has neither a price nor a currency for it,
+    /// together with the long name the service reports, when it reports one.
+    let fetchQuoteAndName
+        (sources: SecuritySources)
+        (isin: Isin)
+        (symbol: string)
+        : Result<(Price * Currency) option * string option, SecurityError> =
         use request =
             new HttpRequestMessage(
                 HttpMethod.Get,
@@ -266,16 +314,46 @@ module private Services =
 
                 match meta with
                 | Some meta when meta.ValueKind = JsonValueKind.Object ->
+                    let longName = tryText "longName" meta
+
                     if isBlank "currency" meta && isBlank "regularMarketPrice" meta then
-                        Ok None
+                        Ok(None, longName)
                     else
                         match tryText "currency" meta, meta.TryGetProperty "regularMarketPrice" with
                         | Some currency, (true, price) when price.ValueKind = JsonValueKind.Number ->
-                            priceOf isin currency (price.GetDecimal()) |> Result.map Some
+                            priceOf isin currency (price.GetDecimal()) |> Result.map (fun quoted -> Some quoted, longName)
                         | _ -> incomplete
                 | _ -> incomplete
             with error ->
                 Error(ParseFailed(isin, error.Message)))
+
+    /// Asks the quote service for a symbol's price, as fetchQuoteAndName does without the name.
+    let fetchQuote (sources: SecuritySources) (isin: Isin) (symbol: string) : Result<(Price * Currency) option, SecurityError> =
+        fetchQuoteAndName sources isin symbol |> Result.map fst
+
+    /// Guesses a category from the listing's security type and the quote's long name. Keywords
+    /// are matched as whole words, without regard to case, only for exchange-traded products, so a stock named
+    /// for gold stays a stock. The first matching rule wins.
+    let guessCategory (securityType: string option) (longName: string option) : Category option =
+        let has (words: string list) =
+            longName
+            |> Option.exists (fun name ->
+                words
+                |> List.exists (fun word ->
+                    Text.RegularExpressions.Regex.IsMatch(
+                        name,
+                        @"\b" + Text.RegularExpressions.Regex.Escape word + @"\b",
+                        Text.RegularExpressions.RegexOptions.IgnoreCase ||| Text.RegularExpressions.RegexOptions.CultureInvariant
+                    )))
+
+        match securityType with
+        | Some("Common Stock" | "ADR" | "Depositary Receipt") -> Some Stocks
+        | Some "ETP" when has [ "Bond"; "Govt"; "Treasury" ] -> Some Bonds
+        | Some "ETP" when has [ "Gold" ] -> Some Gold
+        | Some "ETP" when has [ "Managed Futures"; "Trend" ] -> Some Cta
+        | Some "ETP" when has [ "Money Market"; "Liquidity" ] -> Some Cash
+        | Some "ETP" -> Some Stocks
+        | _ -> None
 
 module Securities =
     let schemaScript: string =
@@ -288,6 +366,25 @@ module Securities =
 
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
+
+    /// The category a stored code names; None for a missing or unknown code.
+    let private categoryOfCode (code: string) : Category option =
+        match code with
+        | "Cash" -> Some Cash
+        | "Bonds" -> Some Bonds
+        | "Stocks" -> Some Stocks
+        | "Gold" -> Some Gold
+        | "Cta" -> Some Cta
+        | _ -> None
+
+    /// The code a category is stored as.
+    let private categoryCode (category: Category) : string =
+        match category with
+        | Cash -> "Cash"
+        | Bonds -> "Bonds"
+        | Stocks -> "Stocks"
+        | Gold -> "Gold"
+        | Cta -> "Cta"
 
     let private ofRow (row: Row) : Security option =
         let quote =
@@ -302,12 +399,19 @@ module Securities =
                 | _ -> None
 
         match Isin.parse (Sql.text "isin" row), quote with
-        | Ok isin, Some quote -> Some { Isin = isin; Name = Sql.text "name" row; Quote = quote }
+        | Ok isin, Some quote ->
+            Some
+                {
+                    Isin = isin
+                    Name = Sql.text "name" row
+                    Quote = quote
+                    Category = Sql.optionalText "category" row |> Option.bind categoryOfCode
+                }
         | _ -> None
 
     let read (database: Query) (isin: Isin) : Security option =
         database.query (
-            """select s.isin, s.name, s.currency, p.on_date, p.price
+            """select s.isin, s.name, s.currency, s.category, p.on_date, p.price
                from se_security s
                left join se_price p on p.isin = s.isin
                where s.isin = @isin
@@ -323,6 +427,49 @@ module Securities =
         |> List.distinct
         |> List.choose (fun isin -> read database isin |> Option.map (fun security -> isin, security))
         |> Map.ofList
+
+    let list (database: Query) : Security list =
+        database.query (
+            """select s.isin, s.name, s.currency, s.category, p.on_date, p.price
+               from se_security s
+               left join se_price p
+                 on p.isin = s.isin
+                and p.on_date = (select max(latest.on_date) from se_price latest where latest.isin = s.isin)
+               order by s.name, s.isin""",
+            []
+        )
+        |> List.choose ofRow
+
+    let categorise
+        (send: SecurityCategorised -> Result<unit, SendError>)
+        (database: Database)
+        (isin: Isin)
+        (category: Category)
+        : Result<unit, CategoryError> =
+        match
+            database.query (
+                "select category from se_security where isin = @isin",
+                [ "@isin", Sql.value (Isin.value isin) ]
+            )
+            |> List.tryHead
+        with
+        | None -> Error(UnknownSecurity isin)
+        | Some row ->
+            if Sql.optionalText "category" row |> Option.bind categoryOfCode = Some category then
+                Ok()
+            else
+                database.execute (
+                    "update se_security set category = @category where isin = @isin",
+                    [
+                        "@category", Sql.value (categoryCode category)
+                        "@isin", Sql.value (Isin.value isin)
+                    ]
+                )
+                |> ignore
+
+                match send { Isin = isin; Category = category } with
+                | Ok() -> Ok()
+                | Error(HandlerFailed(messageType, error)) -> Error(CategoryError.BusFailed(messageType, error))
 
     /// Reads a stored security on a unit of work that is rolled back straight away, so nothing is
     /// held open while the services are called.
@@ -343,6 +490,7 @@ module Securities =
         (isin: Isin)
         (listing: Listing)
         (quoted: (Price * Currency) option)
+        (category: Category option)
         : Result<Security, SecurityError> =
         let work = connection.beginTransaction ()
 
@@ -354,8 +502,8 @@ module Securities =
 
         try
             work.Database.execute (
-                """insert into se_security (isin, name, ticker, exch_code, currency, checked_on)
-                   values (@isin, @name, @ticker, @exchange, @currency, @today)""",
+                """insert into se_security (isin, name, ticker, exch_code, currency, checked_on, category)
+                   values (@isin, @name, @ticker, @exchange, @currency, @today, @category)""",
                 [
                     "@isin", Sql.value (Isin.value isin)
                     "@name", Sql.value listing.Name
@@ -363,6 +511,7 @@ module Securities =
                     "@exchange", Sql.value listing.ExchangeCode
                     "@currency", Sql.value (quoted |> Option.map (snd >> Currency.code) |> Option.toObj)
                     "@today", Sql.value (Sql.dateText today)
+                    "@category", Sql.value (category |> Option.map categoryCode |> Option.toObj)
                 ]
             )
             |> ignore
@@ -386,10 +535,19 @@ module Securities =
 
                     bus.send work.Database update |> Result.map (fun () -> Priced(price, currency, today))
 
-            match announced with
+            let announcedWithCategory =
+                announced
+                |> Result.bind (fun quote ->
+                    match category with
+                    | None -> Ok quote
+                    | Some guessed ->
+                        let categorised: SecurityCategorised = { Isin = isin; Category = guessed }
+                        bus.send work.Database categorised |> Result.map (fun () -> quote))
+
+            match announcedWithCategory with
             | Ok quote ->
                 work.commit ()
-                Ok { Isin = isin; Name = listing.Name; Quote = quote }
+                Ok { Isin = isin; Name = listing.Name; Quote = quote; Category = category }
             | Error(HandlerFailed(messageType, error)) ->
                 rollBack ()
                 Error(BusFailed(messageType, error))
@@ -444,8 +602,9 @@ module Securities =
                         match Services.quoteSuffix listing.ExchangeCode with
                         | None -> Error(NotFound isin)
                         | Some suffix ->
-                            Services.fetchQuote sources isin (Services.quoteSymbol suffix listing.Ticker)
-                            |> Result.bind (store bus connection today isin listing)
+                            Services.fetchQuoteAndName sources isin (Services.quoteSymbol suffix listing.Ticker)
+                            |> Result.bind (fun (quoted, longName) ->
+                                store bus connection today isin listing quoted (Services.guessCategory listing.SecurityType longName))
 
             isin, outcome)
 

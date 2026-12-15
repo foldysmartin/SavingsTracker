@@ -667,7 +667,7 @@ module SecuritiesTests =
         stubListings stub delisted [ "TEGNA INC", "TGNA", "US" ]
         stubQuoteRaw stub "TGNA" 200 quoteBody
 
-    let private unquotedSecurity = { Isin = isin delisted; Name = "TEGNA INC"; Quote = Unquoted }
+    let private unquotedSecurity = { Isin = isin delisted; Name = "TEGNA INC"; Quote = Unquoted; Category = Some Stocks }
 
     [<Theory>]
     [<InlineData("""{ "currency": null, "symbol": "TGNA" }""")>]

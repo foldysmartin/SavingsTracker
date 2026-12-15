@@ -13,6 +13,42 @@ type Quote =
     /// The quote service knows the security but had no price for it when it was resolved.
     | Unquoted
 
+/// The kind of holding a security is counted as.
+type Category =
+    /// Money held as cash.
+    | Cash
+    /// Bonds and bond funds.
+    | Bonds
+    /// Stocks and stock funds.
+    | Stocks
+    /// Gold.
+    | Gold
+    /// Managed futures (commodity trading advisor) funds.
+    | Cta
+
+/// One value for each category.
+type CategoryTable<'a> =
+    {
+        /// The value for Cash.
+        Cash: 'a
+        /// The value for Bonds.
+        Bonds: 'a
+        /// The value for Stocks.
+        Stocks: 'a
+        /// The value for Gold.
+        Gold: 'a
+        /// The value for Cta.
+        Cta: 'a
+    }
+
+/// Reads and builds per-category tables.
+module CategoryTable =
+    /// The field of the table that belongs to the category.
+    val get: category: Category -> table: CategoryTable<'a> -> 'a
+
+    /// Builds a table by calling the function exactly once for each category.
+    val init: create: (Category -> 'a) -> CategoryTable<'a>
+
 /// A stored security.
 type Security =
     {
@@ -22,6 +58,8 @@ type Security =
         Name: string
         /// The latest price, or Unquoted.
         Quote: Quote
+        /// The category the security is counted as, or None while it is uncategorised.
+        Category: Category option
     }
 
 /// Sent whenever a price row is written: on first resolve and on a refresh that changed the price.
@@ -37,6 +75,16 @@ type PriceUpdated =
         PricedOn: DateOnly
     }
 
+/// Sent when a security is stored with a guessed category, after PriceUpdated when the security
+/// has a price.
+type SecurityCategorised =
+    {
+        /// The security that was categorised.
+        Isin: Isin
+        /// The category it was given.
+        Category: Category
+    }
+
 /// The base addresses of the external services securities are looked up in.
 type SecuritySources =
     {
@@ -45,6 +93,13 @@ type SecuritySources =
         /// The base address of the quote service (Yahoo).
         YahooUrl: string
     }
+
+/// The ways changing a security's category can fail.
+type CategoryError =
+    /// No security with the ISIN is stored.
+    | UnknownSecurity of Isin
+    /// A subscriber of SecurityCategorised reported an error.
+    | BusFailed of messageType: Type * error: HandlerError
 
 /// The ways resolving or refreshing a security can fail.
 type SecurityError =
@@ -96,6 +151,21 @@ module Securities =
     /// are absent from the map.
     val readMany: database: Query -> isins: Isin list -> Map<Isin, Security>
 
+    /// Reads every stored security, priced or unquoted, ordered by name and then ISIN. Never
+    /// fetches. A stored row that cannot be read back is left out, as read treats it.
+    val list: database: Query -> Security list
+
+    /// Sets a stored security's category and sends SecurityCategorised. Setting the category the
+    /// security already has writes and sends nothing. An ISIN that is not stored is
+    /// UnknownSecurity; a failing subscriber is BusFailed. The caller owns the unit of work and
+    /// rolls it back on an error; categorise never commits.
+    val categorise:
+        send: (SecurityCategorised -> Result<unit, SendError>) ->
+        database: Database ->
+        isin: Isin ->
+        category: Category ->
+            Result<unit, CategoryError>
+
     /// Returns the stored security, or fetches it when absent: the primary listing comes from the
     /// listing service and the price from the quote service.
     ///
@@ -108,6 +178,17 @@ module Securities =
     /// a list is NotFound without a request. A failing quote for the chosen listing is reported as
     /// it is; no other listing is tried. The chosen exchange is stored, so a refresh quotes the
     /// same symbol.
+    ///
+    /// A fetched security is stored with a guessed category. The guess uses the listing service's
+    /// security type and the quote service's long name: Common Stock, ADR and Depositary Receipt
+    /// are Stocks. An ETP is Bonds when the long name contains Bond, Govt or Treasury; otherwise
+    /// Gold for Gold; Cta for Managed Futures or Trend; Cash for Money Market or Liquidity;
+    /// otherwise, including without a long name, Stocks. Keywords are matched as whole words, without regard to
+    /// case and only for an ETP, in that order. Any other or missing type leaves the security
+    /// uncategorised. The guess never fails a resolve, and a refresh never changes the category.
+    /// A guess that matches is announced with SecurityCategorised, after PriceUpdated, in the same
+    /// unit of work; a failing subscriber rolls the security back and is reported as BusFailed. No
+    /// guess, or a security that is already stored, sends nothing.
     ///
     /// A fetched security is stored with its first price and announced with PriceUpdated, all in
     /// one unit of work that commits on success and rolls back on any error, including a failing

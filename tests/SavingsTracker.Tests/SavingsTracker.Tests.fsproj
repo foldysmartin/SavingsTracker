@@ -9,10 +9,12 @@
     <Compile Include="BusTests.fs" />
     <Compile Include="AccountIdTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
+    <Compile Include="CategoryTableTests.fs" />
     <Compile Include="RatesTests.fs" />
     <Compile Include="SecuritiesTests.fs" />
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Overview/ValuationSteps.fs" />
+    <Compile Include="Securities/CategorySteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
@@ -32,6 +34,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Transactions/Features/UnknownSecurity.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.UnknownSecurity.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Securities/Features/Categories.feature">
+      <LogicalName>SavingsTracker.Tests.Securities.Features.Categories.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>

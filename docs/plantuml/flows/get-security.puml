@@ -1,0 +1,25 @@
+@startuml get-security
+title Get a security that is not stored
+autonumber
+participant "Caller\n(Avanza.Import / manual entry)" as caller
+participant Securities
+database SQLite
+participant OpenFIGI <<external>>
+participant Yahoo <<external>>
+participant InMemoryBus
+
+caller -> Securities : Resolve the ISIN (resolve / resolveMany)
+Securities -> SQLite : Read the stored security (se_*)
+note right: A stored security needs this read only: no request, no event.
+Securities -> OpenFIGI : Look up the primary listing for the ISIN (OpenFIGI /v3/mapping)
+Securities -> Yahoo : Get the latest price and long name for the listing (Yahoo /v8/finance/chart)
+Securities -> SQLite : Save the security with its guessed category
+Securities -> InMemoryBus : Announce the new price (PriceUpdated)
+Securities -> InMemoryBus : Announce the guessed category (SecurityCategorised),\nonly when a category is guessed
+Securities -> SQLite : Commit the security
+Securities --> caller : Return the security
+note over Securities
+  An unquoted security is stored without a price and sends no PriceUpdated.
+  Any failure rolls that security back.
+end note
+@enduml

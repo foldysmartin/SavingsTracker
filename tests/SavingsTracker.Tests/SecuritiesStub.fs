@@ -17,6 +17,8 @@ type SecuritiesStub() =
     let unpriced = ConcurrentDictionary<string, bool>()
     let prices = ConcurrentDictionary<string, string>()
     let currencies = ConcurrentDictionary<string, string>()
+    let securityTypes = ConcurrentDictionary<string, string>()
+    let longNames = ConcurrentDictionary<string, string>()
 
     let exchangeCodes = [ "US"; "LN"; "GR"; "IM"; "NA"; "SM"; "SS"; "GY"; "FP"; "FH" ]
 
@@ -34,7 +36,13 @@ type SecuritiesStub() =
             """{ "warning": "No identifier found." }"""
         else
             exchangeCodes
-            |> List.map (fun code -> sprintf """{ "name": "%s NAME", "ticker": "%s", "exchCode": "%s" }""" isin isin code)
+            |> List.map (fun code ->
+                let securityType =
+                    match securityTypes.TryGetValue isin with
+                    | true, kind -> sprintf """, "securityType": "%s" """ kind
+                    | false, _ -> ""
+
+                sprintf """{ "name": "%s NAME", "ticker": "%s", "exchCode": "%s"%s }""" isin isin code securityType)
             |> String.concat ","
             |> sprintf """{ "data": [ %s ] }"""
 
@@ -48,9 +56,14 @@ type SecuritiesStub() =
     let quote (request: IRequestMessage) : string =
         let isin = quotedIsin request.Path
 
+        let longName =
+            match longNames.TryGetValue isin with
+            | true, name -> sprintf """, "longName": "%s" """ name
+            | false, _ -> ""
+
         let meta =
             if unpriced.ContainsKey isin then
-                """{ "currency": null, "regularMarketPrice": null }"""
+                sprintf """{ "currency": null, "regularMarketPrice": null%s }""" longName
             else
                 let price =
                     match prices.TryGetValue isin with
@@ -62,7 +75,7 @@ type SecuritiesStub() =
                     | true, quoted -> quoted
                     | false, _ -> "SEK"
 
-                sprintf """{ "currency": "%s", "regularMarketPrice": %s }""" currency price
+                sprintf """{ "currency": "%s", "regularMarketPrice": %s%s }""" currency price longName
 
         sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta
 
@@ -106,6 +119,12 @@ type SecuritiesStub() =
 
     /// Makes the quote service answer the ISIN's price in the currency.
     member _.QuotesIn(isin: string, currency: string) = currencies.[isin] <- currency
+
+    /// Makes the listing service report the security type of the ISIN's listings. Left out by default.
+    member _.HasSecurityType(isin: string, securityType: string) = securityTypes.[isin] <- securityType
+
+    /// Makes the quote service report the ISIN's long name. Left out by default.
+    member _.HasLongName(isin: string, longName: string) = longNames.[isin] <- longName
 
     /// Makes the quote service answer the ISIN's quote with the status.
     member _.QuoteFails(isin: string, status: int) =
