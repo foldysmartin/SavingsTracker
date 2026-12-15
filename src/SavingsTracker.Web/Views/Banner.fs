@@ -60,6 +60,10 @@ module Banner =
     let success (message: string) : XmlNode =
         div [ _class "mb-6 rounded border border-green-300 bg-green-50 px-4 py-3 text-green-900" ] [ str message ]
 
+    /// The red banner carrying one line of text.
+    let failure (message: string) : XmlNode =
+        div [ _class "mb-6 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-900" ] [ str message ]
+
     /// The banner for a finished import: the inserted count, why nothing was inserted, or the
     /// failures with their reasons. ``accountExists`` says whether the account had rows already,
     /// which is what separates "nothing new" from "the account was never created".

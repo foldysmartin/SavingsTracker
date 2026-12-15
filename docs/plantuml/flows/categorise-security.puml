@@ -1,0 +1,22 @@
+@startuml categorise-security
+title Categorise a security from the securities page
+autonumber
+participant "Giraffe handlers" as handler
+participant Securities
+database SQLite
+participant InMemoryBus
+
+handler -> handler : Check the posted ISIN and category (POST /securities/{isin}/category)
+handler -> Securities : Set the security's category (categorise)
+Securities -> SQLite : Read the stored security (se_*)
+Securities -> SQLite : Save the new category
+Securities -> InMemoryBus : Announce the new category (SecurityCategorised)
+note right: Only when the category changed: a security that already has the category is left as it is, nothing is saved and no event is sent.
+Securities --> handler : Return the outcome
+handler -> SQLite : Commit, or roll back on failure
+handler -> handler : Render the securities page with a banner
+note over handler
+  The page is re-rendered with a banner and a status: saved (200) · invalid ISIN or category,
+  nothing written (400) · unknown security (404) · a subscriber failed or threw, rolled back (500).
+end note
+@enduml

@@ -237,6 +237,71 @@ let ratesRefreshHandler: HttpHandler =
 
         htmlView (renderRates ctx banner) next ctx
 
+/// Renders the securities page from the stored securities, with an optional banner above the table.
+let private renderSecurities (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+    let database = ctx.GetService<AppDatabase>()
+    let securities = Securities.list (Connection.readDatabase database.Connection)
+    Views.Securities.securitiesPage (csrfToken ctx) securities banner
+
+/// Lists every stored security with its category.
+let securitiesHandler: HttpHandler =
+    fun next ctx -> htmlView (renderSecurities ctx None) next ctx
+
+/// The route that sets one security's category.
+let private categoryRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/securities/%s/category"
+
+/// Sets one security's category in one unit of work and re-renders the securities page with the
+/// outcome. A posted ISIN or category that cannot be parsed writes nothing.
+let categoryHandler (rawIsin: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            let database = ctx.GetService<AppDatabase>()
+            let! form = ctx.Request.ReadFormAsync()
+
+            let posted =
+                match form.TryGetValue "category" with
+                | true, values when values.Count > 0 -> string values.[0]
+                | _ -> ""
+
+            let page (status: int) (banner: XmlNode) =
+                ctx.Response.StatusCode <- status
+                htmlView (renderSecurities ctx (Some banner)) next ctx
+
+            match Isin.parse rawIsin, Views.Securities.parseCategory posted with
+            | Error _, _ -> return! page 400 (Views.Banner.failure (sprintf "%s is not a valid ISIN." rawIsin))
+            | _, None ->
+                let reason = if posted = "" then "Choose a category." else sprintf "%s is not a category." posted
+                return! page 400 (Views.Banner.failure reason)
+            | Ok isin, Some category ->
+                let work = database.Connection.beginTransaction ()
+
+                let outcome =
+                    try
+                        match Securities.categorise (fun message -> database.Bus.send work.Database message) work.Database isin category with
+                        | Ok() ->
+                            work.commit ()
+                            Ok()
+                        | Error error ->
+                            work.rollback ()
+                            Error(Some error)
+                    with _ ->
+                        work.rollback ()
+                        Error None
+
+                match outcome with
+                | Ok() ->
+                    let name =
+                        Securities.read (Connection.readDatabase database.Connection) isin
+                        |> Option.map (fun security -> security.Name)
+                        |> Option.defaultValue (Isin.value isin)
+
+                    return! page 200 (Views.Banner.success (sprintf "Saved %s: %s" name (Views.Securities.categoryLabel category)))
+                | Error(Some(CategoryError.UnknownSecurity _)) ->
+                    return! page 404 (Views.Banner.failure (sprintf "Unknown security %s" (Isin.value isin)))
+                | Error _ ->
+                    return! page 500 (Views.Banner.failure (sprintf "The category of %s could not be saved." (Isin.value isin)))
+        }
+
 /// The route that addresses one account by the name in its single path segment.
 let private accountRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
 
@@ -345,6 +410,8 @@ let webApp: HttpHandler =
         POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
         POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
 
+        GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
+        POST >=> routef categoryRoute (fun (rawIsin: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
         GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
         POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
         GET >=> routef transactionsRoute transactionsHandler

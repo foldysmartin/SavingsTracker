@@ -298,6 +298,15 @@ type TestHostSteps() =
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
+    let categoryOf (text: string) =
+        match text with
+        | "Cash" -> SavingsTracker.Securities.Category.Cash
+        | "Bonds" -> SavingsTracker.Securities.Category.Bonds
+        | "Stocks" -> SavingsTracker.Securities.Category.Stocks
+        | "Gold" -> SavingsTracker.Securities.Category.Gold
+        | "Cta" -> SavingsTracker.Securities.Category.Cta
+        | other -> failwithf "Unknown category %s" other
+
     let mutable accountCreated = false
 
     let ensureAccount () =
@@ -535,6 +544,9 @@ type TestHostSteps() =
         let status, html = (web.Get path).Result
         web.LastStatus <- status
         web.LastPage <- html
+
+    [<Then("the response status is (\\d+)")>]
+    member _.ThenTheResponseStatusIs(status: int) = Assert.Equal(status, web.LastStatus)
 
     [<Then("the response is 404")>]
     member _.ThenTheResponseIs404() = Assert.Equal(404, web.LastStatus)
@@ -911,3 +923,126 @@ type TestHostSteps() =
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
         Assert.Equal(count, web.Securities.RequestCount)
+
+    [<Given("the web security (\\S+) is stored")>]
+    member _.GivenTheWebSecurityIsStored(isin: string) =
+        web.Resolve(Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
+
+    [<Given("the web security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
+    member _.GivenTheWebSecurityIsCategorisedAs(isin: string, category: string) =
+        let work = web.Connection.beginTransaction ()
+
+        let outcome =
+            SavingsTracker.Securities.Securities.categorise
+                (fun message -> web.Bus.send work.Database message)
+                work.Database
+                (Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
+                (categoryOf category)
+
+        match outcome with
+        | Ok() -> work.commit ()
+        | Error error ->
+            work.rollback ()
+            failwithf "The security could not be categorised: %A" error
+
+    [<Given("a subscriber of security categories fails")>]
+    member _.GivenASubscriberOfSecurityCategoriesFails() =
+        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ -> Error "The subscriber failed.")
+
+    [<Given("a subscriber of security categories throws")>]
+    member _.GivenASubscriberOfSecurityCategoriesThrows() =
+        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ ->
+            failwith "The subscriber threw.")
+
+    [<When("I open the securities page")>]
+    member _.WhenIOpenTheSecuritiesPage() =
+        let status, html = (web.Get "/securities").Result
+        Assert.Equal(200, status)
+        web.LastPage <- html
+
+    /// Posts the category form of a security, with the token the securities page carries unless
+    /// ``withToken`` is false.
+    member private _.SaveCategoryFields(fields: (string * string) list, isin: string, withToken: bool) =
+        let _, page = (web.Get "/securities").Result
+        let token = if withToken then [ "__RequestVerificationToken", web.TokenOf page ] else []
+
+        let status, html =
+            (web.PostForm(sprintf "/securities/%s/category" (Uri.EscapeDataString isin), token @ fields)).Result
+
+        web.LastStatus <- status
+        web.LastPage <- html
+
+    member private this.SaveCategory(category: string, isin: string, withToken: bool) =
+        this.SaveCategoryFields([ "category", category ], isin, withToken)
+
+    [<When("I save an empty category for the security (\\S+)")>]
+    member this.WhenISaveAnEmptyCategory(isin: string) = this.SaveCategory("", isin, true)
+
+    [<When("I save no category for the security (\\S+)")>]
+    member this.WhenISaveNoCategory(isin: string) = this.SaveCategoryFields([], isin, true)
+
+    [<When("I save the category (\\w+) for the security (\\S+)")>]
+    member this.WhenISaveTheCategory(category: string, isin: string) = this.SaveCategory(category, isin, true)
+
+    [<When("I save the category (\\w+) for the security (\\S+) without a token")>]
+    member this.WhenISaveTheCategoryWithoutAToken(category: string, isin: string) =
+        this.SaveCategory(category, isin, false)
+
+    [<Then("the page links to \"([^\"]+)\"")>]
+    member _.ThenThePageLinksTo(path: string) =
+        Assert.Contains(sprintf "href=\"%s\"" path, web.LastPage)
+
+    [<Then("the securities page lists (\\S+) before (\\S+)")>]
+    member _.ThenTheSecuritiesPageListsBefore(first: string, second: string) =
+        let before = web.LastPage.IndexOf(first, StringComparison.Ordinal)
+        let after = web.LastPage.IndexOf(second, StringComparison.Ordinal)
+        Assert.True(before >= 0 && after >= 0 && before < after, sprintf "%s does not come before %s." first second)
+
+    /// The category form rendered for one security.
+    member private _.CategoryFormOf(isin: string) =
+        let matched =
+            Regex.Match(web.LastPage, sprintf "<form[^>]*action=\"/securities/%s/category\"[^>]*>.*?</form>" isin, RegexOptions.Singleline)
+
+        Assert.True(matched.Success, sprintf "The page has no category form for %s." isin)
+        matched.Value
+
+    [<Then("the category form of (\\S+) offers the Uncategorised placeholder")>]
+    member this.ThenTheFormOffersThePlaceholder(isin: string) =
+        let placeholder = Regex.Match(this.CategoryFormOf isin, "<option[^>]*>Uncategorised</option>")
+        Assert.True(placeholder.Success, "The form has no Uncategorised option.")
+        Assert.Contains("disabled", placeholder.Value)
+        Assert.Contains("selected", placeholder.Value)
+
+    [<Then("the category form of (\\S+) does not offer the Uncategorised placeholder")>]
+    member this.ThenTheFormDoesNotOfferThePlaceholder(isin: string) =
+        Assert.DoesNotContain("Uncategorised", this.CategoryFormOf isin)
+
+    [<Then("the category form of (\\S+) offers the categories Cash, Bonds, Stocks, Gold and CTA")>]
+    member this.ThenTheFormOffersTheCategories(isin: string) =
+        let options =
+            [ for matched in Regex.Matches(this.CategoryFormOf isin, "<option[^>]*value=\"([^\"]+)\"[^>]*>([^<]*)</option>") ->
+                  matched.Groups.[1].Value, matched.Groups.[2].Value ]
+
+        Assert.Equal<(string * string) list>(
+            [ "Cash", "Cash"; "Bonds", "Bonds"; "Stocks", "Stocks"; "Gold", "Gold"; "Cta", "CTA" ],
+            options
+        )
+
+    [<Then("the category form of (\\S+) has (Cash|Bonds|Stocks|Gold|Cta) selected")>]
+    member this.ThenTheFormHasSelected(isin: string, category: string) =
+        let selected =
+            [ for matched in Regex.Matches(this.CategoryFormOf isin, "<option[^>]*>") do
+                  if matched.Value.Contains "selected" then
+                      yield matched.Value ]
+
+        match selected with
+        | [ only ] -> Assert.Contains(sprintf "value=\"%s\"" category, only)
+        | other -> failwithf "Expected exactly %s selected but found %A" category other
+
+    [<Then("the web security (\\S+) has the category (Cash|Bonds|Stocks|Gold|Cta)")>]
+    member this.ThenTheWebSecurityHasTheCategory(isin: string, category: string) =
+        Assert.Equal(Some(categoryOf category), (this.StoredSecurity isin) |> Option.bind (fun security -> security.Category))
+
+    [<Then("the web security (\\S+) has no category")>]
+    member this.ThenTheWebSecurityHasNoCategory(isin: string) =
+        Assert.Equal(None, (this.StoredSecurity isin) |> Option.bind (fun security -> security.Category))

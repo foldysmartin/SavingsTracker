@@ -53,6 +53,9 @@
     <EmbeddedResource Include="Web/Features/FormContract.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.FormContract.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/Securities.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.Securities.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
     </EmbeddedResource>

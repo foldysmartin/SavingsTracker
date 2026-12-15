@@ -1,0 +1,17 @@
+@startuml read-securities
+title Show the securities page
+autonumber
+participant "Giraffe handlers" as handler
+participant Securities
+database SQLite
+
+handler -> Securities : List every stored security (GET /securities, Securities.list)
+Securities -> SQLite : Read the stored securities, ordered by name (se_*)
+Securities --> handler : Return the securities with their categories
+handler -> handler : Render the page with a category select for each security
+note over handler
+  The read goes through Connection.readDatabase: no unit of work and no events.
+  With no stored securities the page shows "No securities yet." instead of the table.
+  Saving a category is a separate flow: see categorise-security.
+end note
+@enduml

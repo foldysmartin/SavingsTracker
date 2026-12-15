@@ -13,6 +13,7 @@
     <Compile Include="Views/Accounts.fs" />
     <Compile Include="Views/Transactions.fs" />
     <Compile Include="Views/Rates.fs" />
+    <Compile Include="Views/Securities.fs" />
     <Compile Include="AppDatabase.fs" />
     <Compile Include="Api/Import.fs" />
     <Compile Include="Api/TransactionForm.fs" />

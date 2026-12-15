@@ -139,6 +139,14 @@ module FeatureTests =
         member _.``Form contract scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type SecuritiesPageFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.Securities.feature"
+
+        [<Theory; MemberData(nameof SecuritiesPageFeature.Scenarios)>]
+        member _.``Securities page scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type HomeFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Web.Features.Home.feature"
