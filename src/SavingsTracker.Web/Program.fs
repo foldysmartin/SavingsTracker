@@ -128,8 +128,9 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
             let listed (failure: FailureClass) (error: string) =
                 ctx.Response.StatusCode <- FailureClass.status failure
-                let accounts = Overview.list (Connection.readDatabase database.Connection)
-                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts None (Some error)) next ctx
+                let query = Connection.readDatabase database.Connection
+                let accounts = Overview.list query
+                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts (Allocations.read query) None (Some error)) next ctx
 
             match AccountId.parse (text "name") with
             | Error reason -> return! listed InvalidInput reason
@@ -169,8 +170,8 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 /// Renders the accounts list, with an optional banner above it.
 let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
-    let accounts = Overview.list (Connection.readDatabase database.Connection)
-    Views.Accounts.accountsPage (csrfToken ctx) accounts banner None
+    let query = Connection.readDatabase database.Connection
+    Views.Accounts.accountsPage (csrfToken ctx) (Overview.list query) (Allocations.read query) banner None
 
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =

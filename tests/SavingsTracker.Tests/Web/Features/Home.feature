@@ -125,3 +125,61 @@ Feature: Home page
       | Deposit | 2025-08-29 | 1000.00 |
     Then the response status is 200
     And the web account "Throwing Import" has cash 1000.00
+
+  Scenario: An empty tracker shows the five categories at zero and the total
+    When I open the home page
+    Then the page reports "Allocation (SEK)"
+    And the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Stocks" shows "0.00" under "Value"
+    And the row "Stocks" shows "0.0 %" under "Share"
+    And the row "Cash" shows "0.00" under "Value"
+    And the row "Total" shows "0.00" under "Value"
+    And the row "Total" shows "0.0 %" under "Share"
+
+  Scenario: Values and shares show in category order
+    Given the quote for US0378331005 changes to 250.00
+    And a web account named "Allocation Home"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    And the web security US0378331005 is categorised as Stocks
+    When I open the home page
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Stocks" shows "250.00" under "Value"
+    And the row "Stocks" shows "78.1 %" under "Share"
+    And the row "Bonds" shows "0.00" under "Value"
+    And the row "Cash" shows "70.00" under "Value"
+    And the row "Cash" shows "21.9 %" under "Share"
+    And the row "Total" shows "320.00" under "Value"
+    And the row "Total" shows "100.0 %" under "Share"
+
+  Scenario: An uncategorised holding shows its row before the total
+    Given the quote for US0378331005 changes to 250.00
+    And a web account named "Allocation Uncategorised"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    When I open the home page
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Uncategorised, Total
+    And the row "Uncategorised" shows "250.00" under "Value"
+    And the row "Uncategorised" shows "78.1 %" under "Share"
+    And the row "Stocks" shows "0.00" under "Value"
+
+  Scenario: Categorising a security on the securities page moves its value on the home page
+    Given the quote for US0378331005 changes to 250.00
+    And a web account named "Allocation Moves"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    When I save the category Gold for the security US0378331005
+    And I open the home page
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Gold" shows "250.00" under "Value"
+    And the row "Gold" shows "78.1 %" under "Share"
+
+  Scenario: Accounts in several currencies still show the allocation in SEK
+    Given the web rates have been refreshed
+    And a web account named "Krona Cash"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    When I create a current account in the currency "USD" named "Dollar Cash"
+    And I set the cash of "Dollar Cash" to 10.00
+    And I open the home page
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the Cash value of the allocation is more than 100.00

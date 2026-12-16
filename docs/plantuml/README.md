@@ -86,4 +86,4 @@ One diagram per focus module, with its entry points as sections.
 | `overview-savings` | `Accounts.Overview` | `openDatabase` subscriptions, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
-| `allocations-update` | `Overview.Allocations` | `openDatabase` subscriptions, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates` |
+| `allocations-update` | `Overview.Allocations` | `openDatabase` subscriptions, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |

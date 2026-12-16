@@ -17,8 +17,8 @@ InMemoryBus -> overview : TransactionsWritten
 overview -> SQLite : Read the account's stored cash (ov_*)
 overview -> Securities : Read the securities the transactions name (readMany)
 overview -> SQLite : Save the new cash and each position's shares, costs, dividends and price (ov_*)
-overview -> Rates : Look up the stored exchange rates (exchangeRates)
-note right: Only for a position priced in another currency than the account.
+overview -> Rates : Look up the stored exchange rates once (exchangeRates)
+note right: Only for a position priced in another currency than the account; the one lookup serves every position.
 overview -> SQLite : Save each position's value (ov_*)
 note right
   A currency mismatch, an unknown security or a missing exchange rate
@@ -28,8 +28,8 @@ end note
 == A security's price changes ==
 InMemoryBus -> overview : PriceUpdated
 overview -> SQLite : Save the price on every account holding the security (ov_*)
-overview -> Rates : Look up the stored exchange rates (exchangeRates)
-note right: Only for a position priced in another currency than the account.
+overview -> Rates : Look up the stored exchange rates once (exchangeRates)
+note right: Only for a position priced in another currency than the account; the one lookup serves every position.
 overview -> SQLite : Save each position's value (ov_*)
 
 == Exchange rates are refreshed ==
@@ -42,6 +42,7 @@ overview -> SQLite : Save each position's value (ov_*)
 handler -> overview : List the accounts (list)
 overview -> SQLite : Read the accounts and their positions (ov_*)
 overview --> handler : Return the accounts
+note right: The home page also shows the allocation table, read by Overview.Allocations: see allocations-update.
 
 == Account page: GET /accounts/{name} ==
 handler -> overview : List the accounts to check this one was created (list)

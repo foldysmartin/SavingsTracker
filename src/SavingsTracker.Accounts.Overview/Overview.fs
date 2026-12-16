@@ -226,10 +226,23 @@ module Overview =
             )
             |> ignore)
 
-    /// Converts with the latest stored rates into the account currency.
-    let private storedRates (database: Database) (accountCurrency: Currency) (amount: Money) =
-        Rates.exchangeRates database accountCurrency
-        |> Result.bind (fun rates -> rates.Convert amount)
+    /// A converter with the latest stored rates into the account currency. The rates for a target
+    /// currency are read when the first amount is converted into it and reused for every later
+    /// one, so one update reads them at most once per currency and an update that converts
+    /// nothing needs no stored rates.
+    let private storedRates (database: Database) : Currency -> Money -> Result<Money, ExchangeRateError> =
+        let read = System.Collections.Generic.Dictionary<Currency, Result<ExchangeRates, ExchangeRateError>>()
+
+        fun accountCurrency amount ->
+            let rates =
+                match read.TryGetValue accountCurrency with
+                | true, found -> found
+                | _ ->
+                    let fresh = Rates.exchangeRates database accountCurrency
+                    read.[accountCurrency] <- fresh
+                    fresh
+
+            rates |> Result.bind (fun converter -> converter.Convert amount)
 
     /// Values each position in turn, stopping at the first that cannot be valued.
     let private revalueEach convert (database: Database) (positions: (string * Isin) list) =

@@ -158,12 +158,28 @@ type WebFixture() =
         bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
             Overview.updateRates database rates)
 
+        bus.subscribe<TransactionsWritten, SavingsTracker.Overview.AllocationError> (fun database written ->
+            SavingsTracker.Overview.Allocations.updateSavings database written)
+
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, SavingsTracker.Overview.AllocationError> (fun database update ->
+            SavingsTracker.Overview.Allocations.updateCurrent database update)
+
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, SavingsTracker.Overview.AllocationError> (fun database update ->
+            SavingsTracker.Overview.Allocations.updatePrice database update)
+
+        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, SavingsTracker.Overview.AllocationError> (fun database categorised ->
+            SavingsTracker.Overview.Allocations.updateCategory database categorised)
+
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, SavingsTracker.Overview.AllocationError> (fun database rates ->
+            SavingsTracker.Overview.Allocations.updateRates database rates)
+
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
         work.Database.execute (Overview.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
         work.Database.execute (CurrentModule.schemaScript, []) |> ignore
         work.Database.execute (SavingsTracker.Securities.Securities.schemaScript, []) |> ignore
+        work.Database.execute (SavingsTracker.Overview.Allocations.schemaScript, []) |> ignore
         work.commit ()
 
         opened, bus
@@ -1083,20 +1099,57 @@ type TestHostSteps() =
                     WebUtility.HtmlDecode(Regex.Replace(matched.Groups.[1].Value, "<[^>]+>", ""))
             ]
 
-        let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" web.LastPage
+        // The row is looked up table by table, so the headings are those of the table holding it.
+        let tables = [ for matched in Regex.Matches(web.LastPage, "<table[^>]*>.*?</table>", RegexOptions.Singleline) -> matched.Value ]
+
+        let rowsOf (table: string) =
+            [ for matched in Regex.Matches(table, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Value ]
+            |> List.map (textsOf "<td[^>]*>(.*?)</td>")
+
+        let table =
+            tables
+            |> List.tryFind (fun table -> rowsOf table |> List.exists (List.contains key))
+            |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key web.LastPage)
+
+        let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" table
 
         let index =
             headings
             |> List.tryFindIndex ((=) column)
             |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
 
-        let row =
-            [ for matched in Regex.Matches(web.LastPage, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Value ]
-            |> List.map (textsOf "<td[^>]*>(.*?)</td>")
-            |> List.tryFind (List.contains key)
-            |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key web.LastPage)
+        let row = rowsOf table |> List.find (List.contains key)
 
         Assert.Equal(expected, row.[index])
+
+    /// The text of each cell in each row of the allocation table.
+    member private _.AllocationRows() =
+        let section =
+            Regex.Match(web.LastPage, "<table[^>]*id=\"allocation\"[^>]*>.*?</table>", RegexOptions.Singleline)
+
+        Assert.True(section.Success, sprintf "The page has no allocation table: %s" web.LastPage)
+
+        [
+            for row in Regex.Matches(section.Value, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) ->
+                [
+                    for cell in Regex.Matches(row.Groups.[1].Value, "<td[^>]*>(.*?)</td>", RegexOptions.Singleline) ->
+                        WebUtility.HtmlDecode(Regex.Replace(cell.Groups.[1].Value, "<[^>]+>", ""))
+                        |> Option.ofObj
+                        |> Option.defaultValue ""
+                ]
+        ]
+        |> List.filter (List.isEmpty >> not)
+
+    [<Then("the allocation lists the rows (.+)")>]
+    member this.ThenTheAllocationListsTheRows(names: string) =
+        let expected = names.Split(',') |> Array.map (fun name -> name.Trim()) |> List.ofArray
+        Assert.Equal<string list>(expected, this.AllocationRows() |> List.map List.head)
+
+    [<Then("the Cash value of the allocation is more than ([\\d.]+)")>]
+    member this.ThenTheCashValueIsMoreThan(amount: string) =
+        let cash = this.AllocationRows() |> List.find (fun row -> List.head row = "Cash")
+        let value = Decimal.Parse(cash.[1], NumberStyles.Number, CultureInfo.InvariantCulture)
+        Assert.True(value > Decimal.Parse(amount, CultureInfo.InvariantCulture), sprintf "The Cash value was %s." cash.[1])
 
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =

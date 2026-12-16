@@ -309,3 +309,22 @@ Feature: Allocations
     When a new price of 20 USD is published for the allocation security SE0000000001
     Then the allocation price update fails because no exchange rate snapshot is stored
     And the allocation bucket Stocks is 1000.00 SEK
+
+  Scenario: Several conversions in one update read the exchange rates once
+    Given the allocation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And an allocation savings account "Savings" in SEK
+    And the allocation security SE0000000001 has the security type "Common Stock"
+    And the allocation security SE0000000001 is quoted at 10 USD
+    And the allocation security SE0000000001 is stored
+    And the allocation security SE0000000002 has the security type "Common Stock"
+    And the allocation security SE0000000002 is quoted at 10 USD
+    And the allocation security SE0000000002 is stored
+    When the allocation account "Savings" buys 10 of SE0000000001 and 10 of SE0000000002 in one write for 1000.00 each
+    Then the exchange rates were read 1 time by the last allocation update
+    And the allocation bucket Stocks is 2000.00 SEK
+
+  Scenario: An update that needs no conversion reads no exchange rates
+    Given an allocation savings account "Savings" in SEK
+    When the allocation account "Savings" deposits 500.00
+    Then the exchange rates were read 0 times by the last allocation update
+

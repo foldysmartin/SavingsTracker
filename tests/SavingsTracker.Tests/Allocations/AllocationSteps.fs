@@ -99,10 +99,26 @@ type AllocationSteps() =
     let money (currency: Currency) (amount: string) =
         Money.parse currency amount |> Result.defaultWith (fun reason -> failwith reason)
 
+    /// How many times the last unit of work read the stored exchange rate snapshots.
+    let mutable rateLookups = 0
+
+    /// Hands every statement to the real database and counts the lookups of the latest rate
+    /// snapshot, each of which starts by asking for the newest snapshot date.
+    let counting (inner: Database) : Database =
+        { new Database with
+            member _.query(sql, parameters) =
+                if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+                    rateLookups <- rateLookups + 1
+
+                inner.query (sql, parameters)
+
+            member _.execute(sql, parameters) = inner.execute (sql, parameters) }
+
     /// Runs the action in a unit of work of its own, committing when it succeeds.
     let inWork (action: Database -> Result<'a, 'e>) : Result<'a, 'e> =
         let work = connection.beginTransaction ()
-        let outcome = action work.Database
+        rateLookups <- 0
+        let outcome = action (counting work.Database)
 
         match outcome with
         | Ok _ -> work.commit ()
@@ -298,6 +314,25 @@ type AllocationSteps() =
                     Quantity.parse quantity |> Result.defaultWith (fun reason -> failwith reason)
                 )
             ]
+
+    [<When("the allocation account \"([^\"]+)\" buys (\\d+) of (\\S+) and (\\d+) of (\\S+) in one write for ([\\d.]+) each")>]
+    member _.WhenTheAccountBuysTwo(name: string, firstQuantity: string, firstIsin: string, secondQuantity: string, secondIsin: string, cost: string) =
+        let currency = accountCurrencies.[name]
+
+        let buy (isin: string) (quantity: string) =
+            Buy(
+                isinOf isin,
+                day,
+                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+                money currency cost,
+                None,
+                Quantity.parse quantity |> Result.defaultWith (fun reason -> failwith reason)
+            )
+
+        apply name [ buy firstIsin firstQuantity; buy secondIsin secondQuantity ]
+
+    [<Then("the exchange rates were read (\\d+) times? by the last allocation update")>]
+    member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)
 
     [<When("the allocation account \"([^\"]+)\" sells (\\d+) of (\\S+) for ([\\d.]+)")>]
     [<Given("the allocation account \"([^\"]+)\" sells (\\d+) of (\\S+) for ([\\d.]+)")>]

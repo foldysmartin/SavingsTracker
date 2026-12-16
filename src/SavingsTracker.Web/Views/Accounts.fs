@@ -4,6 +4,7 @@ open Giraffe.ViewEngine
 open SavingsTracker.Accounts
 open SavingsTracker.Securities
 open SavingsTracker.Messaging
+open SavingsTracker.Overview
 open SavingsTracker.Shared
 
 /// The list of accounts that have activity.
@@ -159,10 +160,72 @@ module Accounts =
             ]
         ]
 
-    /// Renders the accounts list, with an optional banner and error above the table.
+    /// A share as a percentage with one decimal and a percent sign, rounded half away from zero,
+    /// independent of the machine's culture.
+    let private shareText (share: decimal) : string =
+        let percentage = System.Math.Round(share * 100m, 1, System.MidpointRounding.AwayFromZero)
+        percentage.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " %"
+
+    /// One row of the allocation table: the bucket's name, its value in SEK and its share.
+    let private allocationRow (name: string) (holding: Holding) (rowClass: string) : XmlNode =
+        tr [ _class rowClass ] [
+            td [ _class "py-2 pr-4" ] [ str name ]
+            td [ _class "py-2 pr-4 text-right" ] [ str (Labels.amountText holding.Value) ]
+            td [ _class "py-2 pr-4 text-right" ] [ str (shareText holding.Share) ]
+        ]
+
+    /// The allocation section: the value held in each category in SEK and its share of the total.
+    /// Uncategorised is listed only when something is held without a category.
+    let private allocationSection (allocation: Allocation) : XmlNode =
+        let categories =
+            [
+                "Stocks", Stocks
+                "Bonds", Bonds
+                "Gold", Gold
+                "CTA", Cta
+                "Cash", Cash
+            ]
+
+        let uncategorised =
+            if Money.value allocation.Uncategorised.Value = 0m then
+                []
+            else
+                [ allocationRow "Uncategorised" allocation.Uncategorised "border-b border-gray-200" ]
+
+        let totalShare = if Money.value allocation.Total = 0m then 0m else 1m
+
+        section [ _class "mb-8" ] [
+            h2 [ _class "mb-3 text-xl font-bold text-gray-900" ] [ str "Allocation (SEK)" ]
+            table [ _id "allocation"; _class "w-full border-collapse text-left text-sm" ] [
+                thead [] [
+                    tr [ _class "border-b border-gray-300 text-gray-700" ] [
+                        th [ _class "py-2 pr-4 font-semibold" ] [ str "Category" ]
+                        th [ _class "py-2 pr-4 text-right font-semibold" ] [ str "Value" ]
+                        th [ _class "py-2 pr-4 text-right font-semibold" ] [ str "Share" ]
+                    ]
+                ]
+                tbody [] (
+                    [
+                        for name, category in categories ->
+                            allocationRow name (CategoryTable.get category allocation.Categories) "border-b border-gray-200"
+                    ]
+                    @ uncategorised
+                    @ [
+                        allocationRow
+                            "Total"
+                            { Value = allocation.Total; Share = totalShare }
+                            "border-t border-gray-300 font-semibold"
+                    ]
+                )
+            ]
+        ]
+
+    /// Renders the home page: an optional banner and error, the create and refresh forms, the
+    /// allocation, then the accounts list.
     let accountsPage
         (token: string)
         (accounts: Account list)
+        (allocation: Allocation)
         (banner: XmlNode option)
         (error: string option)
         : XmlNode =
@@ -201,5 +264,6 @@ module Accounts =
             @ errorLine
             @ [ createForm token ]
             @ [ refreshForm token ]
+            @ [ allocationSection allocation ]
             @ table
         )

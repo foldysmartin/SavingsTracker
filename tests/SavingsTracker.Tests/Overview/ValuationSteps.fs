@@ -55,6 +55,7 @@ type ValuationSteps() =
             Overview.updateRates database rates)
 
     let query = Connection.readDatabase connection
+    let mutable rateLookups = 0
     let feed = WireMockServer.Start()
 
     /// The ECB daily feed quoting the given rates against the euro.
@@ -243,12 +244,28 @@ type ValuationSteps() =
             }
 
         let work = connection.beginTransaction ()
+        rateLookups <- 0
 
-        match bus.send work.Database update with
+        // Counts the lookups of the latest rate snapshot, each of which starts by asking for the
+        // newest snapshot date.
+        let counting =
+            { new Database with
+                member _.query(sql, parameters) =
+                    if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+                        rateLookups <- rateLookups + 1
+
+                    work.Database.query (sql, parameters)
+
+                member _.execute(sql, parameters) = work.Database.execute (sql, parameters) }
+
+        match bus.send counting update with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The price could not be published: %A" error
+
+    [<Then("the exchange rates were read (\\d+) times? by the last price publication")>]
+    member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)
 
     [<Then("the second account's position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP)")>]
     member _.ThenTheSecondPositionIsWorth(isin: string, amount: string, currency: string) =

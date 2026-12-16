@@ -197,3 +197,16 @@ Feature: Account overview
     Then the import reports 1 inserted
     And the security US20030N1019 has dividends 30000000.00
     And the overview cash is 30000000.00
+
+  Scenario: A price change revalues several positions with one lookup of the exchange rates
+    Given a valuation account in SEK
+    And a second valuation account in SEK
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    And the second valuation account buys 5 of US0378331005
+    And a new price of 120 USD is published for US0378331005
+    Then the exchange rates were read 1 time by the last price publication
+    And the position US0378331005 is worth 1200.00 USD locally and 12000.00 SEK to the account
+    And the second account's position US0378331005 is worth 6000.00 SEK
+

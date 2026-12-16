@@ -2,6 +2,7 @@
 title Allocations are kept up to date
 autonumber
 participant InMemoryBus
+participant "Giraffe handlers" as handler
 participant "Overview.Allocations" as allocations
 participant Rates
 database SQLite
@@ -9,13 +10,14 @@ database SQLite
 == Transactions are written ==
 InMemoryBus -> allocations : TransactionsWritten
 allocations -> SQLite : Read the account's stored cash (al_*)
-allocations -> Rates : Look up the stored exchange rates (exchangeRates)
-note right: Only for an amount in another currency than SEK.
+allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
+note right
+  Only when the cash or a position's price is in another currency than SEK;
+  the one lookup serves every conversion in this update.
+end note
 allocations -> SQLite : Save the account's new cash and its worth in SEK (al_*)
 allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
 allocations -> SQLite : Read the price of each security traded (al_*)
-allocations -> Rates : Look up the stored exchange rates (exchangeRates)
-note right: Only for a security priced in another currency than SEK.
 allocations -> SQLite : Save each position's worth in SEK (al_*)
 note right
   A security with no stored price is worth nothing. A missing exchange rate is
@@ -33,8 +35,8 @@ note right: A missing exchange rate rolls back the sender's unit of work, so the
 InMemoryBus -> allocations : PriceUpdated
 allocations -> SQLite : Save the price, whether or not an account holds the security (al_*)
 allocations -> SQLite : Read the positions holding the security (al_*)
-allocations -> Rates : Look up the stored exchange rates (exchangeRates)
-note right: Only for a price in another currency than SEK.
+allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
+note right: Only for a price in another currency than SEK; the one lookup serves every position.
 allocations -> SQLite : Save each position's worth in SEK (al_*)
 
 == A security is categorised ==
@@ -48,7 +50,15 @@ allocations -> SQLite : Read the cash and positions held in another currency tha
 note right: The converter comes with the event, so Rates is not asked again.
 allocations -> SQLite : Save their worth in SEK (al_*)
 
-note over allocations
-  The allocation is read by Allocations.read; that read belongs to the page that shows it.
+== The home page reads the allocation ==
+handler -> allocations : Read the allocation (GET /, Allocations.read)
+allocations -> SQLite : Read the stored cash, positions and categories (al_*)
+allocations -> allocations : Place each value in its category's bucket and work out each share of the total
+allocations --> handler : Return the value and share of each category, Uncategorised and the total
+handler -> handler : Format each value as an amount and each share as a percentage with one decimal
+note over handler
+  The read goes through Connection.readDatabase: no unit of work and no events.
+  The page lists Stocks, Bonds, Gold, CTA and Cash, then Uncategorised only when its value is not zero, then the total.
+  The accounts list on the same page is read by Accounts.Overview: see overview-savings.
 end note
 @enduml

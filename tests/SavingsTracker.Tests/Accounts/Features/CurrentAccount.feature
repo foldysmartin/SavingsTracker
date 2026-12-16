@@ -110,3 +110,11 @@ Feature: Current accounts
     And the web account "Current Cash Throws" has cash 5.00
     When I open the account page for "Current Cash Throws"
     Then the page reports "5.00 SEK"
+
+  Scenario: Setting the cash of a foreign currency account without stored rates is a failed save and writes nothing
+    Given the rate feed fails
+    When I create a current account in the currency "USD" named "Dollar Without Rates"
+    And I set the cash of "Dollar Without Rates" to 10.00
+    Then the response status is 500
+    And the page reports "The cash could not be saved."
+    And the web account "Dollar Without Rates" has cash 0.00

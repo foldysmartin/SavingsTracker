@@ -104,9 +104,12 @@ module Allocations =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    /// Converts into SEK with the latest stored exchange rates.
-    let private storedRates (database: Query) (amount: Money) : Result<Money, ExchangeRateError> =
-        Rates.exchangeRates database SEK |> Result.bind (fun rates -> rates.Convert amount)
+    /// A converter into SEK with the latest stored exchange rates. The rates are read when the
+    /// first amount is converted and reused for every later one, so one update reads them at most
+    /// once and an update that converts nothing needs no stored rates.
+    let private storedRates (database: Query) : Money -> Result<Money, ExchangeRateError> =
+        let rates = lazy (Rates.exchangeRates database SEK)
+        fun amount -> rates.Value |> Result.bind (fun converter -> converter.Convert amount)
 
     /// The SEK worth of an amount in minor units of the given currency, rounded half away from
     /// zero to two decimals. An amount in SEK needs no rate.
@@ -238,12 +241,14 @@ module Allocations =
             for isin, shares in touched do
                 moveShares database name isin shares
 
-            saveCash (storedRates database) database name currency (stored + minorOf delta)
+            let convert = storedRates database
+
+            saveCash convert database name currency (stored + minorOf delta)
             |> Result.bind (fun () ->
                 touched
                 |> List.map (fun (isin, _) -> name, Isin.value isin)
                 |> List.distinct
-                |> revalueEach (storedRates database) database)
+                |> revalueEach convert database)
 
     let updateCurrent (database: Database) (update: CashUpdate) : Result<unit, AllocationError> =
         saveCash
