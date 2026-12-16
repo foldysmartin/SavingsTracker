@@ -6,7 +6,8 @@ Conventions for anyone — human or agent — working in this repository.
 
 `docs/adr/` is the source of truth. This file summarizes those records and defers to them;
 where a summary here and an ADR disagree, the ADR wins. Changing a decision means adding a
-new ADR that supersedes the old one — see [`docs/adr/README.md`](docs/adr/README.md).
+new ADR that supersedes the old one; a fact in an ADR that only needs correcting, such as its
+dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/README.md).
 
 ## Stack
 
@@ -60,8 +61,8 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
 - **Tests use the public surface.** No `InternalsVisibleTo`; reach a helper through the public
   function that calls it. See ADR 0011.
 - **One schema prefix per module.** See ADRs 0008 and 0009; the architecture tests enforce it.
-- **Diagrams.** User-facing flows are C4 dynamic `.puml` files under
-  [`docs/plantuml/flows/`](docs/plantuml/flows/), one file per flow. Containers map one-to-one to
-  `src/*.fsproj`. Rules: [`docs/plantuml/README.md`](docs/plantuml/README.md). After changing a
-  route, a bus subscription, or the daily rates job, update the diagram and run
+- **Diagrams.** Flows are PlantUML sequence diagrams under
+  [`docs/plantuml/flows/`](docs/plantuml/flows/). Each has one focus module and draws its calls one
+  level deep. Rules: [`docs/plantuml/README.md`](docs/plantuml/README.md). After changing a route,
+  a bus subscription, or the daily rates job, update the diagram and run
   `docs/plantuml/render.sh`.
