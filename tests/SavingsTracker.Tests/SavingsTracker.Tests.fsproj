@@ -41,6 +41,9 @@
     <EmbeddedResource Include="Transactions/Features/UnknownSecurity.feature">
       <LogicalName>SavingsTracker.Tests.Transactions.Features.UnknownSecurity.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Transactions/Features/AccountCurrency.feature">
+      <LogicalName>SavingsTracker.Tests.Transactions.Features.AccountCurrency.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Securities/Features/Categories.feature">
       <LogicalName>SavingsTracker.Tests.Securities.Features.Categories.feature</LogicalName>
     </EmbeddedResource>
