@@ -1,0 +1,50 @@
+name: PR
+
+on:
+  pull_request:
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.fsproj', '**/Directory.Build.props') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Build
+        run: dotnet build SavingsTracker.slnx -c Release
+
+      - name: Architecture tests
+        run: dotnet test tests/SavingsTracker.ArchitectureTests -c Release --no-build
+
+      - name: Tests with coverage
+        run: bash scripts/coverage.sh
+
+      - name: Publish coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage/report/Summary.txt') != '' }}
+        run: cat coverage/report/Summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/report
+          retention-days: 14
+          if-no-files-found: ignore

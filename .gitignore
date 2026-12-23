@@ -2,6 +2,9 @@
 bin/
 obj/
 
+# Coverage results and report
+coverage/
+
 # Node
 node_modules/
 
