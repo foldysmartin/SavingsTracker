@@ -15,7 +15,6 @@ open SavingsTracker.Accounts
 open SavingsTracker.Overview
 open SavingsTracker.Securities
 open SavingsTracker.InMemoryBus
-open SavingsTracker.Messaging
 open SavingsTracker.Rates
 
 module CurrentModule = SavingsTracker.Accounts.Current
@@ -64,9 +63,6 @@ type AllocationSteps() =
 
     let query = Connection.readDatabase connection
     let feed = WireMockServer.Start()
-    let mutable attempt: Result<unit, CashError> option = None
-    let mutable tradeAttempt: Result<int, TransactionError> option = None
-    let mutable publishAttempt: Result<unit, SendError> option = None
 
     /// The ECB daily feed quoting the given rates against the euro.
     let feedOf (usd: string) (sek: string) =
@@ -379,38 +375,6 @@ type AllocationSteps() =
         securities.Quotes(isin, price)
         securities.QuotesIn(isin, currency)
 
-    [<When("setting the cash of the allocation account \"([^\"]+)\" to (-?[\\d.]+) is attempted")>]
-    member _.WhenSettingTheCashIsAttempted(name: string, amount: string) =
-        attempt <-
-            Some(
-                inWork (fun database ->
-                    CurrentModule.updateCashAccount
-                        (fun message -> bus.send database message)
-                        database
-                        (accountOf name)
-                        (decimalOf amount))
-            )
-
-    [<When("the allocation account \"([^\"]+)\" tries to buy (\\d+) of (\\S+) for ([\\d.]+)")>]
-    member _.WhenTheAccountTriesToBuy(name: string, quantity: string, isin: string, cost: string) =
-        let currency = accountCurrencies.[name]
-
-        let buy =
-            Buy(
-                isinOf isin,
-                day,
-                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
-                money currency cost,
-                None,
-                Quantity.parse quantity |> Result.defaultWith (fun reason -> failwith reason)
-            )
-
-        tradeAttempt <-
-            Some(
-                inWork (fun database ->
-                    Transactions.apply (fun message -> bus.send database message) database (accountOf name) [ buy ])
-            )
-
     [<When("a new price of ([\\d.]+) (USD|EUR|GBP) is published for the allocation security (\\S+)")>]
     member _.WhenANewPriceIsPublished(price: string, currency: string, isin: string) =
         let update: PriceUpdated =
@@ -421,30 +385,7 @@ type AllocationSteps() =
                 PricedOn = day
             }
 
-        publishAttempt <- Some(inWork (fun database -> bus.send database update))
-
-    [<Then("the allocation price update fails because no exchange rate snapshot is stored")>]
-    member _.ThenThePriceUpdateFails() =
-        match publishAttempt with
-        | Some(Error(HandlerFailed(messageType, HandlerError failure))) ->
-            Assert.Equal(typeof<PriceUpdated>, messageType)
-            Assert.Equal(box (AllocationError.ExchangeRate NoSnapshot), failure)
-        | other -> failwithf "Expected the price update to fail on the bus but got %A" other
-
-    [<Then("the allocation account \"([^\"]+)\" has no transactions")>]
-    member _.ThenTheAccountHasNoTransactions(name: string) =
-        Assert.Empty(Transactions.read query (accountOf name) |> snd)
-
-    [<Then("the allocation update fails because no exchange rate snapshot is stored")>]
-    member _.ThenTheUpdateFailsForWantOfRates() =
-        match attempt, tradeAttempt with
-        | Some(Error(CashError.BusFailed(messageType, HandlerError failure))), _ ->
-            Assert.Equal(typeof<CashUpdate>, messageType)
-            Assert.Equal(box (AllocationError.ExchangeRate NoSnapshot), failure)
-        | _, Some(Error(TransactionError.BusFailed(messageType, HandlerError failure))) ->
-            Assert.Equal(typeof<TransactionsWritten>, messageType)
-            Assert.Equal(box (AllocationError.ExchangeRate NoSnapshot), failure)
-        | other -> failwithf "Expected the update to fail on the bus but got %A" other
+        inWork (fun database -> bus.send database update) |> succeeded "Publishing the new price"
 
     [<Then("the allocation total is (-?[\\d.]+) SEK")>]
     member _.ThenTheTotalIs(amount: string) = assertSek amount (Allocations.read query).Total

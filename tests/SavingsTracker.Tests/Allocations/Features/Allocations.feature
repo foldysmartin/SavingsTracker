@@ -200,22 +200,20 @@ Feature: Allocations
     When the price of the allocation security SE0000000001 is refreshed to 11 the next day
     Then the allocation bucket Stocks is 1100.00 SEK
 
-  Scenario: Cash in another currency fails without a stored rate snapshot
-    Given an allocation current account "Pounds" in EUR
-    And an allocation current account "Crowns" in SEK
-    And the cash of the allocation account "Crowns" is set to 50.00
-    When setting the cash of the allocation account "Pounds" to 100.00 is attempted
-    Then the allocation update fails because no exchange rate snapshot is stored
-    And the allocation total is 50.00 SEK
-    And the allocation bucket Cash is 50.00 SEK
+  Scenario: Cash in another currency is converted at the default rates before any refresh
+    Given an allocation current account "Euros" in EUR
+    When the cash of the allocation account "Euros" is set to 100.00
+    Then the allocation bucket Cash is 1100.00 SEK
+    And the allocation total is 1100.00 SEK
 
-  Scenario: Flows in SEK keep working without a stored rate snapshot
+  Scenario: Flows in SEK read no exchange rates
     Given an allocation savings account "Savings" in SEK
     And the allocation security SE0000000001 has the security type "Common Stock"
     And the allocation security SE0000000001 is stored
     When the allocation account "Savings" deposits 500.00
     And the allocation account "Savings" buys 2 of SE0000000001 for 200.00
-    Then the allocation bucket Stocks is 200.00 SEK
+    Then the exchange rates were read 0 times by the last allocation update
+    And the allocation bucket Stocks is 200.00 SEK
     And the allocation bucket Cash is 300.00 SEK
 
   Scenario: Shares are each bucket's part of the total
@@ -291,24 +289,21 @@ Feature: Allocations
     When the allocation account "Savings" buys 3 of SE0000000001 for 1.00
     Then the allocation bucket Stocks is 1.01 SEK
 
-  Scenario: A buy of a security priced in another currency fails without a stored rate snapshot
+  Scenario: A buy of a security priced in another currency is valued at the default rates before any refresh
     Given an allocation savings account "Savings" in SEK
     And the allocation security SE0000000001 has the security type "Common Stock"
     And the allocation security SE0000000001 is quoted at 10 USD
     And the allocation security SE0000000001 is stored
-    When the allocation account "Savings" tries to buy 10 of SE0000000001 for 1000.00
-    Then the allocation update fails because no exchange rate snapshot is stored
-    And the allocation total is 0.00 SEK
-    And the allocation account "Savings" has no transactions
+    When the allocation account "Savings" buys 10 of SE0000000001 for 1000.00
+    Then the allocation bucket Stocks is 1000.00 SEK
 
-  Scenario: A price in another currency fails without a stored rate snapshot
+  Scenario: A new price in another currency is valued at the default rates before any refresh
     Given an allocation savings account "Savings" in SEK
     And the allocation security SE0000000001 has the security type "Common Stock"
     And the allocation security SE0000000001 is stored
     And the allocation account "Savings" buys 10 of SE0000000001 for 1000.00
     When a new price of 20 USD is published for the allocation security SE0000000001
-    Then the allocation price update fails because no exchange rate snapshot is stored
-    And the allocation bucket Stocks is 1000.00 SEK
+    Then the allocation bucket Stocks is 2000.00 SEK
 
   Scenario: Several conversions in one update read the exchange rates once
     Given the allocation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
