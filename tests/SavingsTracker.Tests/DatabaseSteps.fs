@@ -34,7 +34,7 @@ module private Shared =
             if File.Exists candidate then File.Delete candidate
 
     do
-        DatabaseSetup.subscribeReadModels bus
+        Subscriptions.register bus
         DatabaseSetup.applySchemas connection
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 
