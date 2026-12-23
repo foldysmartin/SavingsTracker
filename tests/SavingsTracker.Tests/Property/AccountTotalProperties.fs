@@ -21,10 +21,17 @@ module AccountTotalProperties =
     let private required (outcome: Result<'a, 'e>) : 'a =
         outcome |> Result.defaultWith (fun error -> failwithf "%A" error)
 
-    /// Runs the action in a unit of work of its own, committing when it succeeds.
+    /// Runs the action in a unit of work of its own, committing when it succeeds. An exception rolls
+    /// it back too, because an open one would lock the shared database for every other test.
     let private inWork (connection: Connection) (action: Database -> Result<'a, 'e>) : Result<'a, 'e> =
         let work = connection.beginTransaction ()
-        let outcome = action work.Database
+
+        let outcome =
+            try
+                action work.Database
+            with _ ->
+                work.rollback ()
+                reraise ()
 
         match outcome with
         | Ok _ -> work.commit ()
@@ -113,14 +120,19 @@ module AccountTotalProperties =
 
             // Compared before the rollback, which would hide anything the refused sell wrote.
             let work = fixture.Connection.beginTransaction ()
-            let stored () = Transactions.read work.Database accountId, totalsOf work.Database accountId
-            let before = stored ()
-            let outcome = applyIn work.Database accountId [ oversell ]
-            let after = stored ()
-            work.rollback ()
 
-            Assert.Equal(Error(Oversell(isin, Valid.quantity held, excess)), outcome)
-            Assert.Equal(before, after)
+            try
+                let stored () = Transactions.read work.Database accountId, totalsOf work.Database accountId
+                let before = stored ()
+
+                Assert.Equal(
+                    Error(Oversell(isin, Valid.quantity held, excess)),
+                    applyIn work.Database accountId [ oversell ]
+                )
+
+                Assert.Equal(before, stored ())
+            finally
+                work.rollback ()
 
     let private listingService = SecuritiesStub()
 
