@@ -74,7 +74,7 @@ type SecuritySources =
 
 type CategoryError =
     | UnknownSecurity of Isin
-    | BusFailed of messageType: Type * error: HandlerError
+    | MessageNotStored of DatabaseError
 
 type SecurityError =
     | NotFound of Isin
@@ -83,7 +83,6 @@ type SecurityError =
     | FetchFailed of isin: Isin * reason: string
     | ParseFailed of isin: Isin * reason: string
     | StorageFailed of isin: Isin * reason: string
-    | BusFailed of messageType: Type * error: HandlerError
 
 type RefreshReport =
     {
@@ -441,7 +440,7 @@ module Securities =
         |> List.choose ofRow
 
     let categorise
-        (send: SecurityCategorised -> Result<unit, SendError>)
+        (send: Database -> SecurityCategorised -> Result<unit, DatabaseError>)
         (database: Database)
         (isin: Isin)
         (category: Category)
@@ -467,9 +466,9 @@ module Securities =
                 )
                 |> ignore
 
-                match send { Isin = isin; Category = category } with
+                match send database { Isin = isin; Category = category } with
                 | Ok() -> Ok()
-                | Error(HandlerFailed(messageType, error)) -> Error(CategoryError.BusFailed(messageType, error))
+                | Error error -> Error(CategoryError.MessageNotStored error)
 
     /// Reads a stored security on a unit of work that is rolled back straight away, so nothing is
     /// held open while the services are called.
@@ -548,9 +547,9 @@ module Securities =
             | Ok quote ->
                 work.commit ()
                 Ok { Isin = isin; Name = listing.Name; Quote = quote; Category = category }
-            | Error(HandlerFailed(messageType, error)) ->
+            | Error(DatabaseError reason) ->
                 rollBack ()
-                Error(BusFailed(messageType, error))
+                Error(StorageFailed(isin, reason))
         with error ->
             rollBack ()
             Error(StorageFailed(isin, error.Message))
@@ -720,9 +719,9 @@ module Securities =
                 | Ok() ->
                     work.commit ()
                     Ok true
-                | Error(HandlerFailed(messageType, error)) ->
+                | Error(DatabaseError reason) ->
                     rollBack ()
-                    Error(BusFailed(messageType, error))
+                    Error(StorageFailed(stored.Isin, reason))
         with error ->
             rollBack ()
             Error(StorageFailed(stored.Isin, error.Message))

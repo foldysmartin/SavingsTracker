@@ -40,7 +40,7 @@ module AccountTotalProperties =
         outcome
 
     let private applyIn (database: Database) (accountId: AccountId) (transactions: Transaction list) =
-        Transactions.apply (fun written -> fixture.Bus.send database written) database accountId transactions
+        Transactions.apply fixture.Bus.send database accountId transactions
 
     let private apply (connection: Connection) (accountId: AccountId) (transactions: Transaction list) =
         inWork connection (fun database -> applyIn database accountId transactions)
@@ -49,7 +49,7 @@ module AccountTotalProperties =
         let accountId = Valid.accountId (Guid.NewGuid().ToString "N")
 
         inWork connection (fun database ->
-            Transactions.create (fun created -> fixture.Bus.send database created) database accountId SEK)
+            Transactions.create fixture.Bus.send database accountId SEK)
         |> required
 
         accountId
@@ -148,7 +148,7 @@ module AccountTotalProperties =
             | None -> ()
             | Some chosen ->
                 inWork connection (fun database ->
-                    Securities.categorise (fun changed -> fixture.Bus.send database changed) database isin chosen)
+                    Securities.categorise fixture.Bus.send database isin chosen)
                 |> required
 
     // Each case has a database of its own: the allocation adds up every account, so in the shared

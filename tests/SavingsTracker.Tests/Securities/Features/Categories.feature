@@ -159,7 +159,7 @@ Feature: Security categories
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "Common Stock"
     And a category subscriber refuses every category
-    When the category security LU0000000001 is resolved and the bus fails
+    When the category security LU0000000001 fails to resolve because its category cannot be sent
     Then the category security LU0000000001 is not stored
 
   Scenario: Securities are listed by name with their category
@@ -210,7 +210,7 @@ Feature: Security categories
     And the category security LU0000000001 is already stored
     And a category subscriber refuses every category
     When the category security LU0000000001 is categorised as Gold
-    Then the category change fails on the bus
+    Then the category change fails because its message is not stored
     And the stored category security LU0000000001 is Stocks
 
   Scenario: A keyword inside a longer word does not match Gold

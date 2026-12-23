@@ -2,7 +2,6 @@ namespace SavingsTracker.Tests
 
 open global.Xunit
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
 
 /// Contract checks for the bus, kept as ordinary facts rather than scenarios because they describe
@@ -20,16 +19,12 @@ module BusTests =
         Assert.Equal(Ok(), bus.send database 42)
 
     [<Fact>]
-    let ``a failing handler yields HandlerFailed with the message type`` () =
+    let ``a failing handler fails the send with an error naming the message type`` () =
         let bus = InMemoryBus.create ()
 
         bus.subscribe<int, string> (fun _ _ -> Error "boom")
 
-        match bus.send database 42 with
-        | Ok() -> failwith "The send should have failed."
-        | Error(HandlerFailed(messageType, HandlerError error)) ->
-            Assert.Equal(typeof<int>, messageType)
-            Assert.Equal(box "boom", error)
+        Assert.Equal(Error(DatabaseError "a handler of Int32 failed: \"boom\""), bus.send database 42)
 
     [<Fact>]
     let ``a send stops at the first failing handler`` () =

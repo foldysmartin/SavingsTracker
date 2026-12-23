@@ -1,9 +1,7 @@
 namespace SavingsTracker.Accounts
 
-open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 /// Sent when a current account's cash is set, so the overview can mirror it.
 type CashUpdate =
@@ -36,13 +34,15 @@ type CurrentAccount =
 type CashError =
     /// The account has no cash row, so create has never run for it.
     | UnknownAccount of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    /// The message could not be stored, so nothing may be committed.
+    | MessageNotStored of DatabaseError
 
 /// The ways creating a current account can fail.
 type CreateError =
     /// The account already has a cash row.
     | AlreadyExists of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    /// The message could not be stored, so nothing may be committed.
+    | MessageNotStored of DatabaseError
 
 module Current =
     /// The SQL that creates the ca_ tables when absent. Idempotent.
@@ -50,7 +50,7 @@ module Current =
 
     /// Stores the account's cash row at zero and sends CurrentAccountCreated. Does not commit.
     val create:
-        send: (CurrentAccountCreated -> Result<unit, SendError>) ->
+        send: (Database -> CurrentAccountCreated -> Result<unit, DatabaseError>) ->
         database: Database ->
         accountId: AccountId ->
         currency: Currency ->
@@ -60,7 +60,7 @@ module Current =
     /// CashUpdate — there is no equality check and no event for "unchanged". UnknownAccount when
     /// create has never run. Does not commit.
     val updateCashAccount:
-        send: (CashUpdate -> Result<unit, SendError>) ->
+        send: (Database -> CashUpdate -> Result<unit, DatabaseError>) ->
         database: Database ->
         accountId: AccountId ->
         amount: decimal ->

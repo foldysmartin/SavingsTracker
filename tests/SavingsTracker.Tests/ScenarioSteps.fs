@@ -129,7 +129,7 @@ type ScenarioSteps() =
         let transactions = [ for _ in 1 .. count -> sampleBuy () ]
 
         applyOutcome <-
-            Some(Transactions.apply (fun _ -> Ok()) work.Database accountId transactions)
+            Some(Transactions.apply (fun _ _ -> Ok()) work.Database accountId transactions)
 
     // Shared setup
 
@@ -438,8 +438,7 @@ type ScenarioSteps() =
         // A unit of work: begin, apply the planned transactions through the shared bus so the
         // overview handler runs inside it, then keep both by committing.
         let work = database.BeginWork ()
-        let send message = bus.send work.Database message
-        applyOutcome <- Some(Transactions.apply send work.Database accountId planned)
+        applyOutcome <- Some(Transactions.apply bus.send work.Database accountId planned)
         database.Commit ()
 
     [<Then("the stored transaction is an interest payment of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
@@ -539,7 +538,7 @@ type ScenarioSteps() =
     member _.WhenIApplyThemAndRecordWhatIsAnnounced() =
         let work = database.BeginWork ()
 
-        let record message =
+        let record (_: Database) message =
             announced <- announced @ [ message ]
             Ok()
 
@@ -602,7 +601,7 @@ type ScenarioSteps() =
     [<When("I apply a deposit to it")>]
     member _.WhenIApplyADepositToIt() =
         let work = database.BeginWork ()
-        applyOutcome <- Some(Transactions.apply (fun _ -> Ok()) work.Database accountId [ Deposit(DateOnly(2025, 9, 1), money "100") ])
+        applyOutcome <- Some(Transactions.apply (fun _ _ -> Ok()) work.Database accountId [ Deposit(DateOnly(2025, 9, 1), money "100") ])
         database.Rollback ()
 
     [<Then("apply reports an unknown account")>]

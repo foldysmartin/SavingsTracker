@@ -5,7 +5,6 @@ open System.Globalization
 open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 type Transaction =
     | Buy of
@@ -41,13 +40,13 @@ type TransactionError =
     | Oversell of isin: Isin * owned: Quantity * shortfall: int
     | UnknownAccount of AccountId
     | UnknownSecurity of Isin
-    | BusFailed of messageType: Type * error: HandlerError
+    | MessageNotStored of DatabaseError
 
 type SavingsAccountCreated = { AccountId: AccountId; Currency: Currency }
 
 type CreateError =
     | AlreadyExists of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    | MessageNotStored of DatabaseError
 
 type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list }
 
@@ -322,7 +321,7 @@ module Transactions =
         |> Option.map (Row.text "currency" >> Units.currency)
 
     let create
-        (send: SavingsAccountCreated -> Result<unit, SendError>)
+        (send: Database -> SavingsAccountCreated -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
         (currency: Currency)
@@ -343,12 +342,12 @@ module Transactions =
             )
             |> ignore
 
-            match send { AccountId = accountId; Currency = currency } with
+            match send database { AccountId = accountId; Currency = currency } with
             | Ok() -> Ok()
-            | Error(HandlerFailed(messageType, error)) -> Error(CreateError.BusFailed(messageType, error))
+            | Error error -> Error(CreateError.MessageNotStored error)
 
     let private applyCreated
-        (send: TransactionsWritten -> Result<unit, SendError>)
+        (send: Database -> TransactionsWritten -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
         (transactions: Transaction list)
@@ -417,9 +416,9 @@ module Transactions =
                 if List.isEmpty written then
                     Ok 0
                 else
-                    match send { AccountId = accountId; Transactions = written } with
+                    match send database { AccountId = accountId; Transactions = written } with
                     | Ok() -> Ok(List.length written)
-                    | Error(HandlerFailed(messageType, error)) -> Error(TransactionError.BusFailed(messageType, error))
+                    | Error error -> Error(TransactionError.MessageNotStored error)
             else
                 Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
@@ -445,7 +444,7 @@ module Transactions =
         |> List.tryFind (fun isin -> SavingsTracker.Securities.Securities.read database isin |> Option.isNone)
 
     let apply
-        (send: TransactionsWritten -> Result<unit, SendError>)
+        (send: Database -> TransactionsWritten -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
         (transactions: Transaction list)

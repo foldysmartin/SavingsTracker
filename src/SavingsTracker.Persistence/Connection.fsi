@@ -3,6 +3,9 @@ namespace SavingsTracker.Persistence
 /// Where the SQLite database lives.
 type ConnectionString = ConnectionString of string
 
+/// Why SQLite rejected a statement that had to be stored.
+type DatabaseError = DatabaseError of reason: string
+
 /// A result row: field name to value, in result order. A SQL NULL value is DBNull.
 type Row = (string * obj) list
 

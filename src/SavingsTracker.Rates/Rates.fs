@@ -7,7 +7,6 @@ open System.Reflection
 open System.Xml.Linq
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 type ExchangeRates =
     {
@@ -181,7 +180,7 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
-        (send: ExchangeRatesRefreshed ->Result<unit, SendError>)
+        (send: Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>)
         (database: Database)
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
@@ -264,7 +263,6 @@ module Rates =
                         with
                         | Error reason -> Error(StorageFailed reason)
                         | Ok rates ->
-                            match send { OnDate = today; Rates = rates } with
+                            match send database { OnDate = today; Rates = rates } with
                             | Ok() -> Ok rates.EUR
-                            | Error(HandlerFailed(messageType, _)) ->
-                                Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))
+                            | Error(DatabaseError reason) -> Error(StorageFailed reason)

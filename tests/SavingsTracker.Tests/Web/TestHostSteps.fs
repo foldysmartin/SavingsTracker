@@ -341,9 +341,7 @@ type TestHostSteps() =
     let ensureAccount () =
         if not accountCreated then
             let work = web.Connection.beginTransaction ()
-            let send message = web.Bus.send work.Database message
-
-            match Transactions.create send work.Database accountId SEK with
+            match Transactions.create web.Bus.send work.Database accountId SEK with
             | Ok() ->
                 work.commit ()
                 accountCreated <- true
@@ -363,7 +361,7 @@ type TestHostSteps() =
 
         let work = web.Connection.beginTransaction ()
 
-        match Transactions.apply (fun message -> web.Bus.send work.Database message) work.Database accountId transactions with
+        match Transactions.apply web.Bus.send work.Database accountId transactions with
         | Ok _ -> work.commit ()
         | Error error ->
             work.rollback ()
@@ -1121,7 +1119,7 @@ type TestHostSteps() =
 
         let outcome =
             SavingsTracker.Securities.Securities.categorise
-                (fun message -> web.Bus.send work.Database message)
+                web.Bus.send
                 work.Database
                 (Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
                 (categoryOf category)
