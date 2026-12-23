@@ -3,7 +3,6 @@ namespace SavingsTracker.Rates
 open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 /// The exchange rates of one day, converting amounts into a single base currency.
 type ExchangeRates =
@@ -41,12 +40,13 @@ module Rates =
 
     /// Fetches the feed at url, stores today's supported quotes as the snapshot, and sends the
     /// resulting rates. A feed that does not quote every supported currency fails with
-    /// ParseFailed naming the missing codes, and nothing is stored or sent. When the latest stored
-    /// snapshot with a rate for every supported currency is already today's, returns it without
-    /// fetching or sending. Does not commit; the caller owns the database transaction.
+    /// ParseFailed naming the missing codes, and nothing is stored or sent. A failed send is
+    /// StorageFailed. When the latest stored snapshot with a rate for every supported currency is
+    /// already today's, returns it without fetching or sending. Does not commit; the caller owns the
+    /// database transaction.
     val refreshExchangeRates:
         url: string ->
-        send: (ExchangeRatesRefreshed ->Result<unit, SendError>) ->
+        send: (Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>) ->
         database: Database ->
             Result<ExchangeRates, RefreshError>
 

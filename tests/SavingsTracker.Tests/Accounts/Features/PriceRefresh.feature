@@ -101,7 +101,7 @@ Feature: Price refresh
     And a day has passed
     When I refresh the prices
     Then the response status is 500
-    And the page reports "A new price could not be stored."
+    And the page reports "The security US0378331005 could not be refreshed: it could not be stored: "
 
   Scenario: A new price in another currency is converted at the default rates before any rate refresh
     Given the security US0378331005 is quoted in USD

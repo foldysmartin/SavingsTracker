@@ -7,7 +7,6 @@ open System.Reflection
 open System.Xml.Linq
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 type ExchangeRates =
     {
@@ -213,7 +212,7 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
-        (send: ExchangeRatesRefreshed ->Result<unit, SendError>)
+        (send: Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>)
         (database: Database)
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
@@ -221,10 +220,9 @@ module Rates =
         let publish (snapshot: Snapshot) =
             let rates = CurrencyTable.init (ratesInto snapshot)
 
-            match send { OnDate = snapshot.Day; Rates = rates } with
+            match send database { OnDate = snapshot.Day; Rates = rates } with
             | Ok() -> Ok rates.EUR
-            | Error(HandlerFailed(messageType, _)) ->
-                Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))
+            | Error(DatabaseError reason) -> Error(StorageFailed reason)
 
         match latestSnapshot database with
         // The day's snapshot is already stored, so there is nothing to fetch or publish.

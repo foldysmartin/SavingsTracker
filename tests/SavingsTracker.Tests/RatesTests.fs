@@ -107,7 +107,7 @@ module RatesTests =
         outcome
 
     let private refreshFrom (payload: string) (connection: Connection) =
-        refreshWith (fun _ -> Ok()) payload connection
+        refreshWith (fun _ _ -> Ok()) payload connection
 
     let private completeQuotes = [ "EUR", "1"; "USD", "1.0850"; "SEK", "11.5000"; "GBP", "0.8500" ]
 
@@ -218,7 +218,7 @@ module RatesTests =
 
             let outcome =
                 refreshWith
-                    (fun _ ->
+                    (fun _ _ ->
                         sent.Value <- sent.Value + 1
                         Ok())
                     partialFeed
@@ -259,7 +259,7 @@ module RatesTests =
 
         try
             let work = connection.beginTransaction ()
-            let outcome = Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ -> Ok()) work.Database
+            let outcome = Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ _ -> Ok()) work.Database
             work.rollback ()
 
             match outcome with
@@ -288,7 +288,7 @@ module RatesTests =
 
             let sent = ref 0
 
-            let send _ =
+            let send _ _ =
                 sent.Value <- sent.Value + 1
                 Ok()
 
@@ -310,7 +310,7 @@ module RatesTests =
 
         let outcome =
             refreshWith
-                (fun message ->
+                (fun _ message ->
                     messages.Add message
                     Ok())
                 eurofxref

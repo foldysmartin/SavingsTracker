@@ -22,10 +22,9 @@ Each concern is its own F# library project under `src/`, and the dependency dire
 them is fixed:
 
 ```
-Shared ← Persistence ← Messaging ← Savings.Transactions
-                     ← Messaging ← Accounts.Current
-                     ← Messaging ← Rates
-                     ← Messaging ← Securities
+Shared ← Persistence ← Accounts.Current
+                     ← Rates
+                     ← Messaging ← Securities ← Savings.Transactions
                      ← Messaging ← Avanza.Import
                      ← Messaging ← InMemoryBus
 Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current,
@@ -36,15 +35,17 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
        Accounts.Overview, Accounts.Current, Overview.Allocations
 ```
 
-- `Messaging` is the bus contract and nothing else: `MessageBus`, `SendError`, `HandlerError`.
-  It references `Persistence` because a send carries the database handle the handler writes
-  through.
+- `Messaging` is the bus contract and nothing else: `MessageBus`. It references
+  `Persistence` because a send carries the database handle the change was written through, and
+  reports a `DatabaseError` when the message cannot be stored.
 - `InMemoryBus` is one implementation of that contract, with no domain references. The
   composition root — the web app and the tests — constructs the bus and owns every
   subscription, so nothing below the edge knows which handlers exist.
 - `Avanza.Import` takes a `MessageBus` and publishes what it wrote; it does not reference
-  `InMemoryBus`. `Savings.Transactions` takes the curried `send`, so a handler failure surfaces
-  as `TransactionError.BusFailed` and the import rolls its unit of work back.
+  `InMemoryBus`. `Savings.Transactions`, `Accounts.Current` and `Rates` take the bus's `send` as a
+  function and do not reference `Messaging`. A failed send surfaces as an error of the module
+  itself, such as `TransactionError.MessageNotStored`, and the owner of the unit of work rolls it
+  back.
 - `Accounts.Overview` references `Accounts.Current` to subscribe to `CurrentAccountCreated` and
   `CashUpdate`, and `Securities` and `Rates` to value positions; record types stay in the module
   that owns them rather than in `Shared`.

@@ -41,7 +41,7 @@ type OverviewListSteps() =
     let createAccount (accountId: AccountId) =
         let work = database.BeginWork ()
 
-        match Transactions.create (fun message -> bus.send work.Database message) work.Database accountId SEK with
+        match Transactions.create bus.send work.Database accountId SEK with
         | Ok() -> database.Commit ()
         | Error error ->
             database.Rollback ()
@@ -53,7 +53,7 @@ type OverviewListSteps() =
         createAccount accountId
         let work = database.BeginWork ()
 
-        match Transactions.apply (fun message -> bus.send work.Database message) work.Database accountId [ Deposit(dateOf date, money amount) ] with
+        match Transactions.apply bus.send work.Database accountId [ Deposit(dateOf date, money amount) ] with
         | Ok _ -> database.Commit ()
         | Error error -> failwithf "The deposit could not be applied: %A" error
 
@@ -68,7 +68,7 @@ type OverviewListSteps() =
         let price = Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
         let quantity = Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
 
-        match Transactions.apply (fun message -> bus.send work.Database message) work.Database accountId [ Buy(isin, dateOf date, price, money cost, None, quantity) ] with
+        match Transactions.apply bus.send work.Database accountId [ Buy(isin, dateOf date, price, money cost, None, quantity) ] with
         | Ok _ -> database.Commit ()
         | Error error -> failwithf "The buy could not be applied: %A" error
 

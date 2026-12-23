@@ -466,9 +466,6 @@ module private Merge =
                 Error errors
 
 module Import =
-    let private handlerFailure (HandlerError reported) : ImportError =
-        Storage(sprintf "message handler failed: %A" reported)
-
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
         | TransactionError.Duplicates _ -> [ DuplicatesRemained ]
@@ -478,7 +475,7 @@ module Import =
         | TransactionError.UnknownAccount accountId ->
             [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
-        | TransactionError.BusFailed(_, error) -> [ handlerFailure error ]
+        | TransactionError.MessageNotStored _ -> [ Storage "The import could not be saved." ]
 
     /// The securities the transactions name, in order of appearance.
     let private securitiesNamed (transactions: Transaction list) : Isin list =
@@ -500,7 +497,6 @@ module Import =
         | SecurityError.FetchFailed(isin, _)
         | SecurityError.ParseFailed(isin, _)
         | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
-        | SecurityError.BusFailed(_, error) -> handlerFailure error
 
     /// Runs the apply on the unit of work. When it throws, the unit is rolled back before the
     /// exception goes on, so a failing subscriber never leaves the write lock held.
@@ -524,9 +520,8 @@ module Import =
         (transactions: Transaction list)
         : Result<int, TransactionError> =
         let work = connection.beginTransaction ()
-        let send message = bus.send work.Database message
 
-        match applyOrRollBack work (fun () -> Transactions.apply send work.Database accountId transactions) with
+        match applyOrRollBack work (fun () -> Transactions.apply bus.send work.Database accountId transactions) with
         | Ok inserted ->
             work.commit ()
             Ok inserted

@@ -98,8 +98,8 @@ type SecuritySources =
 type CategoryError =
     /// No security with the ISIN is stored.
     | UnknownSecurity of Isin
-    /// A subscriber of SecurityCategorised reported an error.
-    | BusFailed of messageType: Type * error: HandlerError
+    /// The message could not be stored, so nothing may be committed.
+    | MessageNotStored of DatabaseError
 
 /// The ways resolving or refreshing a security can fail.
 type SecurityError =
@@ -114,10 +114,9 @@ type SecurityError =
     | FetchFailed of isin: Isin * reason: string
     /// A service answered but its payload could not be read.
     | ParseFailed of isin: Isin * reason: string
-    /// The security could not be stored or read back.
+    /// The security, or a message about it, could not be stored, or the security could not be read
+    /// back.
     | StorageFailed of isin: Isin * reason: string
-    /// A subscriber of PriceUpdated reported an error.
-    | BusFailed of messageType: Type * error: HandlerError
 
 /// What a price refresh did with each ISIN it was given.
 type RefreshReport =
@@ -137,9 +136,9 @@ type RefreshReport =
     }
 
 /// Resolves securities by ISIN and keeps their prices current. Each security commits in its own
-/// unit of work, so work done before a failure is never lost or fetched again; PriceUpdated
-/// handlers run inside that unit of work, and a handler error rolls the security back. Reads
-/// never fetch. Every request to either service names the client as price-client/1.0.
+/// unit of work, so work done before a failure is never lost or fetched again; its messages are
+/// sent through that unit of work, and a failed send rolls the security back. Reads never
+/// fetch. Every request to either service names the client as price-client/1.0.
 module Securities =
     /// The SQL that creates the se_ tables and indexes when absent. Idempotent.
     val schemaScript: string
@@ -157,10 +156,10 @@ module Securities =
 
     /// Sets a stored security's category and sends SecurityCategorised. Setting the category the
     /// security already has writes and sends nothing. An ISIN that is not stored is
-    /// UnknownSecurity; a failing subscriber is BusFailed. The caller owns the unit of work and
+    /// UnknownSecurity; a failed send is MessageNotStored. The caller owns the unit of work and
     /// rolls it back on an error; categorise never commits.
     val categorise:
-        send: (SecurityCategorised -> Result<unit, SendError>) ->
+        send: (Database -> SecurityCategorised -> Result<unit, DatabaseError>) ->
         database: Database ->
         isin: Isin ->
         category: Category ->
@@ -187,16 +186,16 @@ module Securities =
     /// case and only for an ETP, in that order. Any other or missing type leaves the security
     /// uncategorised. The guess never fails a resolve, and a refresh never changes the category.
     /// A guess that matches is announced with SecurityCategorised, after PriceUpdated, in the same
-    /// unit of work; a failing subscriber rolls the security back and is reported as BusFailed. No
+    /// unit of work; a failed send rolls the security back and is reported as StorageFailed. No
     /// guess, or a security that is already stored, sends nothing.
     ///
     /// A fetched security is stored with its first price and announced with PriceUpdated, all in
-    /// one unit of work that commits on success and rolls back on any error, including a failing
-    /// PriceUpdated subscriber. When the quote service answers for the symbol with neither a
-    /// price nor a currency (both null or left out), the security is stored as Unquoted and
-    /// returned, with no price and no PriceUpdated; an answer lacking only one of the two, or
-    /// without a result, is ParseFailed. A stored security, priced or unquoted, is returned
-    /// without any request or event. Exceptions are reported as errors.
+    /// one unit of work that commits on success and rolls back on any error, including a failed
+    /// send. When the quote service answers for the symbol with neither a price nor a currency
+    /// (both null or left out), the security is stored as Unquoted and returned, with no price and
+    /// no PriceUpdated; an answer lacking only one of the two, or without a result, is ParseFailed.
+    /// A stored security, priced or unquoted, is returned without any request or event. Exceptions
+    /// are reported as errors.
     val resolve:
         sources: SecuritySources ->
         bus: MessageBus ->

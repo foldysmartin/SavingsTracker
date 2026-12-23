@@ -191,13 +191,13 @@ module ManualEntry =
             Conflict,
             sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned)
         | TransactionError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
-        | TransactionError.BusFailed _ -> Failed, "The transaction could not be saved."
+        | TransactionError.MessageNotStored _ -> Failed, "The transaction could not be saved."
 
     /// Applies the transaction in one unit of work and reports what happened.
     let private apply (logger: ILogger) (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, FailureClass * string> =
         let outcome =
             UnitOfWorkGuard.run logger "Saving the transaction" database.Connection (fun work ->
-                Transactions.apply (fun message -> database.Bus.send work.Database message) work.Database accountId [ transaction ]
+                Transactions.apply database.Bus.send work.Database accountId [ transaction ]
                 |> Result.mapError refused)
 
         match outcome with
