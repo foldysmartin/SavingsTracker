@@ -424,10 +424,23 @@ module Transactions =
                 Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
 
-    /// The first currency a transaction uses that is not the one the account holds, if any.
+    /// Every amount of money a transaction carries: its own amount first, then any fee or tax.
+    let private moneyIn (transaction: Transaction) : Money list =
+        match transaction with
+        | Buy(_, _, _, amount, fee, _)
+        | Sell(_, _, _, amount, fee, _) -> amount :: Option.toList fee
+        | Dividend(_, _, _, amount, tax, adrFee) -> [ amount; tax; adrFee ]
+        | Deposit(_, amount)
+        | LendingInterest(_, amount)
+        | InterestPayment(_, amount)
+        | CapitalGainsTax(_, amount) -> [ amount ]
+
+    /// The first currency a transaction uses that is not the one the account holds, if any. A stored
+    /// row has one currency, so a fee or tax in another one could not be read back as it was.
     let private firstOtherCurrency (held: Currency) (transactions: Transaction list) : Currency option =
         transactions
-        |> List.map (fun transaction -> (StoredRow.ofTransaction transaction).Currency)
+        |> List.collect moneyIn
+        |> List.map Money.currency
         |> List.tryFind (fun currency -> currency <> held)
 
     /// The first security a buy, sell or dividend names that is not stored, if any.

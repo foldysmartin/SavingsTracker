@@ -44,6 +44,10 @@ type ScenarioSteps() =
     let currencyOf (text: string) =
         Currency.parse text |> Result.defaultWith (fun reason -> failwith reason)
 
+    /// One unit of the currency, for a fee or tax whose currency is what matters.
+    let oneIn (currency: string) =
+        Money.parse (currencyOf currency) "1" |> Result.defaultWith (fun reason -> failwith reason)
+
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
@@ -534,6 +538,23 @@ type ScenarioSteps() =
             Money.parse (currencyOf currency) amount |> Result.defaultWith (fun reason -> failwith reason)
 
         planned <- planned @ [ Deposit(dateOf date, deposited) ]
+
+    [<Given("the security (\\S+) is already stored")>]
+    member _.GivenTheSecurityIsAlreadyStored(isin: string) = database.Resolve [ isinOf isin ]
+
+    [<Given("a buy of (\\S+) with a fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenABuyWithAFeeIn(isin: string, currency: string, date: string) =
+        planned <- planned @ [ Buy(isinOf isin, dateOf date, unitPrice, money "10", Some(oneIn currency), oneShare) ]
+
+    [<Given("a sell of (\\S+) with a fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenASellWithAFeeIn(isin: string, currency: string, date: string) =
+        planned <- planned @ [ Sell(isinOf isin, dateOf date, unitPrice, money "10", Some(oneIn currency), oneShare) ]
+
+    [<Given("a dividend of (\\S+) with tax in ([A-Z]{3}) and an ADR fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADividendWithTaxAndAdrFeeIn(isin: string, taxCurrency: string, adrFeeCurrency: string, date: string) =
+        planned <-
+            planned
+            @ [ Dividend(isinOf isin, dateOf date, oneShare, money "10", oneIn taxCurrency, oneIn adrFeeCurrency) ]
 
     [<When("I apply them and record what is announced")>]
     member _.WhenIApplyThemAndRecordWhatIsAnnounced() =

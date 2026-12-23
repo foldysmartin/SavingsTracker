@@ -24,3 +24,50 @@ Feature: Account currency
     When I apply them and record what is announced
     Then apply reports 1 written
     And there are 1 stored transactions
+
+  Scenario: A buy with its fee in another currency is refused
+    Given a fresh account
+    And the security IE00B77D4428 is already stored
+    And a buy of IE00B77D4428 with a fee in EUR on 2025-09-01
+    When I apply them and record what is announced
+    Then apply reports that the account holds SEK and not EUR
+    And nothing was announced
+    And there are 0 stored transactions
+
+  Scenario: A sell with its fee in another currency is refused
+    Given a fresh account
+    And the security IE00B77D4428 is already stored
+    And a buy of the security IE00B77D4428 on 2025-09-01
+    And a sell of IE00B77D4428 with a fee in EUR on 2025-09-02
+    When I apply them and record what is announced
+    Then apply reports that the account holds SEK and not EUR
+    And nothing was announced
+    And there are 0 stored transactions
+
+  Scenario: A dividend with its tax in another currency is refused
+    Given a fresh account
+    And the security IE00B77D4428 is already stored
+    And a dividend of IE00B77D4428 with tax in EUR and an ADR fee in SEK on 2025-09-01
+    When I apply them and record what is announced
+    Then apply reports that the account holds SEK and not EUR
+    And nothing was announced
+    And there are 0 stored transactions
+
+  Scenario: A dividend with its ADR fee in another currency is refused
+    Given a fresh account
+    And the security IE00B77D4428 is already stored
+    And a dividend of IE00B77D4428 with tax in SEK and an ADR fee in EUR on 2025-09-01
+    When I apply them and record what is announced
+    Then apply reports that the account holds SEK and not EUR
+    And nothing was announced
+    And there are 0 stored transactions
+
+  Scenario: Fees and tax in the account's currency are accepted
+    Given a fresh account
+    And the security IE00B77D4428 is already stored
+    And a buy of IE00B77D4428 with a fee in SEK on 2025-09-01
+    And a sell of IE00B77D4428 with a fee in SEK on 2025-09-02
+    And a dividend of IE00B77D4428 with tax in SEK and an ADR fee in SEK on 2025-09-03
+    When I apply them and record what is announced
+    Then apply reports 3 written
+    And there are 3 stored transactions

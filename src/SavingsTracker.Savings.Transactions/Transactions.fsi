@@ -88,11 +88,12 @@ module Transactions =
             Result<unit, CreateError>
     /// Inserts each transaction, stamping it with a fresh account version and sending the
     /// TransactionsWritten message with the transactions that were written. UnknownAccount when
-    /// create has never run for the id. Every transaction must be in the currency the account was
-    /// created with; otherwise CurrencyMismatch carries that currency and the first other one, and
-    /// nothing is inserted. Every security a buy, sell or dividend names must already be
-    /// stored (Securities.read finds it); otherwise UnknownSecurity reports the first one that is
-    /// not, and nothing is inserted. Cash-only transactions need no security. Nothing is fetched.
+    /// create has never run for the id. Every amount, fee, tax and ADR fee must be in the currency
+    /// the account was created with; otherwise CurrencyMismatch carries that currency and the first
+    /// other one, and nothing is inserted or sent. Every security a buy, sell or dividend names must
+    /// already be stored (Securities.read finds it); otherwise UnknownSecurity reports the first one
+    /// that is not, and nothing is inserted. Cash-only transactions need no security. Nothing is
+    /// fetched.
     /// Does not commit; the caller owns the database transaction.
     val apply:
         send: (TransactionsWritten -> Result<unit, SendError>) ->

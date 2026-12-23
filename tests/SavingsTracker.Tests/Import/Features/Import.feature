@@ -465,3 +465,14 @@ Feature: AVANZA transaction import
       """
     Then the import fails because the account holds SEK and not EUR
     And no transactions are stored
+
+  Scenario: A dividend whose tax is in another currency is refused and stores nothing
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Utdelning;10;1;10;SEK;;IE00B77D4428
+      2025-07-15;Utländsk källskatt;10;1;-1;EUR;;IE00B77D4428
+      """
+    Then the import fails because the account holds SEK and not EUR
+    And no transactions are stored
