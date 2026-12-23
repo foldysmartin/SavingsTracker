@@ -29,7 +29,12 @@ dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/
 dotnet build SavingsTracker.slnx
 dotnet test SavingsTracker.slnx
 dotnet run --project src/SavingsTracker.Web    # http://localhost:5000
+scripts/coverage.sh                            # report in coverage/report/index.html
 ```
+
+`scripts/coverage.sh` runs `tests/SavingsTracker.Tests` in Release and reports the line and branch
+coverage of the library projects. `--no-report` stops after the tests and keeps only the raw
+Cobertura file.
 
 The build generates the Tailwind stylesheet automatically. There is no npm, npx, or Node
 step, and no host tooling to install beyond the .NET SDK and network access on the first
