@@ -57,6 +57,8 @@ type MoneyError = CurrencyMismatch of left: Currency * right: Currency
 
 module Money =
     /// Parses a decimal string of at most 2 decimal places into money in the given currency.
+    /// Error when the text is not such a number or the amount is beyond 92233720368547758.07 either way,
+    /// the largest that can be stored.
     val parse: currency: Currency -> text: string -> Result<Money, string>
     /// Adds two amounts; Error CurrencyMismatch when the currencies differ.
     val add: left: Money -> right: Money -> Result<Money, MoneyError>
@@ -73,6 +75,7 @@ type Price = private Price of decimal
 module Price =
     /// Parses a decimal string of at most 8 decimal places. More places than a stored price are
     /// accepted so a weighted average is rounded once, not at both ends.
+    /// Error when the text is not such a number or the number is too large to hold 8 decimal places.
     val parse: text: string -> Result<Price, string>
     /// Volume-weighted average of (price, quantity) pairs, rounded half away from zero to 6 dp.
     val weightedAverage: pairs: (Price * Quantity) list -> Price

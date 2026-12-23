@@ -102,29 +102,41 @@ module CurrencyTable =
           GBP = create GBP }
 
 module private Decimal =
-    /// Parses a decimal written with a comma or a dot and rejects more than the given scale.
+    /// Parses a decimal written with a comma or a dot. Rejects more decimal places than the given
+    /// scale, and a number too large to hold that many.
     let parse (scale: int) (text: string) : Result<decimal, string> =
-        let normalised = text.Replace(",", ".")
+        if String.IsNullOrWhiteSpace text then
+            Error(sprintf "not a number: %s" text)
+        else
+            let normalised = text.Replace(",", ".")
 
-        match
-            Decimal.TryParse(
-                normalised,
-                NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture
-            )
-        with
-        | false, _ -> Error(sprintf "not a number: %s" text)
-        | true, parsed ->
-            let scaled = parsed * (pown 10m scale)
+            match
+                Decimal.TryParse(
+                    normalised,
+                    NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture
+                )
+            with
+            | false, _ -> Error(sprintf "not a number: %s" text)
+            | true, parsed when abs parsed > Decimal.MaxValue / pown 10m scale ->
+                Error(sprintf "number is too large: %s" text)
+            | true, parsed ->
+                let scaled = parsed * (pown 10m scale)
 
-            if scaled <> Decimal.Truncate scaled then
-                Error(sprintf "more than %d decimal places: %s" scale text)
-            else
-                Ok parsed
+                if scaled <> Decimal.Truncate scaled then
+                    Error(sprintf "more than %d decimal places: %s" scale text)
+                else
+                    Ok parsed
 
 module Money =
+    // Amounts are stored as a 64-bit count of minor units.
+    let private largestStorable = decimal Int64.MaxValue / 100m
+
     let parse (currency: Currency) (text: string) : Result<Money, string> =
-        Decimal.parse 2 text |> Result.map (fun value -> Money(value, currency))
+        match Decimal.parse 2 text with
+        | Ok amount when abs amount > largestStorable -> Error(sprintf "amount is too large: %s" text)
+        | Ok amount -> Ok(Money(amount, currency))
+        | Error reason -> Error reason
 
     let add (left: Money) (right: Money) : Result<Money, MoneyError> =
         match (left, right) with

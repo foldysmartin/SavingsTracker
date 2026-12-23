@@ -12,6 +12,11 @@
     <Compile Include="CategoryTableTests.fs" />
     <Compile Include="RatesTests.fs" />
     <Compile Include="SecuritiesTests.fs" />
+    <Compile Include="Property/TemporaryDatabase.fs" />
+    <Compile Include="Property/Generators.fs" />
+    <Compile Include="Property/ValueTypeProperties.fs" />
+    <Compile Include="Property/HistoryGenerators.fs" />
+    <Compile Include="Property/AccountTotalProperties.fs" />
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Overview/ValuationSteps.fs" />
     <Compile Include="Securities/CategorySteps.fs" />
@@ -88,6 +93,8 @@
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="FsCheck" Version="3.3.2" />
+    <PackageReference Include="FsCheck.Xunit" Version="3.3.2" />
     <PackageReference Include="TickSpec.Xunit" Version="2.0.5" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
     <PackageReference Include="WireMock.Net" Version="2.35.0" />

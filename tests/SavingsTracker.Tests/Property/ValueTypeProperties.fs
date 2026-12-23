@@ -1,0 +1,122 @@
+namespace SavingsTracker.Tests.Property
+
+open global.Xunit
+open FsCheck.FSharp
+open FsCheck.Xunit
+open SavingsTracker.Shared
+open SavingsTracker.Persistence
+open SavingsTracker.Rates
+
+/// Properties of the public value types and of converting money.
+[<Properties(Arbitrary = [| typeof<Generators> |])>]
+module ValueTypeProperties =
+    [<Property>]
+    let ``formatting then parsing money returns the same money`` (money: Money) =
+        Money.parse (Money.currency money) (Text.ofMoney money) = Ok money
+
+    [<Property>]
+    let ``formatting then parsing a quantity returns the same quantity`` (quantity: Quantity) =
+        Quantity.parse (Text.ofQuantity quantity) = Ok quantity
+
+    [<Property>]
+    let ``formatting then parsing a price returns the same price`` (price: Price) =
+        Price.parse (Text.ofPrice price) = Ok price
+
+    [<Property>]
+    let ``formatting then parsing an ISIN returns the same ISIN`` (isin: Isin) =
+        Isin.parse (Isin.value isin) = Ok isin
+
+    [<Property>]
+    let ``formatting then parsing a currency returns the same currency`` (currency: Currency) =
+        Currency.parse (Currency.code currency) = Ok currency
+
+    [<Property>]
+    let ``formatting then parsing an account id returns the same account id`` (accountId: AccountId) =
+        AccountId.parse (AccountId.value accountId) = Ok accountId
+
+    // An exception fails a property, so these only have to call the parser.
+
+    [<Property>]
+    let ``parsing any text as money never throws`` (currency: Currency) (ParserInput text) =
+        Money.parse currency text |> ignore
+
+    [<Property>]
+    let ``parsing any text as a quantity never throws`` (ParserInput text) = Quantity.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as a price never throws`` (ParserInput text) = Price.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as an ISIN never throws`` (ParserInput text) = Isin.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as a currency never throws`` (ParserInput text) = Currency.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as an account id never throws`` (ParserInput text) = AccountId.parse text |> ignore
+
+    // Examples the properties above found.
+
+    [<Theory>]
+    [<InlineData(null)>]
+    [<InlineData("4021755542067963727492039869")>]
+    let ``text that once threw is refused as money`` (text: string) =
+        Assert.True(Money.parse SEK text |> Result.isError)
+
+    // Amounts are stored as 64-bit minor units, so these are the largest that fit and the first that do not.
+
+    [<Theory>]
+    [<InlineData("92233720368547758.07")>]
+    [<InlineData("-92233720368547758.07")>]
+    let ``the largest storable amount is accepted as money`` (text: string) =
+        Assert.True(Money.parse SEK text |> Result.isOk)
+
+    [<Theory>]
+    [<InlineData("92233720368547758.08")>]
+    [<InlineData("-92233720368547758.08")>]
+    let ``an amount too large to store is refused as money`` (text: string) =
+        Assert.True(Money.parse SEK text |> Result.isError)
+
+    [<Theory>]
+    [<InlineData(null)>]
+    [<InlineData("863118061278173395631")>]
+    let ``text that once threw is refused as a price`` (text: string) =
+        Assert.True(Price.parse text |> Result.isError)
+
+    [<Property>]
+    let ``adding then subtracting an amount returns the original money`` (original: Money) (other: Money) =
+        let change = Valid.money (Money.currency original) (Money.value other)
+
+        Money.add original change |> Result.bind (fun sum -> Money.subtract sum change) = Ok original
+
+    [<Property>]
+    let ``money in different currencies cannot be added or subtracted`` (left: Money) (right: Money) =
+        let mismatch = Error(CurrencyMismatch(Money.currency left, Money.currency right))
+
+        Money.currency left <> Money.currency right
+        ==> lazy (Money.add left right = mismatch && Money.subtract left right = mismatch)
+
+    let private storeRates (connection: Connection) (rates: CurrencyTable<decimal>) =
+        let work = connection.beginTransaction ()
+
+        for currency in [ EUR; USD; SEK; GBP ] do
+            work.Database.execute (
+                "insert into er_snapshot (on_date, quote, rate) values ('2026-11-27', @quote, @rate)",
+                [
+                    "@quote", (Currency.code currency :> obj)
+                    "@rate", (Text.ofDecimal (CurrencyTable.get currency rates) :> obj)
+                ]
+            )
+            |> ignore
+
+        work.commit ()
+
+    // Each case has a database of its own: conversions read the latest stored snapshot, so in the
+    // shared one these rates would change the values other tests see.
+    [<Property(MaxTest = 50)>]
+    let ``converting money into its own currency changes nothing`` (EuroRates rates) (money: Money) =
+        use database = new TemporaryDatabase([ Rates.schemaScript ])
+        storeRates database.Connection rates
+
+        Rates.exchangeRates (Connection.readDatabase database.Connection) (Money.currency money)
+        |> Result.bind (fun stored -> stored.Convert money) = Ok money
