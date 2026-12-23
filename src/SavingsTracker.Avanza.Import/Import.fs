@@ -531,14 +531,13 @@ module private Merge =
                 Error errors
 
 module Import =
-    /// What a subscriber's refusal means for the import: a missing exchange rate or a currency the
-    /// account does not hold is reported as such, anything else as a storage failure.
+    /// What a subscriber's refusal means for the import: a missing exchange rate is reported as
+    /// such, anything else as a storage failure.
     let private handlerFailure (HandlerError reported) : ImportError =
         match reported with
         | :? SavingsTracker.Accounts.OverviewError as overview ->
             match overview with
             | SavingsTracker.Accounts.OverviewError.ExchangeRate reason -> ImportError.ExchangeRate reason
-            | SavingsTracker.Accounts.OverviewError.CurrencyMismatch mismatch -> ImportError.CurrencyMismatch mismatch
             | _ -> Storage(sprintf "message handler failed: %A" overview)
         | other -> Storage(sprintf "message handler failed: %A" other)
 

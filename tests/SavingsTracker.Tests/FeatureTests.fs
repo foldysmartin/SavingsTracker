@@ -115,6 +115,14 @@ module FeatureTests =
         member _.``Unknown security scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type AccountCurrencyFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Transactions.Features.AccountCurrency.feature"
+
+        [<Theory; MemberData(nameof AccountCurrencyFeature.Scenarios)>]
+        member _.``Account currency scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type SecurityCategoriesFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Securities.Features.Categories.feature"

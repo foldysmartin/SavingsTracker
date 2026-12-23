@@ -455,3 +455,13 @@ Feature: AVANZA transaction import
     When I import the file
     Then the import reports 1 inserted
     And the security NL0010273215 is stored without a quote
+
+  Scenario: An export in another currency than the account is refused and stores nothing
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Insättning;;;1000;EUR;;
+      """
+    Then the import fails because the account holds SEK and not EUR
+    And no transactions are stored
