@@ -93,15 +93,27 @@ Feature: Price refresh
     And the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."
 
-  Scenario: A new price that cannot be converted asks for exchange rates
-    Given a web account named "Price Without Rates"
+  Scenario: A new price a subscriber refuses is a failed refresh
+    Given a web account named "Price Refused"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
-    And no exchange rate is available for the next new price
+    And a subscriber of price updates fails
     And the quote for US0378331005 changes to 240.00
     And a day has passed
     When I refresh the prices
-    Then the response status is 409
-    And the page reports "A new price could not be stored: refresh the exchange rates and try again."
+    Then the response status is 500
+    And the page reports "A new price could not be stored."
+
+  Scenario: A new price in another currency is converted at the default rates before any rate refresh
+    Given the security US0378331005 is quoted in USD
+    And a web account named "Price Default Rates"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
+    Then the response status is 200
+    And the page reports "Prices refreshed: 1 updated, 0 unchanged."
+    When I open the account page for "Price Default Rates"
+    Then the row "US0378331005" shows "2,400.00" under "Value"
 
   Scenario: A changed price changes the value the account page shows
     Given a web account named "Revalued Holder"

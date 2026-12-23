@@ -1,10 +1,14 @@
 Feature: Exchange rates
   The rates page shows the stored reference rates and refreshes them on demand.
 
-  Scenario: The page shows the empty state before any refresh
+  Scenario: The page shows the default rates before any refresh
     When I open the rates page
     Then the page is titled "Exchange rates"
-    And the page reports "No exchange rates yet."
+    And the page reports "Last refreshed: 2000-01-01"
+    And the row "EUR" shows "1.00" under "Rate in EUR"
+    And the row "USD" shows "0.91" under "Rate in EUR"
+    And the row "GBP" shows "1.18" under "Rate in EUR"
+    And the row "SEK" shows "0.09" under "Rate in EUR"
     And the page reports "Refresh now"
 
   Scenario: A refresh stores the day's quotes and reports the date
@@ -35,13 +39,13 @@ Feature: Exchange rates
     Then the response status is 500
     And the page reports "The rates could not be read:"
 
-  Scenario: A failing subscriber is a failed refresh and stores nothing
+  Scenario: A failing subscriber is a failed refresh and keeps the stored rates
     Given a subscriber of refreshed exchange rates fails
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
     And the page reports "The rates could not be stored:"
-    And the page reports "Last refreshed: never"
+    And the page reports "Last refreshed: 2000-01-01"
 
   Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
     Given a subscriber of refreshed exchange rates throws once
@@ -50,7 +54,7 @@ Feature: Exchange rates
     Then the response status is 500
     And the page reports "The rates could not be stored."
     And the application logged the error "The subscriber threw."
-    And the page reports "Last refreshed: never"
+    And the page reports "Last refreshed: 2000-01-01"
     When I refresh the rates
     Then the response status is 200
     And the page shows today's refresh date

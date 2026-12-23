@@ -52,8 +52,7 @@ module ImportText =
                 [ sprintf "The account changed during the import (expected %d, found %d)." expected actual ]
             | DuplicatesRemained -> [ "Some of these transactions already exist and could not be skipped." ]
             | Storage reason -> [ reason ]
-            | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ]
-            | ImportError.ExchangeRate _ -> [ Labels.exchangeRateMessage ])
+            | UnresolvedSecurity(isin, error) -> [ SecurityText.unresolvedLine isin error ])
 
 /// The banner above the securities table reporting how the last import went.
 module Banner =

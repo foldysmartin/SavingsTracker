@@ -41,5 +41,9 @@ end note
 handler -> Rates : Read the latest exchange rates (exchangeRates)
 Rates -> SQLite : Read the stored rates (er_*)
 Rates --> handler : Return the rates
-note right: Read-only through Connection.readDatabase: no unit of work, no events.
+note right
+  Read-only through Connection.readDatabase: no unit of work, no events.
+  Before the first refresh these are the default rates dated 2000-01-01,
+  which the schema script stores.
+end note
 @enduml

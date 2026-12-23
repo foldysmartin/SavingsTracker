@@ -191,26 +191,6 @@ let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (
     let today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime)
     Securities.refreshPrices sources database.Bus database.Connection today held
 
-/// The failure class of a price refresh, or none when every security was refreshed or had nothing
-/// due. A new price that cannot be converted for want of an exchange rate is a conflict with the
-/// stored rates; any other failure, and a run the quote service throttled, is a failed refresh.
-let private refreshFailureClass (report: RefreshReport) : FailureClass option =
-    let classOf (error: SecurityError) : FailureClass =
-        match error with
-        | SecurityError.BusFailed(_, SavingsTracker.Messaging.HandlerError reported) ->
-            match reported with
-            | :? OverviewError as overview ->
-                match overview with
-                | OverviewError.ExchangeRate _ -> Conflict
-                | _ -> Failed
-            | _ -> Failed
-        | _ -> Failed
-
-    let unattempted = if List.isEmpty report.NotAttempted then [] else [ Failed ]
-    let failures = (report.Failed |> List.map classOf) @ unattempted
-
-    if List.isEmpty failures then None else Some(FailureClass.worst failures)
-
 /// Refreshes the held securities' prices and re-renders the accounts list with the outcome. Each
 /// security commits in a unit of work of its own, so a failure never loses what was refreshed.
 let pricesRefreshHandler: HttpHandler =
@@ -226,8 +206,8 @@ let pricesRefreshHandler: HttpHandler =
 
         match outcome with
         | Ok report ->
-            refreshFailureClass report
-            |> Option.iter (fun failure -> ctx.Response.StatusCode <- FailureClass.status failure)
+            if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
+                ctx.Response.StatusCode <- FailureClass.status Failed
 
             htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
         | Error() ->
@@ -238,7 +218,12 @@ let pricesRefreshHandler: HttpHandler =
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
-    let rates = Rates.exchangeRates query EUR |> Result.toOption
+
+    // The schema script stores default rates, so there is always a snapshot to show.
+    let rates =
+        Rates.exchangeRates query EUR
+        |> Result.defaultWith (fun error -> failwithf "The stored exchange rates could not be read: %A" error)
+
     Views.Rates.ratesPage rates (csrfToken ctx) banner
 
 /// Shows the stored exchange rates and the refresh form.

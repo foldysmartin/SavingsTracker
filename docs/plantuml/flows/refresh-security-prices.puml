@@ -31,15 +31,14 @@ Securities -> InMemoryBus : Announce the new price (PriceUpdated),\nonly when th
 note right
   Accounts.Overview subscribes and revalues every account holding the security in the same unit of work;
   see overview-savings.
-  A position that needs a stored exchange rate that is missing rolls that security back
-  and is reported as a failure.
+  A subscriber that fails rolls that security back and is reported as a failure.
 end note
 Securities -> SQLite : Commit the security
 Securities --> handler : Return the report (to the handler or the service)
 note over handler
   Shows the accounts list again with a banner: the counts, the throttling and each failure,
-  or "Already up to date." when nothing was due. The status is 200, 409 when a new price needs
-  a missing exchange rate, and 500 for any other failure, for throttling, or for an exception.
+  or "Already up to date." when nothing was due. The status is 200, or 500 for
+  any failure, for throttling, or for an exception.
 end note
 note over Securities
   The first 429 stops the run and the rest are reported as not attempted.

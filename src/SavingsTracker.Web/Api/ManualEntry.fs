@@ -7,8 +7,6 @@ open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.Logging
 open SavingsTracker.Securities
 open SavingsTracker.Savings
-open SavingsTracker.Accounts
-open SavingsTracker.Messaging
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
@@ -165,10 +163,6 @@ module ManualEntry =
         match error with
         | SecurityError.NotFound _
         | SecurityError.UnsupportedCurrency _ -> InvalidInput, text
-        | SecurityError.BusFailed(_, HandlerError(:? OverviewError as overview)) ->
-            match overview with
-            | OverviewError.ExchangeRate _ -> Conflict, text
-            | _ -> Failed, text
         | _ -> Failed, text
 
     /// Stores the security a buy, sell or dividend names before anything is written, fetching it
@@ -197,12 +191,7 @@ module ManualEntry =
             Conflict,
             sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned)
         | TransactionError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
-        | TransactionError.BusFailed(_, HandlerError boxed) ->
-            // The overview reports its own error through the bus, so a missing exchange rate surfaces
-            // here rather than as a generic storage failure.
-            match boxed with
-            | :? OverviewError as overviewError when overviewError.IsExchangeRate -> Conflict, Views.Labels.exchangeRateMessage
-            | _ -> Failed, "The transaction could not be saved."
+        | TransactionError.BusFailed _ -> Failed, "The transaction could not be saved."
 
     /// Applies the transaction in one unit of work and reports what happened.
     let private apply (logger: ILogger) (database: AppDatabase) (accountId: AccountId) (transaction: Transaction) : Result<int, FailureClass * string> =

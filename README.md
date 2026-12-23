@@ -14,7 +14,7 @@ holdings — on its home page.
 - `src/SavingsTracker.Accounts.Current` — stores the cash a current account holds.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
-  and converts between SEK, USD, EUR and GBP. Serves the rates table at `/rates`, with an
+  and converts between SEK, USD, EUR and GBP. A new database starts with default rates. Serves the rates table at `/rates`, with an
   on-demand refresh on `POST /rates/refresh` and a daily refresh in the background.
 - `src/SavingsTracker.InMemoryBus` — routes accepted transactions to the overview.
 - `src/SavingsTracker.Avanza.Import` — parses and imports the Avanza CSV export.

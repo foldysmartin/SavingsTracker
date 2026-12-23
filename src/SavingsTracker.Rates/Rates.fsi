@@ -19,7 +19,7 @@ type ExchangeRates =
 
 /// The ways reading a stored rate can fail.
 and ExchangeRateError =
-    /// No snapshot has been stored yet.
+    /// No snapshot is stored, not even the default rates.
     | NoSnapshot
     /// The snapshot has no rate for the given currency.
     | MissingRate of Currency
@@ -43,7 +43,8 @@ type ExchangeRatesRefreshed =
     }
 
 module Rates =
-    /// The SQL that creates the er_ tables and indexes when absent. Idempotent.
+    /// The SQL that creates the er_ tables and indexes when absent, and stores default rates dated
+    /// 2000-01-01 when no rates are stored. Idempotent.
     val schemaScript: string
 
     /// Fetches the feed at url, stores today's supported quotes as the snapshot, and sends the

@@ -31,7 +31,7 @@ handler -> SQLite : Commit, or roll back on failure
 note over handler
   The account page is shown with a banner, the posted input kept, and a status: invalid field,
   or a security that does not exist (400) · unknown account (404) · duplicate · version conflict ·
-  oversell · currency mismatch · missing exchange rate (409) · a security service that failed,
+  oversell · currency mismatch (409) · a security service that failed,
   a failing or throwing subscriber, rolled back (500).
 end note
 note over tx
