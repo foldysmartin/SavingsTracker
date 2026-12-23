@@ -15,6 +15,7 @@
     <Compile Include="Views/Rates.fs" />
     <Compile Include="Views/Securities.fs" />
     <Compile Include="AppDatabase.fs" />
+    <Compile Include="DatabaseSetup.fs" />
     <Compile Include="Api/Import.fs" />
     <Compile Include="Api/TransactionForm.fs" />
     <Compile Include="Api/ManualEntry.fs" />
