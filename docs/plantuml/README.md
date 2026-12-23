@@ -59,7 +59,7 @@ documentation of behaviour that already exists. They never describe planned work
 | Code change | Diagram change |
 |---|---|
 | New route in `Program.webApp` | a new file, or extend the owning flow |
-| New bus subscription in `openDatabase` | no change to the subscriber's flow; the sender's diagram already ends at the bus |
+| New bus subscription in `Subscriptions.register` | no change to the subscriber's flow; the sender's diagram already ends at the bus |
 | New call from the focus to another module | add that call, one level deep |
 | Route or module removed | reduce, then delete the file and its SVG together |
 | Label or endpoint path renamed | edit the label; keep the steps |
@@ -83,7 +83,7 @@ One diagram per focus module, with its entry points as sections.
 | `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
-| `overview-savings` | `Accounts.Overview` | `openDatabase` subscriptions, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
+| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
-| `allocations-update` | `Overview.Allocations` | `openDatabase` subscriptions, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |
+| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |

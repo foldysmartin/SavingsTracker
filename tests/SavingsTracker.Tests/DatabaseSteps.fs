@@ -5,11 +5,9 @@ open System.IO
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
-open SavingsTracker.Accounts
-module CurrentModule = SavingsTracker.Accounts.Current
 module SecuritiesModule = SavingsTracker.Securities.Securities
-open SavingsTracker.Messaging
 open SavingsTracker.InMemoryBus
+open SavingsTracker.Web
 
 /// The database and bus every scenario shares. One temporary file per test process; the schema is
 /// committed once at startup and the bus is subscribed once. Scenarios isolate themselves by
@@ -36,47 +34,8 @@ module private Shared =
             if File.Exists candidate then File.Delete candidate
 
     do
-        bus.subscribe<TransactionsWritten, OverviewError> (fun writtenTo written ->
-            Overview.updateSavings writtenTo written.AccountId written.Transactions)
-
-        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.registerSavingsAccount database created.AccountId created.Currency)
-
-        bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, OverviewError> (fun database created ->
-            Overview.registerCurrentAccount database created.AccountId created.Currency)
-
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
-            Overview.updateCurrent database update)
-
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
-            Overview.updatePrice database update)
-
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
-            Overview.updateRates database rates)
-
-        bus.subscribe<TransactionsWritten, SavingsTracker.Overview.AllocationError> (fun database written ->
-            SavingsTracker.Overview.Allocations.updateSavings database written)
-
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updateCurrent database update)
-
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updatePrice database update)
-
-        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, SavingsTracker.Overview.AllocationError> (fun database categorised ->
-            SavingsTracker.Overview.Allocations.updateCategory database categorised)
-
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, SavingsTracker.Overview.AllocationError> (fun database rates ->
-            SavingsTracker.Overview.Allocations.updateRates database rates)
-
-        let work = connection.beginTransaction ()
-        work.Database.execute (Transactions.schemaScript, []) |> ignore
-        work.Database.execute (Overview.schemaScript, []) |> ignore
-        work.Database.execute (CurrentModule.schemaScript, []) |> ignore
-        work.Database.execute (SecuritiesModule.schemaScript, []) |> ignore
-        work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
-        work.Database.execute (SavingsTracker.Overview.Allocations.schemaScript, []) |> ignore
-        work.commit ()
+        Subscriptions.register bus
+        DatabaseSetup.applySchemas connection
         AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
 
 /// One scenario's handle on the shared database. TickSpec instantiates a step class per scenario;
