@@ -36,6 +36,8 @@ scripts/coverage.sh                            # report in coverage/report/index
 coverage of the library projects. `--no-report` stops after the tests and keeps only the raw
 Cobertura file.
 
+`global.json` keeps every build on the .NET 10 SDK, also where a newer SDK is installed.
+
 The build generates the Tailwind stylesheet automatically. There is no npm, npx, or Node
 step, and no host tooling to install beyond the .NET SDK and network access on the first
 build.
