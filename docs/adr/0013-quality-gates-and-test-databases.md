@@ -52,6 +52,5 @@ change each other's results.
   change itself is small.
 - A pull request that targets another branch is not mutation-tested until it targets `main`.
 - Coverage can fall without failing a pull request, so a reviewer has to read the report.
-- Mutato adds a generated source file to the projects it mutates. That file raises FS3559, which
-  the compiler policy turns into an error, so a run on library source stops in the build with exit
-  code 1 until the conflict is resolved. Exempting that build changes 0001 and needs its own ADR.
+- Mutato adds a generated source file to the projects it mutates, and that file raises FS3559.
+  [0014](0014-mutation-build-warning-exemption.md) exempts that build from it.
