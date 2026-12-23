@@ -1,0 +1,3 @@
+# Mutato writes its reports and detached runs here on every run.
+/reports/
+/runs/

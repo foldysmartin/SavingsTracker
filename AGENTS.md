@@ -30,11 +30,17 @@ dotnet build SavingsTracker.slnx
 dotnet test SavingsTracker.slnx
 dotnet run --project src/SavingsTracker.Web    # http://localhost:5000
 scripts/coverage.sh                            # report in coverage/report/index.html
+scripts/mutate-changed.sh origin/main          # report in .mutato/reports/mutation-report.html
 ```
 
 `scripts/coverage.sh` runs `tests/SavingsTracker.Tests` in Release and reports the line and branch
 coverage of the library projects. `--no-report` stops after the tests and keeps only the raw
 Cobertura file.
+
+`scripts/mutate-changed.sh <base-ref>` mutation-tests the library `.fs` files committed since the
+base. A score below `thresholds.break` in `.mutato/config.json` fails a pull request to `main`, and
+so does lowering that threshold; coverage is only reported
+([ADR 0013](docs/adr/0013-quality-gates-and-test-databases.md)).
 
 `global.json` keeps every build on the .NET 11 SDK, also where a newer SDK is installed.
 
@@ -67,6 +73,8 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
 - **Behavior goes in a `.feature` file.** See ADR 0004.
 - **Tests use the public surface.** No `InternalsVisibleTo`; reach a helper through the public
   function that calls it. See ADR 0011.
+- **Tests share one database.** A test with its own database has a comment saying why. See
+  ADR 0013.
 - **One schema prefix per module.** See ADRs 0008 and 0009; the architecture tests enforce it.
 - **Diagrams.** Flows are PlantUML sequence diagrams under
   [`docs/plantuml/flows/`](docs/plantuml/flows/). Each has one focus module and draws its calls one

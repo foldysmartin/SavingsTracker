@@ -1,0 +1,58 @@
+name: Mutation
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      # The base commit and its history are needed to find the changed files.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.fsproj', '**/Directory.Build.props') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Resolve the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          STACK_BASE_SHA: ${{ github.event.pull_request.stack.base.sha }}
+          STACK_POSITION: ${{ github.event.pull_request.stack.position }}
+        run: |
+          base="$(bash scripts/resolve-mutation-base.sh "$BASE_SHA" "$STACK_BASE_SHA" "$STACK_POSITION")"
+          echo "MUTATION_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Check that the threshold is not lowered
+        run: bash scripts/check-mutation-ratchet.sh "$MUTATION_BASE"
+
+      - name: Mutate the changed files
+        run: bash scripts/mutate-changed.sh "$MUTATION_BASE"
+
+      - name: Upload mutation report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: .mutato/reports
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://mutato.dev/schema/v1/config.json",
+  "projects": [
+    "src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj",
+    "src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj",
+    "src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj",
+    "src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj",
+    "src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj",
+    "src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj",
+    "src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj",
+    "src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj",
+    "src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj",
+    "src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj",
+    "src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj"
+  ],
+  "test-projects": [
+    "tests/SavingsTracker.Tests/SavingsTracker.Tests.fsproj"
+  ],
+  "configuration": "Release",
+  "thresholds": { "break": 75 }
+}
