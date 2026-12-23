@@ -139,7 +139,7 @@ type WebFixture() =
         let opened = Persistence.openConnection (ConnectionString path)
         let bus = InMemoryBus.create ()
 
-        DatabaseSetup.subscribeReadModels bus
+        Subscriptions.register bus
         DatabaseSetup.applySchemas opened
 
         opened, bus

@@ -532,7 +532,7 @@ let private openDatabase (path: string) =
     let connection = Persistence.openConnection (ConnectionString path)
     let bus = InMemoryBus.create ()
 
-    DatabaseSetup.subscribeReadModels bus
+    Subscriptions.register bus
     DatabaseSetup.applySchemas connection
 
     AppDatabase(connection, bus)
