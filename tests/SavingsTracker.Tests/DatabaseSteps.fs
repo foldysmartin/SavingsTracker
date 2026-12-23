@@ -50,9 +50,7 @@ type DatabaseFixture() =
     /// Creates the account through the module that owns it, in its own committed unit of work.
     member this.CreateAccount(accountId: AccountId, currency: Currency) =
         let work = Shared.connection.beginTransaction ()
-        let send message = Shared.bus.send work.Database message
-
-        match Transactions.create send work.Database accountId currency with
+        match Transactions.create Shared.bus.send work.Database accountId currency with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()

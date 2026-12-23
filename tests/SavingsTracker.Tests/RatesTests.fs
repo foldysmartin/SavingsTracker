@@ -117,7 +117,7 @@ module RatesTests =
         outcome
 
     let private refreshFrom (payload: string) (connection: Connection) =
-        refreshWith (fun _ -> Ok()) payload connection
+        refreshWith (fun _ _ -> Ok()) payload connection
 
     [<Fact>]
     let ``a new database has the default rates`` () =
@@ -185,7 +185,7 @@ module RatesTests =
 
             let outcome =
                 refreshWith
-                    (fun _ ->
+                    (fun _ _ ->
                         sent.Value <- sent.Value + 1
                         Ok())
                     partialFeed
@@ -210,7 +210,7 @@ module RatesTests =
 
         let outcome =
             refreshWith
-                (fun message ->
+                (fun _ message ->
                     messages.Add message
                     Ok())
                 eurofxref

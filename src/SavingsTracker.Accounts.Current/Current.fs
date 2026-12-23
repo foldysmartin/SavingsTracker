@@ -4,7 +4,6 @@ open System
 open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 type CashUpdate = { AccountId: AccountId; Cash: Money }
 
@@ -14,11 +13,11 @@ type CurrentAccount = { AccountId: AccountId; Cash: Money }
 
 type CashError =
     | UnknownAccount of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    | MessageNotStored of DatabaseError
 
 type CreateError =
     | AlreadyExists of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    | MessageNotStored of DatabaseError
 
 module Current =
     let schemaScript: string =
@@ -43,7 +42,7 @@ module Current =
         |> List.tryHead
 
     let create
-        (send: CurrentAccountCreated -> Result<unit, SendError>)
+        (send: Database -> CurrentAccountCreated -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
         (currency: Currency)
@@ -60,12 +59,12 @@ module Current =
             )
             |> ignore
 
-            match send { AccountId = accountId; Currency = currency } with
+            match send database { AccountId = accountId; Currency = currency } with
             | Ok() -> Ok()
-            | Error(HandlerFailed(messageType, error)) -> Error(CreateError.BusFailed(messageType, error))
+            | Error error -> Error(CreateError.MessageNotStored error)
 
     let updateCashAccount
-        (send: CashUpdate -> Result<unit, SendError>)
+        (send: Database -> CashUpdate -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
         (amount: decimal)
@@ -101,6 +100,6 @@ module Current =
             )
             |> ignore
 
-            match send { AccountId = accountId; Cash = cash } with
+            match send database { AccountId = accountId; Cash = cash } with
             | Ok() -> Ok()
-            | Error(HandlerFailed(messageType, error)) -> Error(CashError.BusFailed(messageType, error))
+            | Error error -> Error(CashError.MessageNotStored error)

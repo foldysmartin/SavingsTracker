@@ -302,8 +302,8 @@ module SecuritiesTests =
             bus.subscribe<PriceUpdated, string> (fun _ _ -> Error "refused")
 
             match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
-            | Error(BusFailed(messageType, _)) -> Assert.Equal(typeof<PriceUpdated>, messageType)
-            | other -> failwithf "Expected BusFailed but got: %A" other
+            | Error(StorageFailed(failed, _)) -> Assert.Equal(isin apple, failed)
+            | other -> failwithf "Expected StorageFailed but got: %A" other
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
 

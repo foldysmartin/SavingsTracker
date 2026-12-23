@@ -140,19 +140,17 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                 | Ok currency ->
                     let outcome =
                         UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountId.value accountId)) database.Connection (fun work ->
-                            let send message = database.Bus.send work.Database message
-
                             match kind with
                             | SavingsAccount ->
-                                match Transactions.create send work.Database accountId currency with
+                                match Transactions.create database.Bus.send work.Database accountId currency with
                                 | Ok() -> Ok()
                                 | Error(SavingsTracker.Savings.CreateError.AlreadyExists _) -> Error Conflict
-                                | Error(SavingsTracker.Savings.CreateError.BusFailed _) -> Error Failed
+                                | Error(SavingsTracker.Savings.CreateError.MessageNotStored _) -> Error Failed
                             | CurrentAccountKind ->
-                                match Current.create send work.Database accountId currency with
+                                match Current.create database.Bus.send work.Database accountId currency with
                                 | Ok() -> Ok()
                                 | Error(SavingsTracker.Accounts.CreateError.AlreadyExists _) -> Error Conflict
-                                | Error(SavingsTracker.Accounts.CreateError.BusFailed _) -> Error Failed)
+                                | Error(SavingsTracker.Accounts.CreateError.MessageNotStored _) -> Error Failed)
 
                     match outcome with
                     | Committed() ->
@@ -252,7 +250,7 @@ let ratesRefreshHandler: HttpHandler =
 
         let outcome =
             UnitOfWorkGuard.run (loggerOf ctx) "Refreshing the exchange rates" database.Connection (fun work ->
-                Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database)
+                Rates.refreshExchangeRates url database.Bus.send work.Database)
 
         let banner =
             match outcome with
@@ -304,7 +302,7 @@ let categoryHandler (rawIsin: string) : HttpHandler =
             | Ok isin, Some category ->
                 let outcome =
                     UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Saving the category of %s" (Isin.value isin)) database.Connection (fun work ->
-                        Securities.categorise (fun message -> database.Bus.send work.Database message) work.Database isin category)
+                        Securities.categorise database.Bus.send work.Database isin category)
 
                 match outcome with
                 | Committed() ->
@@ -408,12 +406,12 @@ let cashHandler (rawName: string) : HttpHandler =
                 | true, amount ->
                     let outcome =
                         UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountId.value target)) database.Connection (fun work ->
-                            Current.updateCashAccount (fun message -> database.Bus.send work.Database message) work.Database target amount)
+                            Current.updateCashAccount database.Bus.send work.Database target amount)
 
                     match outcome with
                     | Committed() -> return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
                     | Refused(CashError.UnknownAccount _) -> return! notFound next ctx
-                    | Refused(CashError.BusFailed _)
+                    | Refused(CashError.MessageNotStored _)
                     | Threw -> return! failed Failed "The cash could not be saved." []
         }
 
@@ -552,7 +550,7 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
         let work = database.Connection.beginTransaction ()
 
         try
-            match Rates.refreshExchangeRates url (fun rates -> database.Bus.send work.Database rates) work.Database with
+            match Rates.refreshExchangeRates url database.Bus.send work.Database with
             | Ok rates ->
                 work.commit ()
                 logger.LogInformation("Refreshed exchange rates into {BaseCurrency}.", Currency.code rates.BaseCurrency)

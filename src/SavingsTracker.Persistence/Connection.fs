@@ -5,6 +5,8 @@ open Microsoft.Data.Sqlite
 
 type ConnectionString = ConnectionString of string
 
+type DatabaseError = DatabaseError of reason: string
+
 type Row = (string * obj) list
 
 type Query =

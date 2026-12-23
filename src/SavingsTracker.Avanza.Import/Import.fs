@@ -529,9 +529,6 @@ module private Merge =
                 Error errors
 
 module Import =
-    let private handlerFailure (HandlerError reported) : ImportError =
-        Storage(sprintf "message handler failed: %A" reported)
-
     let private errorOf (error: TransactionError) : ImportError list =
         match error with
         | TransactionError.Duplicates _ -> [ DuplicatesRemained ]
@@ -541,7 +538,7 @@ module Import =
         | TransactionError.UnknownAccount accountId ->
             [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
-        | TransactionError.BusFailed(_, error) -> [ handlerFailure error ]
+        | TransactionError.MessageNotStored _ -> [ Storage "The import could not be saved." ]
 
     /// The securities the transactions name, each once, in order of first appearance.
     let private securitiesNamed (transactions: Transaction list) : Isin list =
@@ -564,7 +561,6 @@ module Import =
         | SecurityError.FetchFailed(isin, _)
         | SecurityError.ParseFailed(isin, _)
         | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
-        | SecurityError.BusFailed(_, error) -> handlerFailure error
 
     /// Runs the apply on the unit of work. When it throws, the unit is rolled back before the
     /// exception goes on, so a failing subscriber never leaves the write lock held.
@@ -589,18 +585,16 @@ module Import =
         (transactions: Transaction list)
         : Result<int * UnitOfWork, ImportError list> =
         let work = connection.beginTransaction ()
-        let send message = bus.send work.Database message
 
-        match applyOrRollBack work (fun () -> Transactions.apply send work.Database accountId transactions) with
+        match applyOrRollBack work (fun () -> Transactions.apply bus.send work.Database accountId transactions) with
         | Ok inserted -> Ok(inserted, work)
         | Error(TransactionError.Duplicates duplicates) ->
             work.rollback ()
             let retry = connection.beginTransaction ()
-            let sendRetry message = bus.send retry.Database message
 
             let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
 
-            match applyOrRollBack retry (fun () -> Transactions.apply sendRetry retry.Database accountId remaining) with
+            match applyOrRollBack retry (fun () -> Transactions.apply bus.send retry.Database accountId remaining) with
             | Ok inserted -> Ok(inserted, retry)
             | Error(TransactionError.Duplicates _) ->
                 retry.rollback ()

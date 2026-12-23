@@ -41,11 +41,10 @@ module Import =
     /// resolved with Securities.resolveMany: a stored security needs no request, and a new one is
     /// fetched from the sources and committed on its own. When any cannot be resolved, nothing is
     /// imported and each failing ISIN is reported as UnresolvedSecurity; the securities that did
-    /// resolve stay stored. A failing PriceUpdated subscriber names no ISIN and is reported as
-    /// Storage.
+    /// resolve stay stored.
     ///
-    /// A subscriber that fails on the written transactions is reported as Storage, and no
-    /// transaction is written.
+    /// When the message about the written transactions cannot be sent, the import fails with
+    /// Storage and no transaction is written.
     val parse:
         sources: SecuritySources ->
         bus: MessageBus ->

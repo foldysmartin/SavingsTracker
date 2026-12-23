@@ -17,7 +17,6 @@ module SecurityText =
         | SecurityError.FetchFailed(_, detail)
         | SecurityError.ParseFailed(_, detail) -> detail
         | SecurityError.StorageFailed(_, detail) -> sprintf "it could not be stored: %s" detail
-        | SecurityError.BusFailed _ -> "it could not be stored"
 
     /// One line naming the security and why its price could not be refreshed. A refresh reports
     /// NotFound for a security that is not stored.

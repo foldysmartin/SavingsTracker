@@ -105,6 +105,7 @@ Feature: Home page
       """
     Then the response status is 500
     And the page reports "Import failed."
+    And the page reports "The import could not be saved."
     And the web account "Failing Import" has no transactions
 
   Scenario: A throwing subscriber is a failed save, is rolled back and leaves the app usable

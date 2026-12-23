@@ -3,7 +3,6 @@ namespace SavingsTracker.Savings
 open System
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.Messaging
 
 /// A transaction in its parsed, currency-carrying form. Amounts are magnitudes; direction is
 /// carried by the case.
@@ -49,7 +48,8 @@ type TransactionError =
     | UnknownAccount of AccountId
     /// A buy, sell or dividend names a security that is not stored, so it may not be written.
     | UnknownSecurity of Isin
-    | BusFailed of messageType: Type * error: HandlerError
+    /// The message could not be stored, so nothing may be committed.
+    | MessageNotStored of DatabaseError
 
 /// Sent when a savings account is created.
 type SavingsAccountCreated =
@@ -64,7 +64,8 @@ type SavingsAccountCreated =
 type CreateError =
     /// The account already has a creation row.
     | AlreadyExists of AccountId
-    | BusFailed of messageType: Type * error: HandlerError
+    /// The message could not be stored, so nothing may be committed.
+    | MessageNotStored of DatabaseError
 
 /// The message sent when transactions were written.
 type TransactionsWritten =
@@ -81,7 +82,7 @@ module Transactions =
     /// Stores a savings account's creation row and sends SavingsAccountCreated. The row occupies
     /// version 1 and is hidden from read. Does not commit; the caller owns the unit of work.
     val create:
-        send: (SavingsAccountCreated -> Result<unit, SendError>) ->
+        send: (Database -> SavingsAccountCreated -> Result<unit, DatabaseError>) ->
         database: Database ->
         accountId: AccountId ->
         currency: Currency ->
@@ -95,7 +96,7 @@ module Transactions =
     /// not, and nothing is inserted. Cash-only transactions need no security. Nothing is fetched.
     /// Does not commit; the caller owns the database transaction.
     val apply:
-        send: (TransactionsWritten -> Result<unit, SendError>) ->
+        send: (Database -> TransactionsWritten -> Result<unit, DatabaseError>) ->
         database: Database ->
         accountId: AccountId ->
         transactions: Transaction list ->

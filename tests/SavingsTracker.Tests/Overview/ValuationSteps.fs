@@ -89,7 +89,7 @@ type ValuationSteps() =
         let mutable sent: ExchangeRatesRefreshed option = None
         let fetching = snapshots.beginTransaction ()
 
-        let keep (rates: ExchangeRatesRefreshed) =
+        let keep (_: Database) (rates: ExchangeRatesRefreshed) =
             sent <- Some rates
             Ok()
 
@@ -130,7 +130,7 @@ type ValuationSteps() =
     let createAccount (target: AccountId) (currency: Currency) =
         let work = connection.beginTransaction ()
 
-        match Transactions.create (fun message -> bus.send work.Database message) work.Database target currency with
+        match Transactions.create bus.send work.Database target currency with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
