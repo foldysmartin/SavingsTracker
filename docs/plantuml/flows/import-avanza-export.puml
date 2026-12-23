@@ -26,9 +26,8 @@ end
 handler -> overview : Read the account overview
 note over handler
   Stored failures reported on the page with a status: Oversell · VersionConflict ·
-  CurrencyMismatch · duplicates after one retry · a position in another currency than the account
-  with no stored exchange rate, "Refresh exchange rates before adding transactions in another
-  currency." (409). A security the services do not know (400). A security service that failed,
+  CurrencyMismatch · duplicates after one retry (409). A security the services do not
+  know (400). A security service that failed,
   a failing or throwing subscriber, rolled back (500).
 end note
 @enduml

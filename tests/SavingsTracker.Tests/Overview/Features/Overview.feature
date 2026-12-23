@@ -102,7 +102,6 @@ Feature: Account overview
     When the valuation account buys 10 of IE00B77D4428
     Then the position IE00B77D4428 is named "IE00B77D4428 NAME"
     And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
-    And no exchange rate snapshot is stored
 
   Scenario: A fully sold position is worth nothing
     Given a valuation account in SEK
@@ -131,12 +130,11 @@ Feature: Account overview
     Then the position US0378331005 is worth 1000.00 USD locally and 10000.00 SEK to the account
     And the account value of US0378331005 is the stored SEK rates' conversion of its local value
 
-  Scenario: An import needing a rate that was never fetched stores nothing
+  Scenario: An import before any rate refresh is converted at the default rates
     Given a valuation account in SEK
     And the valuation security US0378331005 is quoted at 100 USD
-    When the valuation account tries to buy 10 of US0378331005
-    Then the valuation import fails because no exchange rate snapshot is stored
-    And the valuation account has no transactions
+    When the valuation account buys 10 of US0378331005
+    Then the position US0378331005 is worth 1000.00 USD locally and 10000.00 SEK to the account
 
   Scenario: A changed price revalues every account holding the security
     Given a valuation account in SEK

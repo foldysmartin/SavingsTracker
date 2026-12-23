@@ -26,8 +26,7 @@ module Import =
         | ImportError.CurrencyMismatch _
         | ImportError.Oversell _
         | ImportError.VersionConflict _
-        | ImportError.DuplicatesRemained
-        | ImportError.ExchangeRate _ -> SavingsTracker.Web.Conflict
+        | ImportError.DuplicatesRemained -> SavingsTracker.Web.Conflict
         | ImportError.UnresolvedSecurity(_, SavingsTracker.Securities.SecurityError.NotFound _)
         | ImportError.UnresolvedSecurity(_, SavingsTracker.Securities.SecurityError.UnsupportedCurrency _) ->
             SavingsTracker.Web.InvalidInput

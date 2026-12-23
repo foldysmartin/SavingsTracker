@@ -1,5 +1,6 @@
 namespace SavingsTracker.Tests.Property
 
+open System
 open global.Xunit
 open FsCheck.FSharp
 open FsCheck.Xunit
@@ -118,5 +119,9 @@ module ValueTypeProperties =
         use database = new TemporaryDatabase([ Rates.schemaScript ])
         storeRates database.Connection rates
 
-        Rates.exchangeRates (Connection.readDatabase database.Connection) (Money.currency money)
-        |> Result.bind (fun stored -> stored.Convert money) = Ok money
+        let stored =
+            Rates.exchangeRates (Connection.readDatabase database.Connection) (Money.currency money)
+            |> Result.defaultWith (fun error -> failwithf "%A" error)
+
+        // The date shows that the generated rates were read, not the defaults the schema stores.
+        stored.OnDate = DateOnly(2026, 11, 27) && stored.Convert money = Ok money
