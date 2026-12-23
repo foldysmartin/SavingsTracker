@@ -82,6 +82,21 @@ module RatesTests =
 
         work.commit ()
 
+    let private defaultRates =
+        [ "2000-01-01", "EUR", "1"; "2000-01-01", "GBP", "0.85"; "2000-01-01", "SEK", "11.00"; "2000-01-01", "USD", "1.10" ]
+
+    /// Every stored rate as its date, currency and rate, ordered by date and currency.
+    let private storedRates (connection: Connection) : (string * string * string) list =
+        (Connection.readDatabase connection).query ("select on_date, quote, rate from er_snapshot order by on_date, quote", [])
+        |> List.map (fun row ->
+            let text name = row |> List.find (fun (column, _) -> column = name) |> snd |> string
+            text "on_date", text "quote", text "rate")
+
+    let private execute (connection: Connection) (sql: string) =
+        let work = connection.beginTransaction ()
+        work.Database.execute (sql, []) |> ignore
+        work.commit ()
+
     let private money (currency: Currency) (text: string) =
         Money.parse currency text |> Result.defaultWith (fun reason -> failwith reason)
 
@@ -103,6 +118,42 @@ module RatesTests =
 
     let private refreshFrom (payload: string) (connection: Connection) =
         refreshWith (fun _ -> Ok()) payload connection
+
+    [<Fact>]
+    let ``a new database has the default rates`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            Assert.Equal<(string * string * string) list>(defaultRates, storedRates connection)
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``running the schema script again changes nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            execute connection Rates.schemaScript
+            Assert.Equal<(string * string * string) list>(defaultRates, storedRates connection)
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a database that already has rates gets no default rates`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            execute connection "delete from er_snapshot"
+            storeSnapshot connection (DateOnly(2026, 11, 27)) [ "EUR", "1"; "USD", "1.0850" ]
+
+            execute connection Rates.schemaScript
+
+            Assert.Equal<(string * string * string) list>(
+                [ "2026-11-27", "EUR", "1"; "2026-11-27", "USD", "1.0850" ],
+                storedRates connection
+            )
+        finally
+            cleanup ()
 
     [<Fact>]
     let ``a refresh stores today's snapshot with the feed's supported quotes`` () =
@@ -148,8 +199,7 @@ module RatesTests =
                 Assert.DoesNotContain("USD", reason)
             | Error error -> failwithf "Expected ParseFailed but got: %A" error
 
-            let database = Connection.readDatabase connection
-            Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
+            Assert.Equal<(string * string * string) list>(defaultRates, storedRates connection)
             Assert.Equal(0, sent.Value)
         finally
             cleanup ()
@@ -167,6 +217,23 @@ module RatesTests =
                 connection
 
         outcome, List.ofSeq messages
+
+    [<Fact>]
+    let ``a refresh downloads when only the default rates are stored`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            Assert.Equal<(string * string * string) list>(defaultRates, storedRates connection)
+
+            match refreshCollecting connection with
+            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok rates, messages ->
+                Assert.Equal(1, messages.Length)
+                Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
+                // The feed's 1.0850 USD to the euro, not the default 1.10.
+                Assert.Equal(Ok(money EUR "92.17"), rates.Convert(money USD "100.00"))
+        finally
+            cleanup ()
 
     [<Fact>]
     let ``a refresh sends one converter into every currency`` () =
@@ -283,10 +350,11 @@ module RatesTests =
             cleanup ()
 
     [<Fact>]
-    let ``a snapshot with no rows reports NoSnapshot`` () =
+    let ``a database with no rates reports NoSnapshot`` () =
         let connection, cleanup = tempDatabase ()
 
         try
+            execute connection "delete from er_snapshot"
             let database = Connection.readDatabase connection
             Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
         finally

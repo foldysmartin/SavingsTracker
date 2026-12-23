@@ -7,7 +7,6 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Messaging
-open SavingsTracker.Rates
 
 type ParseError = { Line: int; Reason: string }
 
@@ -21,7 +20,6 @@ type ImportError =
     | DuplicatesRemained
     | Storage of string
     | UnresolvedSecurity of isin: Isin * reason: SecurityError
-    | ExchangeRate of ExchangeRateError
 
 /// One row of the export with every column located by header name.
 type private Row =
@@ -531,15 +529,8 @@ module private Merge =
                 Error errors
 
 module Import =
-    /// What a subscriber's refusal means for the import: a missing exchange rate is reported as
-    /// such, anything else as a storage failure.
     let private handlerFailure (HandlerError reported) : ImportError =
-        match reported with
-        | :? SavingsTracker.Accounts.OverviewError as overview ->
-            match overview with
-            | SavingsTracker.Accounts.OverviewError.ExchangeRate reason -> ImportError.ExchangeRate reason
-            | _ -> Storage(sprintf "message handler failed: %A" overview)
-        | other -> Storage(sprintf "message handler failed: %A" other)
+        Storage(sprintf "message handler failed: %A" reported)
 
     let private errorOf (error: TransactionError) : ImportError list =
         match error with

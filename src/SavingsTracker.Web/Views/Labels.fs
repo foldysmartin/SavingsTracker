@@ -31,6 +31,3 @@ module Labels =
 
     /// The message shown for any transaction that was already stored.
     let duplicateMessage = "This transaction already exists."
-
-    /// The message shown when a transaction needs an exchange rate that is not stored.
-    let exchangeRateMessage = "Refresh exchange rates before adding transactions in another currency."

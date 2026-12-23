@@ -1074,11 +1074,9 @@ type TestHostSteps() =
     [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
 
-    /// Refuses the next new prices as the overview does when a position cannot be converted.
-    [<Given("no exchange rate is available for the next new price")>]
-    member _.GivenNoRateForTheNextPrice() =
-        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun _ _ ->
-            Error(OverviewError.ExchangeRate SavingsTracker.Rates.ExchangeRateError.NoSnapshot))
+    [<Given("a subscriber of price updates fails")>]
+    member _.GivenASubscriberOfPricesFails() =
+        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin
