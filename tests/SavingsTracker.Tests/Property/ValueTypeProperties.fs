@@ -63,6 +63,20 @@ module ValueTypeProperties =
     let ``text that once threw is refused as money`` (text: string) =
         Assert.True(Money.parse SEK text |> Result.isError)
 
+    // Amounts are stored as 64-bit minor units, so these are the largest that fit and the first that do not.
+
+    [<Theory>]
+    [<InlineData("92233720368547758.07")>]
+    [<InlineData("-92233720368547758.07")>]
+    let ``the largest storable amount is accepted as money`` (text: string) =
+        Assert.True(Money.parse SEK text |> Result.isOk)
+
+    [<Theory>]
+    [<InlineData("92233720368547758.08")>]
+    [<InlineData("-92233720368547758.08")>]
+    let ``an amount too large to store is refused as money`` (text: string) =
+        Assert.True(Money.parse SEK text |> Result.isError)
+
     [<Theory>]
     [<InlineData(null)>]
     [<InlineData("863118061278173395631")>]

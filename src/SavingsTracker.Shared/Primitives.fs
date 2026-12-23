@@ -129,8 +129,14 @@ module private Decimal =
                     Ok parsed
 
 module Money =
+    // Amounts are stored as a 64-bit count of minor units.
+    let private largestStorable = decimal Int64.MaxValue / 100m
+
     let parse (currency: Currency) (text: string) : Result<Money, string> =
-        Decimal.parse 2 text |> Result.map (fun value -> Money(value, currency))
+        match Decimal.parse 2 text with
+        | Ok amount when abs amount > largestStorable -> Error(sprintf "amount is too large: %s" text)
+        | Ok amount -> Ok(Money(amount, currency))
+        | Error reason -> Error reason
 
     let add (left: Money) (right: Money) : Result<Money, MoneyError> =
         match (left, right) with
