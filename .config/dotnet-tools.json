@@ -7,6 +7,12 @@
       "commands": [
         "reportgenerator"
       ]
+    },
+    "mutato": {
+      "version": "0.9.7",
+      "commands": [
+        "mutato"
+      ]
     }
   }
 }
