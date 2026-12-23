@@ -282,6 +282,70 @@ Feature: AVANZA transaction import
     When I import the file
     Then the import reports 2 inserted
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
+    And the sell has a fee of 5.00
+
+  Scenario: A redemption row without a currency takes it from the other row
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;10;20,00;-200,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 2044.01
+
+  Scenario: A blank currency is not taken from a row of another kind, date or security
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Sälj;-1;20,00;20,00;SEK;;US87901J1051
+      2026-03-23;Köp;1;20,00;-20,00;SEK;;US87901J1051
+      2026-03-24;Köp;1;20,00;-20,00;SEK;;IE00B77D4428
+      2026-03-24;Köp;1;20,00;-20,00;;;US87901J1051
+      """
+    When I import the file
+    Then the parse errors are on lines 5
+    And no transactions are stored
+
+  Scenario: Redemption rows that disagree on quantity fail the import
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;-10;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-12;22;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Antal
+    And no transactions are stored
+
+  Scenario: Redemption rows that disagree on amount fail the import
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;-10;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;2000,00;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Belopp
+    And no transactions are stored
+
+  Scenario: Redemption rows that disagree on fee fail the import
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;-10;22;2044,01;SEK;5,00;US87901J1051
+      2026-03-24;Inlösen;;22;;SEK;6,00;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Courtage
+    And no transactions are stored
 
   Scenario: Deposits on different days stay separate
     Given a fresh account
@@ -455,3 +519,24 @@ Feature: AVANZA transaction import
     When I import the file
     Then the import reports 1 inserted
     And the security NL0010273215 is stored without a quote
+
+  Scenario: An export in another currency than the account is refused and stores nothing
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Insättning;;;1000;EUR;;
+      """
+    Then the import fails because the account holds SEK and not EUR
+    And no transactions are stored
+
+  Scenario: A dividend whose tax is in another currency is refused and stores nothing
+    Given a fresh account
+    When I import the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Utdelning;10;1;10;SEK;;IE00B77D4428
+      2025-07-15;Utländsk källskatt;10;1;-1;EUR;;IE00B77D4428
+      """
+    Then the import fails because the account holds SEK and not EUR
+    And no transactions are stored

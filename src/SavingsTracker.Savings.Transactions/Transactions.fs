@@ -311,13 +311,15 @@ module Transactions =
     /// The kind marker of the row that brings an account into existence.
     let private creationKind = "AccountCreated"
 
-    /// Whether the account has a creation row, which is what lets anything else be written to it.
-    let private isCreated (database: Query) (accountId: AccountId) =
+    /// The currency on the account's creation row, which every transaction of the account must use.
+    /// None when the account was never created, so nothing may be written to it.
+    let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
         database.query (
-            "select id from tx_transaction where account_id = @id and kind = @kind",
+            "select currency from tx_transaction where account_id = @id and kind = @kind",
             [ "@id", value (accountName accountId); "@kind", value creationKind ]
         )
-        |> function [] -> false | _ -> true
+        |> List.tryHead
+        |> Option.map (Row.text "currency" >> Units.currency)
 
     let create
         (send: SavingsAccountCreated -> Result<unit, SendError>)
@@ -325,7 +327,7 @@ module Transactions =
         (accountId: AccountId)
         (currency: Currency)
         : Result<unit, CreateError> =
-        if isCreated database accountId then
+        if (accountCurrency database accountId).IsSome then
             Error(CreateError.AlreadyExists accountId)
         else
             database.execute (
@@ -422,6 +424,25 @@ module Transactions =
                 Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
 
+    /// Every amount of money a transaction carries: its own amount first, then any fee or tax.
+    let private moneyIn (transaction: Transaction) : Money list =
+        match transaction with
+        | Buy(_, _, _, amount, fee, _)
+        | Sell(_, _, _, amount, fee, _) -> amount :: Option.toList fee
+        | Dividend(_, _, _, amount, tax, adrFee) -> [ amount; tax; adrFee ]
+        | Deposit(_, amount)
+        | LendingInterest(_, amount)
+        | InterestPayment(_, amount)
+        | CapitalGainsTax(_, amount) -> [ amount ]
+
+    /// The first currency a transaction uses that is not the one the account holds, if any. A stored
+    /// row has one currency, so a fee or tax in another one could not be read back as it was.
+    let private firstOtherCurrency (held: Currency) (transactions: Transaction list) : Currency option =
+        transactions
+        |> List.collect moneyIn
+        |> List.map Money.currency
+        |> List.tryFind (fun currency -> currency <> held)
+
     /// The first security a buy, sell or dividend names that is not stored, if any.
     let private firstUnknownSecurity (database: Query) (transactions: Transaction list) : Isin option =
         transactions
@@ -442,12 +463,13 @@ module Transactions =
         (accountId: AccountId)
         (transactions: Transaction list)
         : Result<int, TransactionError> =
-        if not (isCreated database accountId) then
-            Error(TransactionError.UnknownAccount accountId)
-        else
-            match firstUnknownSecurity database transactions with
-            | Some isin -> Error(TransactionError.UnknownSecurity isin)
-            | None -> applyCreated send database accountId transactions
+        match accountCurrency database accountId with
+        | None -> Error(TransactionError.UnknownAccount accountId)
+        | Some held ->
+            match firstOtherCurrency held transactions, firstUnknownSecurity database transactions with
+            | Some other, _ -> Error(TransactionError.CurrencyMismatch(MoneyError.CurrencyMismatch(held, other)))
+            | None, Some isin -> Error(TransactionError.UnknownSecurity isin)
+            | None, None -> applyCreated send database accountId transactions
 
     let read (database: Query) (accountId: AccountId) : int * Transaction list =
         let rows =

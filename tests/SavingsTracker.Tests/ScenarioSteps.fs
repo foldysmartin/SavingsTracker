@@ -36,8 +36,17 @@ type ScenarioSteps() =
     // The transactions a scenario has described but not yet written, in the order it described them.
     let mutable planned: Transaction list = []
 
+    let mutable announced: TransactionsWritten list = []
+
     let money (text: string) =
         Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
+
+    let currencyOf (text: string) =
+        Currency.parse text |> Result.defaultWith (fun reason -> failwith reason)
+
+    /// One unit of the currency, for a fee or tax whose currency is what matters.
+    let oneIn (currency: string) =
+        Money.parse (currencyOf currency) "1" |> Result.defaultWith (fun reason -> failwith reason)
 
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
@@ -102,6 +111,14 @@ type ScenarioSteps() =
             Buy(isin, DateOnly(2025, 7, day), price, cost, None, quantity)
         | _ -> failwith "The sample transaction could not be built."
 
+    let createFreshAccount currency =
+        accountId <-
+            AccountId.parse (Guid.NewGuid().ToString("N"))
+            |> Result.defaultWith (fun reason -> failwith reason)
+
+        database.CreateAccount(accountId, currency)
+        accountCreated <- true
+
     let ensureAccount () =
         if not accountCreated then
             database.CreateAccount(accountId, SEK)
@@ -121,13 +138,7 @@ type ScenarioSteps() =
     // Shared setup
 
     [<Given("a fresh account")>]
-    member _.GivenAFreshAccount() =
-        accountId <-
-            AccountId.parse (Guid.NewGuid().ToString("N"))
-            |> Result.defaultWith (fun reason -> failwith reason)
-
-        database.CreateAccount(accountId, SEK)
-        accountCreated <- true
+    member _.GivenAFreshAccount() = createFreshAccount SEK
 
     // Import feature
 
@@ -249,6 +260,12 @@ type ScenarioSteps() =
             Assert.Equal(quantity, Quantity.value rowQuantity)
             Assert.Equal(decimalOf price, Price.value rowPrice)
             Assert.Equal(decimalOf proceeds, Money.value rowProceeds)
+        | other -> failwithf "Expected one sell but stored %A" other
+
+    [<Then("the sell has a fee of ([\\d.]+)")>]
+    member _.ThenTheSellHasAFeeOf(fee: string) =
+        match storedSells () with
+        | [ Sell(_, _, _, _, rowFee, _) ] -> Assert.Equal(Some(money fee), rowFee)
         | other -> failwithf "Expected one sell but stored %A" other
 
     [<Then("the dividend on (\\d{4}-\\d{2}-\\d{2}) has an adr fee of ([\\d.]+)")>]
@@ -515,6 +532,59 @@ type ScenarioSteps() =
         match applyOutcome with
         | Some(Error(TransactionError.UnknownSecurity unknown)) -> Assert.Equal(isin, Isin.value unknown)
         | other -> failwithf "Expected an unknown-security failure but got %A" other
+
+    // Account currency feature
+
+    [<Given("a fresh account in ([A-Z]{3})")>]
+    member _.GivenAFreshAccountIn(currency: string) = createFreshAccount (currencyOf currency)
+
+    [<Given("a deposit of ([\\d.]+) ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADepositInCurrency(amount: string, currency: string, date: string) =
+        let deposited =
+            Money.parse (currencyOf currency) amount |> Result.defaultWith (fun reason -> failwith reason)
+
+        planned <- planned @ [ Deposit(dateOf date, deposited) ]
+
+    [<Given("the security (\\S+) is already stored")>]
+    member _.GivenTheSecurityIsAlreadyStored(isin: string) = database.Resolve [ isinOf isin ]
+
+    [<Given("a buy of (\\S+) with a fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenABuyWithAFeeIn(isin: string, currency: string, date: string) =
+        planned <- planned @ [ Buy(isinOf isin, dateOf date, unitPrice, money "10", Some(oneIn currency), oneShare) ]
+
+    [<Given("a sell of (\\S+) with a fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenASellWithAFeeIn(isin: string, currency: string, date: string) =
+        planned <- planned @ [ Sell(isinOf isin, dateOf date, unitPrice, money "10", Some(oneIn currency), oneShare) ]
+
+    [<Given("a dividend of (\\S+) with tax in ([A-Z]{3}) and an ADR fee in ([A-Z]{3}) on (\\d{4}-\\d{2}-\\d{2})")>]
+    member _.GivenADividendWithTaxAndAdrFeeIn(isin: string, taxCurrency: string, adrFeeCurrency: string, date: string) =
+        planned <-
+            planned
+            @ [ Dividend(isinOf isin, dateOf date, oneShare, money "10", oneIn taxCurrency, oneIn adrFeeCurrency) ]
+
+    [<When("I apply them and record what is announced")>]
+    member _.WhenIApplyThemAndRecordWhatIsAnnounced() =
+        let work = database.BeginWork ()
+
+        let record message =
+            announced <- announced @ [ message ]
+            Ok()
+
+        applyOutcome <- Some(Transactions.apply record work.Database accountId planned)
+        database.Commit ()
+
+    [<Then("apply reports that the account holds ([A-Z]{3}) and not ([A-Z]{3})")>]
+    member _.ThenApplyReportsTheCurrencyMismatch(held: string, refused: string) =
+        let expected = TransactionError.CurrencyMismatch(MoneyError.CurrencyMismatch(currencyOf held, currencyOf refused))
+        Assert.Equal(Some(Error expected), applyOutcome)
+
+    [<Then("nothing was announced")>]
+    member _.ThenNothingWasAnnounced() = Assert.Empty announced
+
+    [<Then("the import fails because the account holds ([A-Z]{3}) and not ([A-Z]{3})")>]
+    member _.ThenTheImportFailsWithACurrencyMismatch(held: string, refused: string) =
+        let expected = ImportError.CurrencyMismatch(MoneyError.CurrencyMismatch(currencyOf held, currencyOf refused))
+        Assert.Equal(Some(Error [ expected ]), importOutcome)
 
     // Versioning feature
 
