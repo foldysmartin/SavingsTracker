@@ -27,5 +27,10 @@ echo "$changed"
 
 dotnet tool restore
 
-# Mutato targets .NET 10, and only the .NET 11 runtime is installed.
-DOTNET_ROLL_FORWARD=Major dotnet mutato --plain --files "$(paste -sd, <<< "$changed")"
+# FS3559 ("a type has been implicitly inferred as 'obj'") stays a warning in Mutato's build only.
+# Mutato adds a generated file to each project it mutates, and that file raises FS3559, which the
+# compiler policy turns into an error. Every other build still fails on it (docs/adr/0014).
+# TODO: remove MSBuildWarningsNotAsErrors once a Mutato version generates code without FS3559.
+#
+# Mutato targets .NET 10, and only the .NET 11 runtime is installed, hence the roll-forward.
+MSBuildWarningsNotAsErrors=FS3559 DOTNET_ROLL_FORWARD=Major dotnet mutato --plain --files "$(paste -sd, <<< "$changed")"
