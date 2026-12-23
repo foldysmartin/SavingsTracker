@@ -18,6 +18,15 @@ Feature: Account currency
     And nothing was announced
     And there are 0 stored transactions
 
+  Scenario: The first other currency is the one reported
+    Given a fresh account
+    And a deposit of 100 EUR on 2025-09-01
+    And a deposit of 100 USD on 2025-09-02
+    When I apply them and record what is announced
+    Then apply reports that the account holds SEK and not EUR
+    And nothing was announced
+    And there are 0 stored transactions
+
   Scenario: An account created in another currency accepts that currency
     Given a fresh account in EUR
     And a deposit of 100 EUR on 2025-09-01

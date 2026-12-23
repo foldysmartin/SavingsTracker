@@ -262,6 +262,12 @@ type ScenarioSteps() =
             Assert.Equal(decimalOf proceeds, Money.value rowProceeds)
         | other -> failwithf "Expected one sell but stored %A" other
 
+    [<Then("the sell has a fee of ([\\d.]+)")>]
+    member _.ThenTheSellHasAFeeOf(fee: string) =
+        match storedSells () with
+        | [ Sell(_, _, _, _, rowFee, _) ] -> Assert.Equal(Some(money fee), rowFee)
+        | other -> failwithf "Expected one sell but stored %A" other
+
     [<Then("the dividend on (\\d{4}-\\d{2}-\\d{2}) has an adr fee of ([\\d.]+)")>]
     member _.ThenTheDividendHasAdrFee(date: string, adrFee: string) =
         let expectedDate = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
