@@ -14,7 +14,7 @@ dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/
 - **Web:** F# on Giraffe with compiled `Giraffe.ViewEngine` views (`src/SavingsTracker.Web`),
   served as an `Exe`, styled with Tailwind CSS v4 via the standalone CLI
   ([ADR 0010](docs/adr/0010-giraffe-web-app.md)).
-- **Libraries:** F# on `net10.0` under `src/` (import, savings, accounts, securities, the
+- **Libraries:** F# on `net11.0` under `src/` (import, savings, accounts, securities, the
   allocations overview, persistence, shared primitives), each with a paired `.fsi` contract and one
   owned concern ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
 - **Database:** one SQLite file for the app, one shared temp file for tests; each module owns
@@ -36,7 +36,7 @@ scripts/coverage.sh                            # report in coverage/report/index
 coverage of the library projects. `--no-report` stops after the tests and keeps only the raw
 Cobertura file.
 
-`global.json` keeps every build on the .NET 10 SDK, also where a newer SDK is installed.
+`global.json` keeps every build on the .NET 11 SDK, also where a newer SDK is installed.
 
 The build generates the Tailwind stylesheet automatically. There is no npm, npx, or Node
 step, and no host tooling to install beyond the .NET SDK and network access on the first

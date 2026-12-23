@@ -10,16 +10,6 @@ module internal Paths =
         | null -> failwithf "Could not resolve the directory of %s" path
         | directory -> directory
 
-    let changeExtension (extension: string) (path: string) =
-        match Path.ChangeExtension(path, extension) with
-        | null -> failwithf "Could not apply the %s extension to %s" extension path
-        | changed -> changed
-
-    let fileNameWithoutExtension (path: string) =
-        match Path.GetFileNameWithoutExtension path with
-        | null -> failwithf "Could not resolve the file name of %s" path
-        | name -> name
-
 module internal Repository =
     let rec private findRoot (directory: DirectoryInfo) =
         if File.Exists(Path.Combine(directory.FullName, "SavingsTracker.slnx")) then
@@ -60,7 +50,7 @@ module internal Discovery =
             |> List.ofSeq
         {
             Path = projectPath
-            Name = Paths.fileNameWithoutExtension projectPath
+            Name = Path.GetFileNameWithoutExtension projectPath
             OutputType = outputType
             CompileItems = includes "Compile"
             ResourceItems = includes "EmbeddedResource"
@@ -87,7 +77,7 @@ module internal Discovery =
 module private SignatureLayout =
     let private isSignature (path: string) = path.EndsWith ".fsi"
 
-    let private implementationFor (path: string) = Paths.changeExtension ".fs" path
+    let private implementationFor (path: string) = Path.ChangeExtension(path, ".fs")
 
     let pairingFailures () =
         [ for project in Discovery.libraryProjects () do
@@ -139,7 +129,7 @@ module private SignatureLayout =
                                   "%s: %s has no signature file and is not internal. Add %s or mark the module/type internal."
                                   project.Path
                                   item
-                                  (Paths.changeExtension ".fsi" item) ]
+                                  (Path.ChangeExtension(item, ".fsi")) ]
 
     let autoOpenFailures () =
         [ for project in Discovery.libraryProjects () do

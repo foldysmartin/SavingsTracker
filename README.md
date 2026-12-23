@@ -29,7 +29,7 @@ truth for the conventions used here. [`AGENTS.md`](AGENTS.md) summarizes them.
 1. Clone this repository.
 2. Open it in VS Code and choose **Dev Containers: Rebuild Container** (or "Reopen in
    Container" on first open).
-3. The container image provides the .NET 10 SDK. On first create, `post-create.sh` restores
+3. The container image provides the .NET 11 SDK. On first create, `post-create.sh` restores
    and builds the solution.
 
 No other host tooling is required — the build downloads the Tailwind standalone CLI itself

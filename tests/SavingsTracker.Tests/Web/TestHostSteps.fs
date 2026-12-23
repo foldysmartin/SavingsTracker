@@ -1134,8 +1134,6 @@ type TestHostSteps() =
                 [
                     for cell in Regex.Matches(row.Groups.[1].Value, "<td[^>]*>(.*?)</td>", RegexOptions.Singleline) ->
                         WebUtility.HtmlDecode(Regex.Replace(cell.Groups.[1].Value, "<[^>]+>", ""))
-                        |> Option.ofObj
-                        |> Option.defaultValue ""
                 ]
         ]
         |> List.filter (List.isEmpty >> not)

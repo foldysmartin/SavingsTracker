@@ -23,13 +23,13 @@ Save this as a `.fsx` under `temp/` (it is gitignored) and adapt it:
 ```fsharp
 // temp/probe.fsx — run with: dotnet fsi temp/probe.fsx
 // #r paths resolve relative to the script's directory, hence the leading "../".
-#r "../src/SavingsTracker.Shared/bin/Debug/net10.0/SavingsTracker.Shared.dll"
-#r "../src/SavingsTracker.Persistence/bin/Debug/net10.0/SavingsTracker.Persistence.dll"
-#r "../src/SavingsTracker.Messaging/bin/Debug/net10.0/SavingsTracker.Messaging.dll"
-#r "../src/SavingsTracker.Broker.Transactions/bin/Debug/net10.0/SavingsTracker.Broker.Transactions.dll"
-#r "../src/SavingsTracker.Broker.Overview/bin/Debug/net10.0/SavingsTracker.Broker.Overview.dll"
-#r "../src/SavingsTracker.InMemoryBus/bin/Debug/net10.0/SavingsTracker.InMemoryBus.dll"
-#r "../src/SavingsTracker.Avanza.Import/bin/Debug/net10.0/SavingsTracker.Avanza.Import.dll"
+#r "../src/SavingsTracker.Shared/bin/Debug/net11.0/SavingsTracker.Shared.dll"
+#r "../src/SavingsTracker.Persistence/bin/Debug/net11.0/SavingsTracker.Persistence.dll"
+#r "../src/SavingsTracker.Messaging/bin/Debug/net11.0/SavingsTracker.Messaging.dll"
+#r "../src/SavingsTracker.Broker.Transactions/bin/Debug/net11.0/SavingsTracker.Broker.Transactions.dll"
+#r "../src/SavingsTracker.Broker.Overview/bin/Debug/net11.0/SavingsTracker.Broker.Overview.dll"
+#r "../src/SavingsTracker.InMemoryBus/bin/Debug/net11.0/SavingsTracker.InMemoryBus.dll"
+#r "../src/SavingsTracker.Avanza.Import/bin/Debug/net11.0/SavingsTracker.Avanza.Import.dll"
 #r "nuget: Microsoft.Data.Sqlite, 10.0.15"
 
 open System
