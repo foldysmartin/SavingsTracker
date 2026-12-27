@@ -168,6 +168,9 @@ type AllocationSteps() =
 
     let accountCurrencies = System.Collections.Generic.Dictionary<string, Currency>()
 
+    /// The version each current account is at, which the next cash update has to name.
+    let cashVersions = System.Collections.Generic.Dictionary<string, int>()
+
     let apply (name: string) (transactions: Transaction list) =
         let target = accountOf name
 
@@ -218,6 +221,8 @@ type AllocationSteps() =
                 (accountOf name)
                 (currencyOf currency))
         |> succeeded "Creating the current account"
+
+        cashVersions.[name] <- 1
 
     [<Given("the allocation security (\\S+) is stored")>]
     member _.GivenTheSecurityIsStored(isin: string) =
@@ -388,8 +393,11 @@ type AllocationSteps() =
                 bus.send
                 database
                 (accountOf name)
+                cashVersions.[name]
                 (decimalOf amount))
         |> succeeded "Setting the cash"
+
+        cashVersions.[name] <- cashVersions.[name] + 1
 
     [<When("the allocation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
     [<Given("the allocation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
@@ -419,7 +427,7 @@ type AllocationSteps() =
 
     [<When("the allocation is given no transactions for \"([^\"]+)\"")>]
     member _.WhenGivenNoTransactions(name: string) =
-        let written: TransactionsWritten = { AccountId = accountOf name; Transactions = [] }
+        let written: TransactionsWritten = { AccountId = accountOf name; Transactions = []; Version = 1 }
         inWork (fun database -> bus.send database written) |> succeeded "Publishing no transactions"
 
     [<Then("the allocation total is (-?[\\d.]+) SEK")>]

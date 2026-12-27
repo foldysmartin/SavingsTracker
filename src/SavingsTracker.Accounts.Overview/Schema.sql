@@ -6,6 +6,13 @@ create table if not exists ov_cash (
     currency   text    not null
 );
 
+-- The version of the last message applied to an account. An account without a row, from before
+-- versions were stored, has version 1.
+create table if not exists ov_version (
+    account_id text    primary key,
+    version    integer not null
+);
+
 create table if not exists ov_security (
     account_id  text    not null,
     isin       text    not null,

@@ -20,15 +20,10 @@ module Subscriptions =
     /// Registers every subscription that keeps the overview and the allocations in step with the
     /// other modules. The handlers of one message run in the order they are registered.
     let register (bus: MessageBus) : unit =
-        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.registerSavingsAccount database created.AccountId created.Currency)
+        bus.subscribe<SavingsAccountCreated, OverviewError> Overview.registerSavingsAccount
+        bus.subscribe<CurrentAccountCreated, OverviewError> Overview.registerCurrentAccount
 
-        bus.subscribe<CurrentAccountCreated, OverviewError> (fun database created ->
-            Overview.registerCurrentAccount database created.AccountId created.Currency)
-
-        bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-            Overview.updateSavings database written.AccountId written.Transactions)
-
+        bus.subscribe<TransactionsWritten, OverviewError> Overview.updateSavings
         subscribeUnfailing<TransactionsWritten> bus Allocations.updateSavings
 
         bus.subscribe<CashUpdate, OverviewError> Overview.updateCurrent

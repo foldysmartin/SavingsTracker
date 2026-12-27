@@ -42,13 +42,13 @@ type TransactionError =
     | UnknownSecurity of Isin
     | MessageNotStored of DatabaseError
 
-type SavingsAccountCreated = { AccountId: AccountId; Currency: Currency }
+type SavingsAccountCreated = { AccountId: AccountId; Currency: Currency; Version: int }
 
 type CreateError =
     | AlreadyExists of AccountId
     | MessageNotStored of DatabaseError
 
-type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list }
+type TransactionsWritten = { AccountId: AccountId; Transactions: Transaction list; Version: int }
 
 module private Units =
     let moneyToMinor (money: Money) = int64 (Money.value money * 100m)
@@ -306,6 +306,9 @@ module Transactions =
     /// The kind marker of the row that brings an account into existence.
     let private creationKind = "AccountCreated"
 
+    /// The version the creation row occupies, which is the version of a new account.
+    let private creationVersion = 1
+
     /// The currency on the account's creation row, which every transaction of the account must use.
     /// None when the account was never created, so nothing may be written to it.
     let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
@@ -327,17 +330,18 @@ module Transactions =
             database.execute (
                 """insert into tx_transaction
                        (account_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
-                   values (@account, @date, @kind, '', null, null, 0, @currency, null, null, null, 1)""",
+                   values (@account, @date, @kind, '', null, null, 0, @currency, null, null, null, @version)""",
                 [
                     "@account", value (accountName accountId)
                     "@date", value (Units.dateText (DateOnly.FromDateTime DateTime.Today))
                     "@kind", value creationKind
                     "@currency", value (Currency.code currency)
+                    "@version", value creationVersion
                 ]
             )
             |> ignore
 
-            match send database { AccountId = accountId; Currency = currency } with
+            match send database { AccountId = accountId; Currency = currency; Version = creationVersion } with
             | Ok() -> Ok()
             | Error error -> Error(CreateError.MessageNotStored error)
 
@@ -407,7 +411,10 @@ module Transactions =
                 if List.isEmpty written then
                     Ok 0
                 else
-                    match send database { AccountId = accountId; Transactions = written } with
+                    // Each written transaction took the next version.
+                    let version = observed + List.length written
+
+                    match send database { AccountId = accountId; Transactions = written; Version = version } with
                     | Ok() -> Ok(List.length written)
                     | Error error -> Error(TransactionError.MessageNotStored error)
             else

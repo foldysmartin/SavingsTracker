@@ -18,14 +18,17 @@ end note
 
 == Set the cash ==
 handler -> current : Set the account's cash amount (POST /accounts/{name}/cash)
-note right: The amount is parsed as an invariant decimal before the unit of work starts.
-current -> SQLite : Save the cash amount (ca_*)
+note right
+  The amount and the account version the page showed are parsed
+  before the unit of work starts.
+end note
+current -> SQLite : Advance the account's version if it is still the posted one, and save the cash amount (ca_*)
 current -> InMemoryBus : Announce the cash update (CashUpdate)
 note right: Always sent, with no check for an unchanged amount.
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  The account page is shown with a banner and a status: an amount that is not a number (400) ·
-  UnknownAccount (404) · MessageNotStored or a subscriber that threw, rolled back (500).
+  The account page is shown with a banner and a status: an amount or version that is not a number (400) ·
+  UnknownAccount (404) · VersionConflict (409) · MessageNotStored or a subscriber that threw, rolled back (500).
 end note
 
 note over InMemoryBus

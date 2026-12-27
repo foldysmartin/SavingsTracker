@@ -29,6 +29,7 @@ type Security =
 type SavingsAccount =
     {
         AccountId: AccountId
+        Version: int
         Cash: Money
         Securities: Security list
     }
@@ -36,6 +37,7 @@ type SavingsAccount =
 type CurrentAccount =
     {
         AccountId: AccountId
+        Version: int
         Cash: Money
     }
 
@@ -261,12 +263,21 @@ module Overview =
                 )
                 |> ignore)
 
+    /// Stores the version of the message being applied, in the unit of work that applies it.
+    let private saveVersion (database: Database) (accountId: AccountId) (version: int) : unit =
+        database.execute (
+            """insert into ov_version (account_id, version) values (@id, @version)
+               on conflict (account_id) do update set version = @version""",
+            [ "@id", boxed (accountName accountId); "@version", boxed version ]
+        )
+        |> ignore
+
     let updateSavings
         (database: Database)
-        (accountId: AccountId)
-        (transactions: Transaction list)
+        (written: TransactionsWritten)
         : Result<unit, OverviewError> =
-        let name = accountName accountId
+        let name = accountName written.AccountId
+        let transactions = written.Transactions
 
         let stored =
             database.querySingle ("select amount, currency from ov_cash where account_id = @id", [ "@id", boxed name ])
@@ -310,6 +321,7 @@ module Overview =
             )
             |> ignore
 
+            saveVersion database written.AccountId written.Version
             updateSecurities database name securities transactions
 
             named
@@ -394,7 +406,7 @@ module Overview =
         | "current" -> AccountKind.CurrentKind
         | _ -> AccountKind.SavingsKind
 
-    let private registerAs (kind: AccountKind) (database: Database) (accountId: AccountId) (currency: Currency) : Result<unit, OverviewError> =
+    let private registerAs (kind: AccountKind) (database: Database) (accountId: AccountId) (currency: Currency) (version: int) : Result<unit, OverviewError> =
         database.execute (
             """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, 0, @currency)
                on conflict (account_id) do update set kind = @kind""",
@@ -406,21 +418,20 @@ module Overview =
         )
         |> ignore
 
+        saveVersion database accountId version
         Ok()
 
     let registerSavingsAccount
         (database: Database)
-        (accountId: AccountId)
-        (currency: Currency)
+        (created: SavingsAccountCreated)
         : Result<unit, OverviewError> =
-        registerAs AccountKind.SavingsKind database accountId currency
+        registerAs AccountKind.SavingsKind database created.AccountId created.Currency created.Version
 
     let registerCurrentAccount
         (database: Database)
-        (accountId: AccountId)
-        (currency: Currency)
+        (created: SavingsTracker.Accounts.CurrentAccountCreated)
         : Result<unit, OverviewError> =
-        registerAs AccountKind.CurrentKind database accountId currency
+        registerAs AccountKind.CurrentKind database created.AccountId created.Currency created.Version
 
     let updateCurrent
         (database: Database)
@@ -438,6 +449,7 @@ module Overview =
         )
         |> ignore
 
+        saveVersion database update.AccountId update.Version
         Ok()
 
     /// Builds the account the stored row names, or None when no cash row exists.
@@ -448,15 +460,22 @@ module Overview =
         | Error _ -> None
         | Ok accountId ->
             let cash = moneyOfMinor (Row.long "amount" row) (currencyOfText (Row.text "currency" row))
+            let version = Row.integer "version" row
 
             match kindOf row with
-            | AccountKind.CurrentKind -> Some(Account.Current { AccountId = accountId; Cash = cash })
+            | AccountKind.CurrentKind -> Some(Account.Current { AccountId = accountId; Version = version; Cash = cash })
             | AccountKind.SavingsKind ->
-                Some(Account.Savings { AccountId = accountId; Cash = cash; Securities = securitiesOf database name })
+                Some(Account.Savings { AccountId = accountId; Version = version; Cash = cash; Securities = securitiesOf database name })
+
+    /// Every account with its cash and version, the columns readRow reads.
+    let private selectAccounts =
+        """select c.account_id as account_id, c.kind as kind, c.amount as amount, c.currency as currency,
+                  coalesce(v.version, 1) as version
+           from ov_cash c left join ov_version v on v.account_id = c.account_id"""
 
     let read (database: Query) (accountId: AccountId) : Account option =
         database.querySingle (
-            "select account_id, kind, amount, currency from ov_cash where account_id = @id",
+            selectAccounts + " where c.account_id = @id",
             [ "@id", boxed (accountName accountId) ]
         )
         |> Option.bind (readRow database)
@@ -465,5 +484,5 @@ module Overview =
     /// reported under that text's normalized form, so a row written under a non-canonical spelling
     /// is reported as the account it names rather than as a second account.
     let list (database: Query) : Account list =
-        database.query ("select account_id, kind, amount, currency from ov_cash order by account_id", [])
+        database.query (selectAccounts + " order by c.account_id", [])
         |> List.choose (readRow database)

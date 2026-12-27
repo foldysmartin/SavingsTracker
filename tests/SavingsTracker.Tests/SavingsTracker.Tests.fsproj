@@ -16,6 +16,7 @@
     <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="Property/Generators.fs" />
     <Compile Include="SendContractTests.fs" />
+    <Compile Include="AccountVersionTests.fs" />
     <Compile Include="Property/ValueTypeProperties.fs" />
     <Compile Include="Property/HistoryGenerators.fs" />
     <Compile Include="Property/AccountTotalProperties.fs" />
