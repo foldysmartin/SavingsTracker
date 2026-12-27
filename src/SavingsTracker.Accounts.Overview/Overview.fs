@@ -166,7 +166,7 @@ module Overview =
 
     /// Values one position from its stored shares and price, converting into the account currency
     /// when the price is in another one. A position with no shares or no price is worth nothing in
-    /// both currencies and is not converted.
+    /// both currencies.
     let private revalue
         (convert: Currency -> Money -> Money)
         (database: Database)
@@ -195,7 +195,7 @@ module Overview =
 
         let converted =
             match Row.optionalText "price_currency" position |> Option.map currencyOfText with
-            | Some priced when priced <> accountCurrency && worth <> 0m ->
+            | Some priced when priced <> accountCurrency ->
                 convert accountCurrency (moneyOfMinor (minorOf worth) priced) |> Money.value
             | _ -> worth
 
