@@ -3,6 +3,7 @@
   "projects": [
     "src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj",
     "src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj",
+    "src/SavingsTracker.Authentication.AuthenticatorCode/SavingsTracker.Authentication.AuthenticatorCode.fsproj",
     "src/SavingsTracker.Authentication.Credentials/SavingsTracker.Authentication.Credentials.fsproj",
     "src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj",
     "src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj",

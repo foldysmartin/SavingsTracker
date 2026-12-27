@@ -32,6 +32,7 @@ Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Curren
 Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                        Securities, Rates
 Authentication.Credentials (references no other project)
+Authentication.AuthenticatorCode (references no other project)
 Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
        Accounts.Overview, Accounts.Current, Overview.Allocations, Authentication.Credentials
 ```
@@ -56,6 +57,9 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
   prices, categories and cash, and never reads `ov_` tables. It reads and writes only `al_`.
 - `Authentication.Credentials` checks the username and password and limits sign-in attempts. It
   references no other SavingsTracker project and has no tables; attempts are counted in memory.
+- `Authentication.AuthenticatorCode` checks the six-digit codes of an authenticator app and accepts
+  each one once. It references no other SavingsTracker project and has no tables; the caller passes in
+  the functions that read and write the last used step.
 - `Accounts.Overview` does not reference `Messaging`. It reads through the read-only `Query` and
   updates through `Database`, returning its own error type; the composition root adapts that
   to a handler result.
@@ -64,8 +68,8 @@ Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
   (`Connection.readDatabase`), which has no `execute`. The import opens, commits and rolls
   back its own units of work.
 - Each module's SQL mentions only tables carrying its own prefix. `Shared`, `Persistence`,
-  `Messaging`, `InMemoryBus`, `Avanza.Import`, and `Authentication.Credentials` contain no table
-  references at all.
+  `Messaging`, `InMemoryBus`, `Avanza.Import`, `Authentication.Credentials` and
+  `Authentication.AuthenticatorCode` contain no table references at all.
 - The schema rule is enforced by `tests/SavingsTracker.ArchitectureTests`, which scans every
   library project's compiled and embedded SQL against a hardcoded ownership map. A project
   under `src/` with no entry in the map fails the suite, so adding a module forces the
