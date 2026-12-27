@@ -4,10 +4,6 @@
 
 Accepted
 
-Supersedes the rule in [0009](0009-sqlite-shared-file-schema-prefixes.md) that an import and its
-overview update share one database transaction, and the rule in
-[0008](0008-module-per-project-with-owned-schema.md) that a failing subscriber fails the save.
-
 ## Context
 
 Subscribers ran inside the save that sent the message. A fault in the overview or the allocations

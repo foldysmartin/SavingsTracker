@@ -19,7 +19,8 @@ documentation of behaviour that already exists. They never describe planned work
   the job (`RatesRefreshService`).
 - `SQLite` is the one `database` participant: `savingstracker.db`, a single shared file.
 - `SqliteBus` is a `participant`, drawn only when the focus sends an event or is a subscriber the bus
-  delivers to.
+  delivers to. How it stores and delivers a message is drawn once, in `deliver-messages`, where
+  `"Any sender"` and `"Any subscriber"` stand for the modules on either side.
 - Systems outside the process (OpenFIGI, Yahoo, the ECB feed) are `participant ... <<external>>`,
   drawn only where the focus calls them.
 - `SavingsTracker.Shared`, `SavingsTracker.Persistence` and `SavingsTracker.Messaging` never get a
@@ -54,7 +55,7 @@ documentation of behaviour that already exists. They never describe planned work
   and what the page does with it.
 - A page that waits for the overview after a save has a note with the 2 second limit and what it shows
   when the overview is still behind.
-- A failing subscriber is a note in the subscriber's diagram. It never fails the sender's save.
+- What happens when a subscriber fails is drawn in `deliver-messages`. It never fails the sender's save.
 - Failure notes name the status class: 400 invalid input, 404 unknown target, 409 conflict with
   stored state, 500 failed save.
 - A shortcut that skips steps (for example, today's rates already stored) is a note beside the
@@ -89,8 +90,9 @@ One diagram per focus module, with its entry points as sections.
 | `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
-| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `MessageDeliveryService`, `SqliteBus.run`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
+| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
-| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `MessageDeliveryService`, `SqliteBus.run`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |
+| `deliver-messages` | `SqliteBus` | `SqliteBus.send`, `SqliteBus.run`, `MessageDeliveryService`, `Subscriptions.register` |
+| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |

@@ -29,10 +29,12 @@ handler -> Securities : Resolve the ISIN of a buy, sell or dividend
 note right: How a security is resolved: see get-security.
 handler -> tx : Store the transaction
 tx -> SQLite : Save the transaction (tx_*)
-tx -> SqliteBus : Announce the written transactions (TransactionsWritten)
+note right: Each transaction written raises the account's version by one.
+tx -> SqliteBus : Announce the written transactions and the new version (TransactionsWritten)
 handler -> SQLite : Commit, or roll back on failure
+handler -> tx : Read the account's version after the save (read)
 note over handler
-  When saved, the page first waits until Accounts.Overview has the saved version, for at most
+  When saved, the page first waits until Accounts.Overview has that version, for at most
   2 seconds. After that it says that the totals are still updating (200),
   and an error is logged with both versions.
   On a failure the account page is shown with a banner, the posted input kept, and a status: invalid field,

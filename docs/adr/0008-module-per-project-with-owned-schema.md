@@ -2,8 +2,7 @@
 
 ## Status
 
-Accepted. The rule that a failing subscriber fails the save is superseded by
-[0012](0012-durable-messaging.md).
+Accepted
 
 ## Context
 
@@ -50,8 +49,7 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
   `SqliteBus`. `Savings.Transactions`, `Accounts.Current` and `Rates` take the bus's `send` as a
   function and do not reference `Messaging`. A failed send surfaces as an error of the module
   itself, such as `TransactionError.MessageNotStored`, and the owner of the unit of work rolls it
-  back. A failing subscriber no longer reaches the sender (superseded by
-  [0012](0012-durable-messaging.md)).
+  back.
 - `Accounts.Overview` references `Accounts.Current` to subscribe to `CurrentAccountCreated` and
   `CashUpdate`, and `Securities` and `Rates` to value positions; record types stay in the module
   that owns them rather than in `Shared`.

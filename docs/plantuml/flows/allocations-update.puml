@@ -7,16 +7,9 @@ participant "Overview.Allocations" as allocations
 participant Rates
 database SQLite
 
-SqliteBus -> SQLite : Read the oldest stored message (mq_*)
-note right
-  MessageDeliveryService runs the bus on a thread of its own, one message at a time.
-  The steps below for one message, and its removal from the table, are one unit of work.
-  When a subscriber fails, that unit of work is rolled back, the message keeps the error
-  and is not tried again, and the next message is delivered.
-end note
-
 == Transactions are written ==
 SqliteBus -> allocations : Deliver TransactionsWritten
+note right: How a message is delivered: see deliver-messages.
 allocations -> SQLite : Read the account's stored cash (al_*)
 allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
 allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
