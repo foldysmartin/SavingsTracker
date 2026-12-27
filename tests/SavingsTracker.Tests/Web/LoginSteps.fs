@@ -165,7 +165,8 @@ type LoginSteps() =
         match form with
         | "current account" -> submit "/current" [ "name", "Second Wallet"; "currency", "SEK" ]
         | "savings account" -> submit "/savings" [ "name", "Second Egg"; "currency", "SEK" ]
-        | "cash" -> submit (currentAccount + "/cash") [ "amount", "125.00" ]
+        // The account's cash was never set, so it is still at version 1.
+        | "cash" -> submit (currentAccount + "/cash") [ "version", "1"; "amount", "125.00" ]
         | "transaction" ->
             transactionFields [ "kind", "Deposit"; "date", "2025-09-02"; "amount", "75.00"; "currency", "SEK" ]
             |> submit (savingsAccount + "/transactions")

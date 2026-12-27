@@ -114,18 +114,20 @@ module Account =
         ]
 
     /// The form that sets a current account's cash. The currency is fixed at creation, so it is
-    /// shown as text rather than posted.
-    let cashForm (token: string) (accountId: AccountId) (currency: Currency) : XmlNode =
+    /// shown as text rather than posted. The version the page shows is posted, so a save from an
+    /// out-of-date page is refused.
+    let cashForm (token: string) (account: CurrentAccount) : XmlNode =
         form [ _method "post"
-               _action (sprintf "/accounts/%s/cash" (System.Uri.EscapeDataString(AccountId.value accountId)))
+               _action (sprintf "/accounts/%s/cash" (System.Uri.EscapeDataString(AccountId.value account.AccountId)))
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
+            input [ _type "hidden"; _name "version"; _value (string account.Version) ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                 span [] [ str "Cash" ]
                 input [ _type "text"; _name "amount"; _placeholder "0.00"
                         _class "rounded border border-gray-300 px-2 py-1" ]
             ]
-            span [ _class "text-sm text-gray-700" ] [ str (Currency.code currency) ]
+            span [ _class "text-sm text-gray-700" ] [ str (Currency.code (Money.currency account.Cash)) ]
             button [ _type "submit"
                      _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
                 str "Set cash"
@@ -148,6 +150,6 @@ module Account =
             Layout.layout (AccountId.value current.AccountId) (
                 [ header current.AccountId; tabBar current.AccountId "Overview" ]
                 @ (banner |> Option.toList)
-                @ [ cashLine current.Cash; cashForm token current.AccountId (Money.currency current.Cash) ]
+                @ [ cashLine current.Cash; cashForm token current ]
             )
 

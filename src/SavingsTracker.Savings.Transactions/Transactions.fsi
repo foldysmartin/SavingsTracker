@@ -58,6 +58,8 @@ type SavingsAccountCreated =
         AccountId: AccountId
         /// The currency the account is fixed to.
         Currency: Currency
+        /// The account's version, which is 1 for a new account.
+        Version: int
     }
 
 /// The ways creating a savings account can fail.
@@ -74,6 +76,8 @@ type TransactionsWritten =
         AccountId: AccountId
         /// The transactions accepted by the write.
         Transactions: Transaction list
+        /// The account's version after the write, as read returns it.
+        Version: int
     }
 
 module Transactions =

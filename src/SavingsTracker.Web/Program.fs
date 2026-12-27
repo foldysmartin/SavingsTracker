@@ -362,7 +362,8 @@ let transactionsHandler (rawName: string) : HttpHandler =
 /// The route that sets one current account's cash.
 let private cashRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/cash"
 
-/// Sets one current account's cash in one unit of work and re-renders its page.
+/// Sets one current account's cash in one unit of work and re-renders its page. The form posts the
+/// account version its page showed, so a page that is out of date changes nothing.
 let cashHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
@@ -377,8 +378,8 @@ let cashHandler (rawName: string) : HttpHandler =
 
                 let! form = ctx.Request.ReadFormAsync()
 
-                let posted =
-                    match form.TryGetValue "amount" with
+                let posted (name: string) =
+                    match form.TryGetValue name with
                     | true, values when values.Count > 0 -> string values.[0]
                     | _ -> ""
 
@@ -386,16 +387,23 @@ let cashHandler (rawName: string) : HttpHandler =
                     ctx.Response.StatusCode <- FailureClass.status failure
                     htmlView (renderPage ctx target (Some(Views.Banner.failure message)) fieldErrors None) next ctx
 
-                match Decimal.TryParse(posted, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture) with
-                | false, _ -> return! failed InvalidInput "Enter an amount." [ "amount", "Enter an amount." ]
-                | true, amount ->
+                let invariant = System.Globalization.CultureInfo.InvariantCulture
+
+                match
+                    Int32.TryParse(posted "version", System.Globalization.NumberStyles.None, invariant),
+                    Decimal.TryParse(posted "amount", System.Globalization.NumberStyles.Number, invariant)
+                with
+                | (false, _), _ -> return! failed InvalidInput "The form has no valid account version; try again." []
+                | _, (false, _) -> return! failed InvalidInput "Enter an amount." [ "amount", "Enter an amount." ]
+                | (true, expectedVersion), (true, amount) ->
                     let outcome =
                         UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountId.value target)) database.Connection (fun work ->
-                            Current.updateCashAccount database.Bus.send work.Database target amount)
+                            Current.updateCashAccount database.Bus.send work.Database target expectedVersion amount)
 
                     match outcome with
                     | Committed() -> return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
                     | Refused(CashError.UnknownAccount _) -> return! notFound next ctx
+                    | Refused(CashError.VersionConflict _) -> return! failed Conflict "The account changed while saving; try again." []
                     | Refused(CashError.MessageNotStored _)
                     | Threw -> return! failed Failed "The cash could not be saved." []
         }

@@ -142,7 +142,7 @@ module SendContractTests =
         use file = newDatabase ()
         commit file.Connection createCurrent
 
-        (fun (bus: MessageBus) database -> Current.updateCashAccount bus.send database accountId 50m)
+        (fun (bus: MessageBus) database -> Current.updateCashAccount bus.send database accountId 1 50m)
         |> assertFailedSend file.Connection "ca_cash" (Error(CashError.MessageNotStored diskFull))
 
     [<Fact>]

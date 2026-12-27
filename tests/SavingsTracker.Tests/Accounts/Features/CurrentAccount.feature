@@ -86,6 +86,39 @@ Feature: Current accounts
     And the page reports "Enter an amount."
     And the web account "Current Text Cash" has cash 5.00
 
+  Scenario: Setting the cash from an out-of-date page is a conflict and changes nothing
+    Given a current account named "Current Stale Page"
+    And the page of "Current Stale Page" is left open
+    And I set the cash of "Current Stale Page" to 5.00
+    When I set the cash of "Current Stale Page" to 9.00 on the page left open
+    Then the response status is 409
+    And the page reports "The account changed while saving; try again."
+    And the web account "Current Stale Page" has cash 5.00
+    When I set the cash of "Current Stale Page" to 9.00 on the page that came back
+    Then the response status is 200
+    And the web account "Current Stale Page" has cash 9.00
+
+  Scenario: Setting the cash without a version is invalid input and changes nothing
+    Given a current account named "Current No Version"
+    When I set the cash of "Current No Version" to 9.00 without a version
+    Then the response status is 400
+    And the page reports "The form has no valid account version; try again."
+    And the web account "Current No Version" has cash 0.00
+
+  Scenario Outline: Setting the cash with an invalid version is invalid input and changes nothing
+    Given a current account named "Current Invalid Version"
+    When I set the cash of "Current Invalid Version" to 9.00 with the version "<version>"
+    Then the response status is 400
+    And the page reports "The form has no valid account version; try again."
+    And the web account "Current Invalid Version" has cash 0.00
+
+    Examples:
+      | version     |
+      | lots        |
+      | -1          |
+      | 1.0         |
+      | 99999999999 |
+
   Scenario: Setting the cash of an account that was never created is not found
     When I set the cash of "Current Missing Cash" to 10.00
     Then the response status is 404

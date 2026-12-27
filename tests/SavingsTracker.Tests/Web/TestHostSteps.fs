@@ -409,6 +409,12 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
             return int response.StatusCode, html
         }
 
+    /// The account version the cash form on the given page posts, as a field to post. Empty for a page
+    /// without that form.
+    member _.VersionField(html: string) : (string * string) list =
+        let matched = Regex.Match(html, "name=\"version\" value=\"([^\"]*)\"")
+        if matched.Success then [ "version", matched.Groups.[1].Value ] else []
+
     /// The antiforgery token the given page carries, or a failure when it has none.
     member _.TokenOf(html: string) = tokenOf html
 
@@ -439,6 +445,9 @@ type TestHostSteps() =
         | other -> failwithf "Unknown category %s" other
 
     let mutable accountCreated = false
+
+    /// An account page opened earlier in the scenario, which later changes do not reach.
+    let mutable pageLeftOpen = ""
 
     let ensureAccount () =
         if not accountCreated then
@@ -525,24 +534,42 @@ type TestHostSteps() =
         accountId <- accountOf name
         this.CreateAccountAt("/current", name, "SEK")
 
-    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
-    member _.WhenISetTheCashOf(name: string, amount: string) =
-        let slug = Uri.EscapeDataString name
+    /// The account's page as it is now; empty for an account that was never created.
+    member private _.AccountPage(name: string) : string =
+        web.Get(sprintf "/accounts/%s" (Uri.EscapeDataString name)).Result |> snd
+
+    member private _.PostCash(name: string, amount: string, version: (string * string) list) =
         let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
-        let fields = [ "__RequestVerificationToken", token; "amount", amount ]
-        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" slug, fields)).Result
+        let fields = [ "__RequestVerificationToken", web.TokenOf page; "amount", amount ] @ version
+        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" (Uri.EscapeDataString name), fields)).Result
         web.LastStatus <- status
         web.LastPage <- html
 
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
+    member this.WhenISetTheCashOf(name: string, amount: string) =
+        this.PostCash(name, amount, web.VersionField(this.AccountPage name))
+
     [<When("I set the cash of \"([^\"]+)\" to the text \"([^\"]*)\"")>]
-    member _.WhenISetTheCashToText(name: string, amount: string) =
-        let slug = Uri.EscapeDataString name
-        let _, page = (web.Get "/").Result
-        let fields = [ "__RequestVerificationToken", web.TokenOf page; "amount", amount ]
-        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" slug, fields)).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+    member this.WhenISetTheCashToText(name: string, amount: string) =
+        this.PostCash(name, amount, web.VersionField(this.AccountPage name))
+
+    [<Given("the page of \"([^\"]+)\" is left open")>]
+    member this.GivenThePageIsLeftOpen(name: string) = pageLeftOpen <- this.AccountPage name
+
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) on the page left open")>]
+    member this.WhenISetTheCashOnThePageLeftOpen(name: string, amount: string) =
+        this.PostCash(name, amount, web.VersionField pageLeftOpen)
+
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) on the page that came back")>]
+    member this.WhenISetTheCashOnThePageThatCameBack(name: string, amount: string) =
+        this.PostCash(name, amount, web.VersionField web.LastPage)
+
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) without a version")>]
+    member this.WhenISetTheCashWithoutAVersion(name: string, amount: string) = this.PostCash(name, amount, [])
+
+    [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) with the version \"([^\"]*)\"")>]
+    member this.WhenISetTheCashWithTheVersion(name: string, amount: string, version: string) =
+        this.PostCash(name, amount, [ "version", version ])
 
     [<Given("a subscriber of cash updates fails")>]
     member _.GivenASubscriberOfCashUpdatesFails() =

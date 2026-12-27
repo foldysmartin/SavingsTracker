@@ -5,14 +5,15 @@ open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 
-type CashUpdate = { AccountId: AccountId; Cash: Money }
+type CashUpdate = { AccountId: AccountId; Cash: Money; Version: int }
 
-type CurrentAccountCreated = { AccountId: AccountId; Currency: Currency }
+type CurrentAccountCreated = { AccountId: AccountId; Currency: Currency; Version: int }
 
 type CurrentAccount = { AccountId: AccountId; Cash: Money }
 
 type CashError =
     | UnknownAccount of AccountId
+    | VersionConflict of expected: int * actual: int
     | MessageNotStored of DatabaseError
 
 type CreateError =
@@ -45,6 +46,32 @@ module Current =
             | Ok currency -> currency
             | Error reason -> invalidOp reason)
 
+    /// The version of a new account, and of an account without a stored version.
+    let private initialVersion = 1
+
+    let private storedVersion (database: Query) (accountId: AccountId) : int =
+        database.querySingle (
+            "select version from ca_version where account_id = @id",
+            [ "@id", AccountId.value accountId :> obj ]
+        )
+        |> Option.map (fun row -> Convert.ToInt32 row.["version"])
+        |> Option.defaultValue initialVersion
+
+    /// Adds one to the account's version when it is the expected one, and tells whether it was. One
+    /// statement compares and writes, so two updates cannot both advance from the same version.
+    let private tryAdvance (database: Database) (accountId: AccountId) (expectedVersion: int) : bool =
+        database.execute (
+            """insert into ca_version (account_id, version)
+               select @id, @expected + 1
+               where @expected = coalesce((select version from ca_version where account_id = @id), @initial)
+               on conflict (account_id) do update set version = excluded.version""",
+            [
+                "@id", AccountId.value accountId :> obj
+                "@expected", expectedVersion :> obj
+                "@initial", initialVersion :> obj
+            ]
+        ) = 1
+
     let create
         (send: Database -> CurrentAccountCreated -> Result<unit, DatabaseError>)
         (database: Database)
@@ -63,7 +90,7 @@ module Current =
             )
             |> ignore
 
-            match send database { AccountId = accountId; Currency = currency } with
+            match send database { AccountId = accountId; Currency = currency; Version = initialVersion } with
             | Ok() -> Ok()
             | Error error -> Error(CreateError.MessageNotStored error)
 
@@ -71,10 +98,13 @@ module Current =
         (send: Database -> CashUpdate -> Result<unit, DatabaseError>)
         (database: Database)
         (accountId: AccountId)
+        (expectedVersion: int)
         (amount: decimal)
         : Result<unit, CashError> =
         match storedCurrency database accountId with
         | None -> Error(CashError.UnknownAccount accountId)
+        | Some _ when not (tryAdvance database accountId expectedVersion) ->
+            Error(CashError.VersionConflict(expectedVersion, storedVersion database accountId))
         | Some currency ->
             // The amount is rounded to whole minor units by Money.parse, so the stored integer and
             // the reported Money always agree.
@@ -92,6 +122,6 @@ module Current =
             )
             |> ignore
 
-            match send database { AccountId = accountId; Cash = cash } with
+            match send database { AccountId = accountId; Cash = cash; Version = expectedVersion + 1 } with
             | Ok() -> Ok()
             | Error error -> Error(CashError.MessageNotStored error)

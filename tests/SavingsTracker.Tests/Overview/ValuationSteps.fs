@@ -42,11 +42,8 @@ type ValuationSteps() =
     let bus = InMemoryBus.create ()
 
     do
-        bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-            Overview.updateSavings database written.AccountId written.Transactions)
-
-        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.registerSavingsAccount database created.AccountId created.Currency)
+        bus.subscribe<TransactionsWritten, OverviewError> Overview.updateSavings
+        bus.subscribe<SavingsAccountCreated, OverviewError> Overview.registerSavingsAccount
 
         bus.subscribe<PriceUpdated, unit> (fun database update ->
             Overview.updatePrice database update
@@ -289,7 +286,8 @@ type ValuationSteps() =
     /// Gives the overview the transactions directly, keeps its answer and rolls back.
     member private _.GiveTheOverview(transactions: Transaction list) =
         let work = connection.beginTransaction ()
-        refusal <- Some(Overview.updateSavings work.Database accountId transactions)
+        let written: TransactionsWritten = { AccountId = accountId; Transactions = transactions; Version = 2 }
+        refusal <- Some(Overview.updateSavings work.Database written)
         work.rollback ()
 
     [<When("the overview is given a buy of the unstored security (\\S+)")>]
