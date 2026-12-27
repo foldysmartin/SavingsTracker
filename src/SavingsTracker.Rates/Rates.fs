@@ -124,34 +124,11 @@ module Rates =
             | _ -> None
 
         try
-            let document = XDocument.Parse payload
-
-            let dated =
-                document.Descendants()
-                |> Seq.filter (fun element -> localName element = "Cube")
-                |> Seq.choose (fun element -> Option.ofObj (element.Attribute(XName.Get "time")))
-                |> Seq.tryHead
-
-            match dated with
-            | None -> Error "the feed carries no dated cube"
-            | Some timeAttribute ->
-                match
-                    DateOnly.TryParseExact(
-                        timeAttribute.Value,
-                        "yyyy-MM-dd",
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.None
-                    )
-                with
-                | false, _ -> Error(sprintf "the feed date is not yyyy-MM-dd: %s" timeAttribute.Value)
-                | true, _ ->
-                    let quotes =
-                        document.Descendants()
-                        |> Seq.filter (fun element -> localName element = "Cube")
-                        |> Seq.choose rateOf
-                        |> List.ofSeq
-
-                    Ok quotes
+            XDocument.Parse(payload).Descendants()
+            |> Seq.filter (fun element -> localName element = "Cube")
+            |> Seq.choose rateOf
+            |> List.ofSeq
+            |> Ok
         with error ->
             Error error.Message
 

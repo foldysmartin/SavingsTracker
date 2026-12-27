@@ -244,8 +244,7 @@ module RatesTests =
         sprintf "<Envelope><Cube>%s</Cube></Envelope>" cubes
 
     [<Theory>]
-    [<InlineData("""<Cube currency="USD" rate="1.0850"/>""", "the feed carries no dated cube")>]
-    [<InlineData("""<Cube time="27/11/2026"/>""", "the feed date is not yyyy-MM-dd: 27/11/2026")>]
+    [<InlineData("", "the feed does not quote USD, SEK, GBP")>]
     [<InlineData("""<Cube time="2026-11-27"><Cube currency="USD" rate="1.0850"/><Cube currency="SEK" rate="eleven"/><Cube currency="GBP" rate="0.85"/></Cube>""",
                  "the feed does not quote SEK")>]
     let ``a feed that cannot be read says why`` (cubes: string) (reason: string) =
@@ -256,6 +255,25 @@ module RatesTests =
             | Error(ParseFailed actual) -> Assert.Equal(reason, actual)
             | Ok _ -> failwith "Expected the refresh to fail."
             | Error error -> failwithf "Expected ParseFailed but got: %A" error
+        finally
+            cleanup ()
+
+    /// The snapshot is stored under the day of the refresh, so the feed's own date is not needed.
+    [<Theory>]
+    [<InlineData("")>]
+    [<InlineData(""" time="27/11/2026" """)>]
+    let ``a feed without a valid date is accepted when it quotes every currency`` (date: string) =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let cubes =
+                sprintf
+                    """<Cube%s><Cube currency="USD" rate="1.0850"/><Cube currency="SEK" rate="11.5000"/><Cube currency="GBP" rate="0.8500"/></Cube>"""
+                    date
+
+            match refreshFrom (feedAnswering cubes) connection with
+            | Ok rates -> Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
+            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
         finally
             cleanup ()
 
