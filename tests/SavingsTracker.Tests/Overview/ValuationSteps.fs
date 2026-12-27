@@ -49,10 +49,13 @@ type ValuationSteps() =
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
-        bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
+        bus.subscribe<PriceUpdated, unit> (fun database update ->
+            Overview.updatePrice database update
+            Ok())
 
-        bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates ->
-            Overview.updateRates database rates)
+        bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
+            Overview.updateRates database rates
+            Ok())
 
     let query = Connection.readDatabase connection
     let mutable rateLookups = 0
@@ -117,7 +120,6 @@ type ValuationSteps() =
     let mutable accountCurrency = SEK
     let mutable nextDay = 1
     let mutable refusal: Result<unit, OverviewError> option = None
-    let mutable attempt: Result<int, ImportError list> option = None
 
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
@@ -209,26 +211,12 @@ type ValuationSteps() =
     [<When("a later rate refresh quotes USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
     member _.WhenALaterRefreshQuotes(usd: string, sek: string) = refreshRates (openDatabase ()) usd sek
 
-    [<When("the valuation account tries to buy (\\d+) of (\\S+)")>]
-    member _.WhenTheAccountTriesToBuy(quantity: int, isin: string) =
-        attempt <- Some(import accountId (exportOf "Köp" quantity isin))
-
-    [<Then("the valuation import fails because no exchange rate snapshot is stored")>]
-    member _.ThenTheImportFailsForWantOfRates() =
-        Assert.Equal(Some(Error [ ImportError.ExchangeRate NoSnapshot ]), attempt)
-
-    [<Then("the valuation account has no transactions")>]
-    member _.ThenTheAccountHasNoTransactions() =
-        Assert.Empty(Transactions.read query accountId |> snd)
-
     [<Then("the account value of (\\S+) is the stored SEK rates' conversion of its local value")>]
     member _.ThenTheAccountValueIsTheConversion(isin: string) =
         let value = (positionOf accountId isin).CurrentValue
 
-        let converted =
-            Rates.exchangeRates query SEK |> Result.bind (fun rates -> rates.Convert value.InSecurityCurrency)
-
-        Assert.Equal(Ok value.InAccountCurrency, converted)
+        let converted = (Rates.exchangeRates query SEK).Convert value.InSecurityCurrency
+        Assert.Equal(value.InAccountCurrency, converted)
 
     [<Given("a second valuation account in (SEK|USD|EUR|GBP)")>]
     member _.GivenASecondValuationAccount(currency: string) =
@@ -259,10 +247,9 @@ type ValuationSteps() =
         let work = connection.beginTransaction ()
         rateLookups <- 0
 
-        // Counts the lookups of the latest rate snapshot, each of which starts by asking for the
-        // newest snapshot date.
+        // Counts the lookups of the stored rates, each of which is one query on er_snapshot.
         let countLookup (sql: string) =
-            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+            if sql.Contains "er_snapshot" then
                 rateLookups <- rateLookups + 1
 
         let counting =
@@ -356,9 +343,3 @@ type ValuationSteps() =
         let value = (positionOf accountId isin).CurrentValue
         assertMoney local localCurrency value.InSecurityCurrency
         assertMoney held heldCurrency value.InAccountCurrency
-
-    [<Then("no exchange rate snapshot is stored")>]
-    member _.ThenNoSnapshotIsStored() =
-        match Rates.exchangeRates query SEK with
-        | Error NoSnapshot -> ()
-        | other -> failwithf "Expected no snapshot but got %A" (Result.map (fun (rates: ExchangeRates) -> rates.OnDate) other)

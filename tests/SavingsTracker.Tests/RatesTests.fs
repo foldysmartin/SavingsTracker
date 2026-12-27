@@ -82,6 +82,11 @@ module RatesTests =
 
         work.commit ()
 
+    /// Every stored rate as its date, currency and rate, ordered by date and currency.
+    let private storedRates (connection: Connection) : (string * string * string) list =
+        (Connection.readDatabase connection).query ("select on_date, quote, rate from er_snapshot order by on_date, quote", [])
+        |> List.map (fun row -> string row.["on_date"], string row.["quote"], string row.["rate"])
+
     let private money (currency: Currency) (text: string) =
         Money.parse currency text |> Result.defaultWith (fun reason -> failwith reason)
 
@@ -104,6 +109,80 @@ module RatesTests =
     let private refreshFrom (payload: string) (connection: Connection) =
         refreshWith (fun _ -> Ok()) payload connection
 
+    let private completeQuotes = [ "EUR", "1"; "USD", "1.0850"; "SEK", "11.5000"; "GBP", "0.8500" ]
+
+    let private quotesWithout (missing: string) =
+        completeQuotes |> List.filter (fun (quote, _) -> quote <> missing)
+
+    let private ratesInto (baseCurrency: Currency) (connection: Connection) =
+        Rates.exchangeRates (Connection.readDatabase connection) baseCurrency
+
+    /// The default rates are EUR 1, USD 1.10, SEK 11.00 and GBP 0.85, dated 2000-01-01.
+    let private assertDefaultRates (connection: Connection) =
+        let rates = ratesInto EUR connection
+        Assert.Equal(DateOnly(2000, 1, 1), rates.OnDate)
+
+        for amount in [ money EUR "100.00"; money USD "110.00"; money SEK "1100.00"; money GBP "85.00" ] do
+            Assert.Equal(money EUR "100.00", rates.Convert amount)
+
+    [<Fact>]
+    let ``a new database gives the default rates and their date`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            assertDefaultRates connection
+        finally
+            cleanup ()
+
+    [<Theory>]
+    [<InlineData("EUR")>]
+    [<InlineData("USD")>]
+    [<InlineData("SEK")>]
+    [<InlineData("GBP")>]
+    let ``a database with only an incomplete snapshot gives the default rates`` (missing: string) =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            storeSnapshot connection (DateOnly(2026, 11, 27)) (quotesWithout missing)
+            assertDefaultRates connection
+        finally
+            cleanup ()
+
+    [<Theory>]
+    [<InlineData("EUR")>]
+    [<InlineData("USD")>]
+    [<InlineData("SEK")>]
+    [<InlineData("GBP")>]
+    let ``an incomplete latest snapshot is passed over for the latest complete one`` (missing: string) =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            storeSnapshot connection (DateOnly(2026, 11, 25)) [ "EUR", "1"; "USD", "2"; "SEK", "20"; "GBP", "2" ]
+            storeSnapshot connection (DateOnly(2026, 11, 26)) completeQuotes
+            storeSnapshot connection (DateOnly(2026, 11, 27)) (quotesWithout missing)
+
+            let rates = ratesInto EUR connection
+            Assert.Equal(DateOnly(2026, 11, 26), rates.OnDate)
+            Assert.Equal(money EUR "100.00", rates.Convert(money USD "108.50"))
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``running the schema script again keeps the stored rates`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            storeSnapshot connection (DateOnly(2026, 11, 27)) completeQuotes
+            let stored = storedRates connection
+
+            let work = connection.beginTransaction ()
+            work.Database.execute (Rates.schemaScript, []) |> ignore
+            work.commit ()
+
+            Assert.Equal<(string * string * string) list>(stored, storedRates connection)
+        finally
+            cleanup ()
+
     [<Fact>]
     let ``a refresh stores today's snapshot with the feed's supported quotes`` () =
         let connection, cleanup = tempDatabase ()
@@ -112,16 +191,21 @@ module RatesTests =
             match refreshFrom eurofxref connection with
             | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
             | Ok rates ->
-                Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
+                let today = DateOnly.FromDateTime DateTime.Today
+                Assert.Equal(today, rates.OnDate)
 
-                let database = Connection.readDatabase connection
-                let stored = Rates.exchangeRates database EUR |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
+                Assert.Equal<(string * string * string) list>(
+                    [ "EUR", "1"; "GBP", "0.8500"; "SEK", "11.5000"; "USD", "1.0850" ]
+                    |> List.map (fun (quote, rate) -> dateText today, quote, rate),
+                    storedRates connection
+                )
+
+                let stored = ratesInto EUR connection
+                Assert.Equal(today, stored.OnDate)
 
                 // 1.00 of each quote is worth its rate in EUR.
-                for (currency, expected) in [ USD, 0.92m; SEK, 0.09m; GBP, 1.18m ] do
-                    match stored.Convert(money currency "1.00") with
-                    | Ok converted -> Assert.Equal(expected, Money.value converted)
-                    | Error error -> failwithf "Expected %A to convert but got: %A" currency error
+                for currency, expected in [ USD, "0.92"; SEK, "0.09"; GBP, "1.18" ] do
+                    Assert.Equal(money EUR expected, stored.Convert(money currency "1.00"))
         finally
             cleanup ()
 
@@ -145,38 +229,78 @@ module RatesTests =
             | Error(ParseFailed reason) -> Assert.Equal("the feed does not quote SEK, GBP", reason)
             | Error error -> failwithf "Expected ParseFailed but got: %A" error
 
-            let database = Connection.readDatabase connection
-            Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
+            Assert.Empty(storedRates connection)
             Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 
-    [<Fact>]
-    let ``a refresh of a feed without a dated cube fails and says so`` () =
+    let private feedAnswering (cubes: string) =
+        sprintf "<Envelope><Cube>%s</Cube></Envelope>" cubes
+
+    [<Theory>]
+    [<InlineData("""<Cube currency="USD" rate="1.0850"/>""", "the feed carries no dated cube")>]
+    [<InlineData("""<Cube time="27/11/2026"/>""", "the feed date is not yyyy-MM-dd: 27/11/2026")>]
+    [<InlineData("""<Cube time="2026-11-27"><Cube currency="USD" rate="1.0850"/><Cube currency="SEK" rate="eleven"/><Cube currency="GBP" rate="0.85"/></Cube>""",
+                 "the feed does not quote SEK")>]
+    let ``a feed that cannot be read says why`` (cubes: string) (reason: string) =
         let connection, cleanup = tempDatabase ()
 
         try
-            match refreshFrom (eurofxref.Replace(" time=\"2026-11-27\"", "")) connection with
-            | Ok _ -> failwith "Expected a feed without a date to fail the refresh."
-            | Error error -> Assert.Equal(ParseFailed "the feed carries no dated cube", error)
+            match refreshFrom (feedAnswering cubes) connection with
+            | Error(ParseFailed actual) -> Assert.Equal(reason, actual)
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected ParseFailed but got: %A" error
         finally
             cleanup ()
 
     [<Fact>]
-    let ``a refresh stores the euro next to the feed's supported quotes`` () =
+    let ``a feed that cannot be reached is a failed fetch`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            refreshFrom eurofxref connection |> Result.isOk |> Assert.True
+            let work = connection.beginTransaction ()
+            let outcome = Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ -> Ok()) work.Database
+            work.rollback ()
 
-            let stored =
-                (Connection.readDatabase connection).query ("select quote, rate from er_snapshot order by quote", [])
-                |> List.map (fun row -> string row.["quote"], string row.["rate"])
+            match outcome with
+            | Error(FetchFailed reason) -> Assert.NotEmpty reason
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected FetchFailed but got: %A" error
+        finally
+            cleanup ()
 
-            Assert.Equal<(string * string) list>(
-                [ "EUR", "1"; "GBP", "0.8500"; "SEK", "11.5000"; "USD", "1.0850" ],
-                stored
-            )
+    [<Fact>]
+    let ``a snapshot that cannot be saved is a failed store and sends nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            use stub = WireMockServer.Start()
+            stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(eurofxref)) |> ignore
+            let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+            let work = connection.beginTransaction ()
+
+            let readOnly =
+                { new Database with
+                    member _.query(sql, parameters) = work.Database.query (sql, parameters)
+                    member _.querySingle(sql, parameters) = work.Database.querySingle (sql, parameters)
+                    member _.execute(_, _) = failwith "The disk is full." }
+
+            let sent = ref 0
+
+            let send _ =
+                sent.Value <- sent.Value + 1
+                Ok()
+
+            let outcome = Rates.refreshExchangeRates url send readOnly
+            work.rollback ()
+
+            match outcome with
+            | Error(StorageFailed reason) -> Assert.Equal("The disk is full.", reason)
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected StorageFailed but got: %A" error
+
+            Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 
@@ -193,6 +317,47 @@ module RatesTests =
                 connection
 
         outcome, List.ofSeq messages
+
+    /// Refreshes and checks that the feed was downloaded: its 1.0850 USD to the euro is used and sent.
+    let private assertDownloads (connection: Connection) =
+        match refreshCollecting connection with
+        | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
+        | Ok rates, messages ->
+            Assert.Equal(1, messages.Length)
+            Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
+            Assert.Equal(money EUR "92.17", rates.Convert(money USD "100.00"))
+            Assert.Equal(money EUR "92.17", (ratesInto EUR connection).Convert(money USD "100.00"))
+
+    [<Fact>]
+    let ``a refresh downloads while only the default rates are known`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            assertDefaultRates connection
+            assertDownloads connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a refresh downloads when today's stored snapshot is incomplete`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            storeSnapshot connection (DateOnly.FromDateTime DateTime.Today) [ "EUR", "1"; "USD", "2"; "SEK", "20" ]
+            assertDownloads connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a refresh downloads when the latest stored snapshot is from an earlier day`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let yesterday = (DateOnly.FromDateTime DateTime.Today).AddDays(-1)
+            storeSnapshot connection yesterday [ "EUR", "1"; "USD", "2"; "SEK", "20"; "GBP", "2" ]
+            assertDownloads connection
+        finally
+            cleanup ()
 
     [<Fact>]
     let ``a refresh sends one converter into every currency`` () =
@@ -220,30 +385,26 @@ module RatesTests =
             match refreshCollecting connection with
             | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
             | Ok _, [ message ] ->
-                let database = Connection.readDatabase connection
-
                 for amount, baseCurrency in [ money USD "10.00", SEK; money GBP "10.00", EUR; money SEK "10.00", GBP ] do
-                    let stored =
-                        Rates.exchangeRates database baseCurrency
-                        |> Result.defaultWith (fun error -> failwithf "Expected stored rates but got: %A" error)
-
-                    let expected = stored.Convert amount
-                    Assert.True(Result.isOk expected)
+                    let expected = (ratesInto baseCurrency connection).Convert amount
                     Assert.Equal(expected, (CurrencyTable.get baseCurrency message.Rates).Convert amount)
             | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
         finally
             cleanup ()
 
     [<Fact>]
-    let ``a second refresh on the same day sends nothing`` () =
+    let ``a refresh returns today's stored snapshot and sends nothing`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            refreshCollecting connection |> ignore
+            storeSnapshot connection (DateOnly.FromDateTime DateTime.Today) [ "EUR", "1"; "USD", "2"; "SEK", "20"; "GBP", "2" ]
 
             match refreshCollecting connection with
             | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok _, messages -> Assert.Empty messages
+            | Ok rates, messages ->
+                Assert.Empty messages
+                Assert.Equal(EUR, rates.BaseCurrency)
+                Assert.Equal(money EUR "50.00", rates.Convert(money USD "100.00"))
         finally
             cleanup ()
 
@@ -252,31 +413,13 @@ module RatesTests =
         let connection, cleanup = tempDatabase ()
 
         try
-            storeSnapshot connection (DateOnly(2026, 11, 27)) [
-                "EUR", "1"
-                "USD", "1.0850"
-                "SEK", "11.5000"
-                "GBP", "0.8500"
-            ]
+            storeSnapshot connection (DateOnly(2026, 11, 27)) completeQuotes
+            let rates = ratesInto EUR connection
+            Assert.Equal(EUR, rates.BaseCurrency)
 
-            let database = Connection.readDatabase connection
-
-            match Rates.exchangeRates database EUR with
-            | Error error -> failwithf "Expected rates but got: %A" error
-            | Ok rates ->
-                Assert.Equal(EUR, rates.BaseCurrency)
-
-                // 100 SEK into EUR: 100 / 11.5 rounds to 8.70.
-                match rates.Convert(money SEK "100") with
-                | Ok converted ->
-                    Assert.Equal(EUR, Money.currency converted)
-                    Assert.Equal(8.70m, Money.value converted)
-                | Error error -> failwithf "Expected the conversion to succeed but got: %A" error
-
-                // 100 EUR stays 100 EUR.
-                match rates.Convert(money EUR "100") with
-                | Ok converted -> Assert.Equal(100.00m, Money.value converted)
-                | Error error -> failwithf "Expected the conversion to succeed but got: %A" error
+            // 100 / 11.5 rounds to 8.70.
+            Assert.Equal(money EUR "8.70", rates.Convert(money SEK "100"))
+            Assert.Equal(money EUR "100.00", rates.Convert(money EUR "100"))
         finally
             cleanup ()
 
@@ -285,85 +428,11 @@ module RatesTests =
         let connection, cleanup = tempDatabase ()
 
         try
-            storeSnapshot connection (DateOnly(2026, 11, 27)) [
-                "EUR", "1"
-                "USD", "1.0850"
-                "SEK", "11.5000"
-                "GBP", "0.8500"
-            ]
+            storeSnapshot connection (DateOnly(2026, 11, 27)) completeQuotes
+            let rates = ratesInto SEK connection
+            Assert.Equal(SEK, rates.BaseCurrency)
 
-            let database = Connection.readDatabase connection
-
-            match Rates.exchangeRates database SEK with
-            | Error error -> failwithf "Expected rates but got: %A" error
-            | Ok rates ->
-                Assert.Equal(SEK, rates.BaseCurrency)
-
-                // 100 USD into SEK: 100 * 11.5 / 1.085 rounds to 1059.91.
-                match rates.Convert(money USD "100") with
-                | Ok converted ->
-                    Assert.Equal(SEK, Money.currency converted)
-                    Assert.Equal(1059.91m, Money.value converted)
-                | Error error -> failwithf "Expected the conversion to succeed but got: %A" error
-        finally
-            cleanup ()
-
-    [<Fact>]
-    let ``a snapshot with no rows reports NoSnapshot`` () =
-        let connection, cleanup = tempDatabase ()
-
-        try
-            let database = Connection.readDatabase connection
-            Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
-        finally
-            cleanup ()
-
-    [<Fact>]
-    let ``a base currency absent from the snapshot reports MissingRate`` () =
-        let connection, cleanup = tempDatabase ()
-
-        try
-            // The snapshot carries a rate for EUR and USD but not for GBP.
-            storeSnapshot connection (DateOnly(2026, 11, 27)) [ "EUR", "1"; "USD", "1.0850" ]
-
-            let database = Connection.readDatabase connection
-
-            match Rates.exchangeRates database GBP with
-            | Ok _ -> failwith "Expected the base currency to be reported as missing."
-            | Error error -> Assert.Equal(MissingRate GBP, error)
-        finally
-            cleanup ()
-
-    [<Fact>]
-    let ``an amount currency absent from the snapshot reports MissingRate`` () =
-        let connection, cleanup = tempDatabase ()
-
-        try
-            storeSnapshot connection (DateOnly(2026, 11, 27)) [ "EUR", "1"; "SEK", "11.5000" ]
-
-            let database = Connection.readDatabase connection
-
-            match Rates.exchangeRates database EUR with
-            | Error error -> failwithf "Expected rates but got: %A" error
-            | Ok rates ->
-                match rates.Convert(money GBP "10") with
-                | Ok _ -> failwith "Expected the amount currency to be reported as missing."
-                | Error error -> Assert.Equal(MissingRate GBP, error)
-        finally
-            cleanup ()
-
-    [<Fact>]
-    let ``exchangeRates reports the latest stored date`` () =
-        let connection, cleanup = tempDatabase ()
-
-        try
-            storeSnapshot connection (DateOnly(2026, 11, 26)) [ "EUR", "1" ]
-            storeSnapshot connection (DateOnly(2026, 11, 27)) [ "EUR", "1" ]
-
-            let database = Connection.readDatabase connection
-
-            match Rates.exchangeRates database EUR with
-            | Ok rates -> Assert.Equal(DateOnly(2026, 11, 27), rates.OnDate)
-            | Error error -> failwithf "Expected stored rates but got: %A" error
+            // 100 * 11.5 / 1.085 rounds to 1059.91.
+            Assert.Equal(money SEK "1059.91", rates.Convert(money USD "100"))
         finally
             cleanup ()

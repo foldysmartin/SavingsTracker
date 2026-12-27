@@ -19,17 +19,13 @@ allocations -> SQLite : Save the account's new cash and its worth in SEK (al_*)
 allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
 allocations -> SQLite : Read the price of each security traded (al_*)
 allocations -> SQLite : Save each position's worth in SEK (al_*)
-note right
-  A security with no stored price is worth nothing. A missing exchange rate is
-  returned as an ExchangeRate error and the sender's unit of work is rolled back.
-end note
+note right: A security with no stored price is worth nothing.
 
 == A current account's cash is set ==
 InMemoryBus -> allocations : CashUpdate
 allocations -> Rates : Look up the stored exchange rates (exchangeRates)
 note right: Only for an amount in another currency than SEK.
 allocations -> SQLite : Save the account's cash and its worth in SEK (al_*)
-note right: A missing exchange rate rolls back the sender's unit of work, so the cash is not saved.
 
 == A security's price changes ==
 InMemoryBus -> allocations : PriceUpdated

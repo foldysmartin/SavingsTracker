@@ -3,7 +3,6 @@ namespace Views
 open Giraffe.ViewEngine
 open SavingsTracker.Accounts
 open SavingsTracker.Securities
-open SavingsTracker.Messaging
 open SavingsTracker.Overview
 open SavingsTracker.Shared
 
@@ -102,14 +101,7 @@ module Accounts =
         | FetchFailed(isin, _)
         | ParseFailed(isin, _)
         | StorageFailed(isin, _) -> Some(SecurityText.unrefreshedLine isin error)
-        | BusFailed(_, HandlerError reported) ->
-            match reported with
-            | :? OverviewError as overview ->
-                match overview with
-                | OverviewError.ExchangeRate _ ->
-                    Some "A new price could not be stored: refresh the exchange rates and try again."
-                | _ -> Some "A new price could not be stored."
-            | _ -> Some "A new price could not be stored."
+        | BusFailed _ -> Some "A new price could not be stored."
 
     /// The banner reporting how a price refresh went: the counts, then throttling, then one line per
     /// failure. A run with none of these had nothing due. Red when any security was left

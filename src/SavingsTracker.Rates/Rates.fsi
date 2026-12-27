@@ -5,24 +5,17 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
 
-/// The exchange rates stored for one day, converting amounts into a single base currency.
+/// The exchange rates of one day, converting amounts into a single base currency.
 type ExchangeRates =
     {
-        /// The day the stored snapshot publishes.
+        /// The day of the rates.
         OnDate: DateOnly
         /// The currency every conversion is expressed in.
         BaseCurrency: Currency
         /// Converts an amount into the base currency. Amounts already in the base currency pass
         /// through unchanged; any other currency cross-rates through EUR.
-        Convert: Money -> Result<Money, ExchangeRateError>
+        Convert: Money -> Money
     }
-
-/// The ways reading a stored rate can fail.
-and ExchangeRateError =
-    /// No snapshot has been stored yet.
-    | NoSnapshot
-    /// The snapshot has no rate for the given currency.
-    | MissingRate of Currency
 
 /// The ways refreshing the rates can fail.
 type RefreshError =
@@ -30,7 +23,7 @@ type RefreshError =
     | FetchFailed of reason: string
     /// The feed answered but its payload could not be read.
     | ParseFailed of reason: string
-    /// The snapshot could not be stored or read back.
+    /// The snapshot could not be stored, or a subscriber refused the new rates.
     | StorageFailed of reason: string
 
 /// Sent after a refresh stores a new snapshot: one converter into each supported currency.
@@ -48,13 +41,16 @@ module Rates =
 
     /// Fetches the feed at url, stores today's supported quotes as the snapshot, and sends the
     /// resulting rates. A feed that does not quote every supported currency fails with
-    /// ParseFailed naming the missing codes, and nothing is stored or sent. Returns the stored snapshot when it is already today's without fetching or
-    /// sending. Does not commit; the caller owns the database transaction.
+    /// ParseFailed naming the missing codes, and nothing is stored or sent. When the latest stored
+    /// snapshot with a rate for every supported currency is already today's, returns it without
+    /// fetching or sending. Does not commit; the caller owns the database transaction.
     val refreshExchangeRates:
         url: string ->
         send: (ExchangeRatesRefreshed ->Result<unit, SendError>) ->
         database: Database ->
             Result<ExchangeRates, RefreshError>
 
-    /// Reads the latest stored snapshot and exposes it as conversions into the given base currency.
-    val exchangeRates: database: Query -> baseCurrency: Currency -> Result<ExchangeRates, ExchangeRateError>
+    /// Reads the latest stored snapshot that has a rate for every supported currency and exposes it
+    /// as conversions into the given base currency. When none is stored, uses the default rates:
+    /// EUR 1, USD 1.10, SEK 11.00 and GBP 0.85, dated 2000-01-01.
+    val exchangeRates: database: Query -> baseCurrency: Currency -> ExchangeRates

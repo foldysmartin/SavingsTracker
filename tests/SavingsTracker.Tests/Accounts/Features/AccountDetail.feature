@@ -32,17 +32,18 @@ Feature: Account overview
     When I open the transactions page for "Ghost Log Account"
     Then the response is 404
 
-  Scenario: An import that needs exchange rates says to refresh them
-    Given a web account named "No Rates Import"
+  Scenario: An import before any rate refresh is valued at the default rates
+    Given a web account named "Default Rates Import"
     And the security US0378331005 is quoted in USD
-    When I import the CSV into "No Rates Import"
+    When I import the CSV into "Default Rates Import"
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
       2025-07-15;Köp;10;10,00;-100,00;SEK;;US0378331005
       """
-    Then the response status is 409
-    And the page reports "Refresh exchange rates before adding transactions in another currency."
-    And the web account "No Rates Import" has no transactions
+    Then the response status is 200
+    And the page reports "Imported 1 transactions."
+    And the row "US0378331005" shows "1,000.00 USD" under "Value (local)"
+    And the row "US0378331005" shows "10,000.00" under "Value"
 
   Scenario: The account page names each position and shows what it is worth
     Given a web account named "Valued Account"

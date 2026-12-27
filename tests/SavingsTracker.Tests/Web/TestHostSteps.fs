@@ -152,26 +152,33 @@ type WebFixture() =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
-            Overview.updatePrice database update)
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
+            Overview.updatePrice database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
-            Overview.updateRates database rates)
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
+            Overview.updateRates database rates
+            Ok())
 
-        bus.subscribe<TransactionsWritten, SavingsTracker.Overview.AllocationError> (fun database written ->
-            SavingsTracker.Overview.Allocations.updateSavings database written)
+        bus.subscribe<TransactionsWritten, unit> (fun database written ->
+            SavingsTracker.Overview.Allocations.updateSavings database written
+            Ok())
 
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updateCurrent database update)
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, unit> (fun database update ->
+            SavingsTracker.Overview.Allocations.updateCurrent database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updatePrice database update)
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
+            SavingsTracker.Overview.Allocations.updatePrice database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, SavingsTracker.Overview.AllocationError> (fun database categorised ->
-            SavingsTracker.Overview.Allocations.updateCategory database categorised)
+        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, unit> (fun database categorised ->
+            SavingsTracker.Overview.Allocations.updateCategory database categorised
+            Ok())
 
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, SavingsTracker.Overview.AllocationError> (fun database rates ->
-            SavingsTracker.Overview.Allocations.updateRates database rates)
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
+            SavingsTracker.Overview.Allocations.updateRates database rates
+            Ok())
 
         let work = opened.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore
@@ -1077,11 +1084,9 @@ type TestHostSteps() =
     [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
 
-    /// Refuses the next new prices as the overview does when a position cannot be converted.
-    [<Given("no exchange rate is available for the next new price")>]
-    member _.GivenNoRateForTheNextPrice() =
-        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun _ _ ->
-            Error(OverviewError.ExchangeRate SavingsTracker.Rates.ExchangeRateError.NoSnapshot))
+    [<Given("a subscriber of price updates fails")>]
+    member _.GivenASubscriberOfPricesFails() =
+        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin

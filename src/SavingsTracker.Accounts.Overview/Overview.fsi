@@ -68,32 +68,31 @@ type OverviewError =
     | CurrencyMismatch of MoneyError
     /// A transaction names a security that is not stored.
     | UnknownSecurity of Isin
-    /// A position in another currency than its account could not be converted.
-    | ExchangeRate of ExchangeRateError
 
 module Overview =
     /// The SQL that creates the ov_ tables when absent. Idempotent.
     val schemaScript: string
     /// Applies the cash and per-security effects of the given transactions, and revalues each
     /// position they touch at its stored security's latest price, converting with the latest
-    /// stored exchange rates when the security is priced in another currency than the account.
-    /// UnknownSecurity, with nothing written, when a named security is not stored. ExchangeRate
-    /// when a conversion has no rate to use; the caller rolls back. Does not commit.
+    /// exchange rates when the security is priced in another currency than the account.
+    /// CurrencyMismatch when a transaction is in another currency than the account, and
+    /// UnknownSecurity when a named security is not stored, both with nothing written. Does not
+    /// commit.
     val updateSavings:
         database: Database ->
         accountId: AccountId ->
         transactions: Transaction list ->
             Result<unit, OverviewError>
     /// Records a security's new price on every position holding it and revalues them,
-    /// converting with the latest stored exchange rates. Does nothing for a security no account
-    /// holds. Subscribed to PriceUpdated, so it runs in the unit of work that stores the price.
-    /// ExchangeRate when a conversion has no rate to use; the caller rolls back. Does not commit.
-    val updatePrice: database: Database -> update: PriceUpdated -> Result<unit, OverviewError>
+    /// converting with the latest exchange rates. Does nothing for a security no account holds.
+    /// Subscribed to PriceUpdated, so it runs in the unit of work that stores the price. Does not
+    /// commit.
+    val updatePrice: database: Database -> update: PriceUpdated -> unit
     /// Revalues the account side of every position priced in another currency than its account,
     /// with the converters the message carries. Other positions are left as they are. Subscribed
-    /// to ExchangeRatesRefreshed, so it runs in the unit of work that stores the snapshot.
-    /// ExchangeRate when a converter has no rate to use; the caller rolls back. Does not commit.
-    val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> Result<unit, OverviewError>
+    /// to ExchangeRatesRefreshed, so it runs in the unit of work that stores the snapshot. Does
+    /// not commit.
+    val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> unit
     /// Registers a savings account at zero cash in its currency. Subscribed to
     /// SavingsAccountCreated, so a created account is listed before it has any transaction. Does
     /// not commit.

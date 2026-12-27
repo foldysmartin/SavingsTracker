@@ -48,26 +48,33 @@ module private Shared =
         bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
             Overview.updateCurrent database update)
 
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, OverviewError> (fun database update ->
-            Overview.updatePrice database update)
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
+            Overview.updatePrice database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, OverviewError> (fun database rates ->
-            Overview.updateRates database rates)
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
+            Overview.updateRates database rates
+            Ok())
 
-        bus.subscribe<TransactionsWritten, SavingsTracker.Overview.AllocationError> (fun database written ->
-            SavingsTracker.Overview.Allocations.updateSavings database written)
+        bus.subscribe<TransactionsWritten, unit> (fun database written ->
+            SavingsTracker.Overview.Allocations.updateSavings database written
+            Ok())
 
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updateCurrent database update)
+        bus.subscribe<SavingsTracker.Accounts.CashUpdate, unit> (fun database update ->
+            SavingsTracker.Overview.Allocations.updateCurrent database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, SavingsTracker.Overview.AllocationError> (fun database update ->
-            SavingsTracker.Overview.Allocations.updatePrice database update)
+        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
+            SavingsTracker.Overview.Allocations.updatePrice database update
+            Ok())
 
-        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, SavingsTracker.Overview.AllocationError> (fun database categorised ->
-            SavingsTracker.Overview.Allocations.updateCategory database categorised)
+        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, unit> (fun database categorised ->
+            SavingsTracker.Overview.Allocations.updateCategory database categorised
+            Ok())
 
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, SavingsTracker.Overview.AllocationError> (fun database rates ->
-            SavingsTracker.Overview.Allocations.updateRates database rates)
+        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
+            SavingsTracker.Overview.Allocations.updateRates database rates
+            Ok())
 
         let work = connection.beginTransaction ()
         work.Database.execute (Transactions.schemaScript, []) |> ignore

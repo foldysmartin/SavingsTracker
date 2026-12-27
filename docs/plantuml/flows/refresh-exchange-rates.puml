@@ -14,7 +14,7 @@ alt every 24 hours
 else the refresh button is pressed
   handler -> Rates : Refresh the exchange rates (POST /rates/refresh, refreshExchangeRates)
 end
-Rates -> SQLite : Read whether today's snapshot is stored (er_*)
+Rates -> SQLite : Read whether today's complete snapshot is stored (er_*)
 note right: When it is, nothing is fetched and no event is sent.
 Rates -> ECB : Get the daily euro reference rates (eurofxref-daily.xml)
 Rates -> SQLite : Save the snapshot and its rates (er_*)
@@ -34,7 +34,7 @@ note over service
   FetchFailed, ParseFailed, StorageFailed: roll back. The service logs the failure and waits 24 hours.
   The handler shows the failure on the rates page with status 500, or "Already up to date."
   when today's rates were stored.
-  A position that cannot be revalued is a StorageFailed, so the snapshot is rolled back with it.
+  A subscriber that fails is a StorageFailed, so the snapshot is rolled back with it.
 end note
 
 == Read the stored rates: GET /rates ==

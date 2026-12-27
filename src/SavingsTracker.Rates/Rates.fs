@@ -13,12 +13,8 @@ type ExchangeRates =
     {
         OnDate: DateOnly
         BaseCurrency: Currency
-        Convert: Money -> Result<Money, ExchangeRateError>
+        Convert: Money -> Money
     }
-
-and ExchangeRateError =
-    | NoSnapshot
-    | MissingRate of Currency
 
 type RefreshError =
     | FetchFailed of reason: string
@@ -57,11 +53,12 @@ module private Sql =
             | null -> failwithf "The %s column could not be read as text" name
             | text -> text
 
-    let optionalText name (row: Row) =
-        match Map.tryFind name row with
-        | Some(:? DBNull)
-        | None -> None
-        | Some _ -> Some(text name row)
+/// One day's rates against EUR, with a rate for every supported currency.
+type private Snapshot =
+    {
+        Day: DateOnly
+        RatesToEuro: CurrencyTable<decimal>
+    }
 
 module Rates =
     let schemaScript: string =
@@ -75,52 +72,49 @@ module Rates =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    /// Reads the stored snapshot for one date as a map from quote currency to its rate against EUR.
-    let private tableOn (database: Query) (onDate: DateOnly) : Map<Currency, decimal> =
-        database.query (
-            "select quote, rate from er_snapshot where on_date = @date",
-            [ "@date", Sql.value (Sql.dateText onDate) ]
+    /// The rates used until a complete snapshot is stored. Their old date lets the first refresh
+    /// still download.
+    let private defaults: Snapshot =
+        {
+            Day = DateOnly(2000, 1, 1)
+            RatesToEuro = { SEK = 11.00m; USD = 1.10m; EUR = 1m; GBP = 0.85m }
+        }
+
+    /// The latest stored snapshot that has a rate for every supported currency. The inner joins
+    /// pass over a day that lacks one.
+    let private latestSnapshot (database: Query) : Snapshot option =
+        database.querySingle (
+            """select sek.on_date as on_date, sek.rate as sek, usd.rate as usd, eur.rate as eur, gbp.rate as gbp
+               from er_snapshot sek
+               join er_snapshot usd on usd.on_date = sek.on_date and usd.quote = 'USD'
+               join er_snapshot eur on eur.on_date = sek.on_date and eur.quote = 'EUR'
+               join er_snapshot gbp on gbp.on_date = sek.on_date and gbp.quote = 'GBP'
+               where sek.quote = 'SEK'
+               order by sek.on_date desc limit 1""",
+            []
         )
-        |> List.choose (fun row ->
-            match Currency.parse (Sql.text "quote" row) with
-            | Ok currency -> Some(currency, Sql.rate (Sql.text "rate" row))
-            | Error _ -> None)
-        |> Map.ofList
+        |> Option.map (fun row ->
+            let rate name = Sql.rate (Sql.text name row)
 
-    /// The latest stored snapshot date, or None when nothing has been stored.
-    let private latestDate (database: Query) : DateOnly option =
-        database.querySingle ("select max(on_date) as on_date from er_snapshot", [])
-        |> Option.bind (fun row -> Sql.optionalText "on_date" row)
-        |> Option.map Sql.date
+            {
+                Day = Sql.date (Sql.text "on_date" row)
+                RatesToEuro = { SEK = rate "sek"; USD = rate "usd"; EUR = rate "eur"; GBP = rate "gbp" }
+            })
 
-    /// Builds the conversions into baseCurrency from one snapshot table. EUR is the stored base, so
-    /// it always resolves to a rate of one and never reports a missing rate itself.
-    let private ratesInto (onDate: DateOnly) (baseCurrency: Currency) (table: Map<Currency, decimal>) : Result<ExchangeRates, ExchangeRateError> =
-        let rateOf currency =
-            match currency with
-            | EUR -> Some 1m
-            | other -> Map.tryFind other table
+    /// Builds the conversions into baseCurrency from one snapshot.
+    let private ratesInto (snapshot: Snapshot) (baseCurrency: Currency) : ExchangeRates =
+        let rateOf currency = CurrencyTable.get currency snapshot.RatesToEuro
 
-        match rateOf baseCurrency with
-        | None -> Error(MissingRate baseCurrency)
-        | Some baseRate ->
-            let convert (money: Money) : Result<Money, ExchangeRateError> =
-                let amountCurrency = Money.currency money
+        let convert (money: Money) : Money =
+            let converted = Money.value money * rateOf baseCurrency / rateOf (Money.currency money)
+            let rounded = Math.Round(converted, 2, MidpointRounding.AwayFromZero)
 
-                match rateOf amountCurrency with
-                | None -> Error(MissingRate amountCurrency)
-                | Some amountRate ->
-                    let converted = Money.value money * baseRate / amountRate
-                    let rounded = Math.Round(converted, 2, MidpointRounding.AwayFromZero)
-                    let text = rounded.ToString(CultureInfo.InvariantCulture)
+            Money.parse baseCurrency (rounded.ToString CultureInfo.InvariantCulture)
+            |> Result.defaultWith (fun reason -> invalidOp reason)
 
-                    match Money.parse baseCurrency text with
-                    | Ok money -> Ok money
-                    | Error reason -> invalidOp reason
+        { OnDate = snapshot.Day; BaseCurrency = baseCurrency; Convert = convert }
 
-            Ok { OnDate = onDate; BaseCurrency = baseCurrency; Convert = convert }
-
-    let internal parseFeed (payload: string) : Result<DateOnly * (Currency * decimal) list, string> =
+    let private parseFeed (payload: string) : Result<(Currency * decimal) list, string> =
         let localName (element: XElement) = element.Name.LocalName
 
         let rateOf (element: XElement) =
@@ -155,25 +149,67 @@ module Rates =
                     )
                 with
                 | false, _ -> Error(sprintf "the feed date is not yyyy-MM-dd: %s" timeAttribute.Value)
-                | true, date ->
+                | true, _ ->
                     let quotes =
                         document.Descendants()
                         |> Seq.filter (fun element -> localName element = "Cube")
                         |> Seq.choose rateOf
                         |> List.ofSeq
 
-                    Ok(date, quotes)
+                    Ok quotes
         with error ->
             Error error.Message
 
-    /// The supported currencies, other than the EUR base, that the feed does not quote.
-    let private missingQuotes (quotes: (Currency * decimal) list) : Currency list =
-        [ USD; SEK; GBP ] |> List.filter (fun currency -> quotes |> List.forall (fun (quoted, _) -> quoted <> currency))
+    /// The feed's quotes as a rate for every supported currency, or ParseFailed naming the ones it
+    /// does not quote. The feed quotes against EUR, so it carries no EUR rate of its own.
+    let private completeRates (quotes: (Currency * decimal) list) : Result<CurrencyTable<decimal>, RefreshError> =
+        let quoted = Map.ofList quotes
 
-    let exchangeRates (database: Query) (baseCurrency: Currency) : Result<ExchangeRates, ExchangeRateError> =
-        match latestDate database with
-        | None -> Error NoSnapshot
-        | Some date -> ratesInto date baseCurrency (tableOn database date)
+        match quoted.TryFind USD, quoted.TryFind SEK, quoted.TryFind GBP with
+        | Some usd, Some sek, Some gbp -> Ok { SEK = sek; USD = usd; EUR = 1m; GBP = gbp }
+        | _ ->
+            [ USD; SEK; GBP ]
+            |> List.filter (fun currency -> not (quoted.ContainsKey currency))
+            |> List.map Currency.code
+            |> String.concat ", "
+            |> sprintf "the feed does not quote %s"
+            |> ParseFailed
+            |> Error
+
+    let private download (url: string) : Result<string, RefreshError> =
+        try
+            use client = new HttpClient()
+            client.Timeout <- TimeSpan.FromSeconds 15.0
+            let response = client.GetAsync(url).GetAwaiter().GetResult()
+
+            if not response.IsSuccessStatusCode then
+                Error(FetchFailed(sprintf "the feed answered %d" (int response.StatusCode)))
+            else
+                Ok(response.Content.ReadAsStringAsync().GetAwaiter().GetResult())
+        with error ->
+            Error(FetchFailed error.Message)
+
+    let private store (database: Database) (snapshot: Snapshot) : Result<unit, RefreshError> =
+        try
+            for currency in [ EUR; USD; SEK; GBP ] do
+                database.execute (
+                    """insert into er_snapshot (on_date, quote, rate) values (@date, @quote, @rate)
+                       on conflict (on_date, quote) do update set rate = @rate""",
+                    [
+                        "@date", Sql.value (Sql.dateText snapshot.Day)
+                        "@quote", Sql.value (Currency.code currency)
+                        "@rate", Sql.value (Sql.rateText (CurrencyTable.get currency snapshot.RatesToEuro))
+                    ]
+                )
+                |> ignore
+
+            Ok()
+        with error ->
+            Error(StorageFailed error.Message)
+
+    let exchangeRates (database: Query) (baseCurrency: Currency) : ExchangeRates =
+        let snapshot = latestSnapshot database |> Option.defaultValue defaults
+        ratesInto snapshot baseCurrency
 
     let refreshExchangeRates
         (url: string)
@@ -182,84 +218,20 @@ module Rates =
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
 
-        let storedToday =
-            database.querySingle (
-                "select quote from er_snapshot where on_date = @date limit 1",
-                [ "@date", Sql.value (Sql.dateText today) ]
-            )
-            |> Option.isSome
+        let publish (snapshot: Snapshot) =
+            let rates = CurrencyTable.init (ratesInto snapshot)
 
-        if storedToday then
-            // The day's snapshot is already stored, so there is nothing to fetch or publish.
-            match ratesInto today EUR (tableOn database today) with
-            | Ok rates -> Ok rates
-            | Error _ -> Error(StorageFailed "the stored snapshot could not be read")
-        else
-            let fetched =
-                try
-                    use client = new HttpClient()
-                    client.Timeout <- TimeSpan.FromSeconds 15.0
-                    let response = client.GetAsync(url).GetAwaiter().GetResult()
+            match send { OnDate = snapshot.Day; Rates = rates } with
+            | Ok() -> Ok rates.EUR
+            | Error(HandlerFailed(messageType, _)) ->
+                Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))
 
-                    if not response.IsSuccessStatusCode then
-                        Error(FetchFailed(sprintf "the feed answered %d" (int response.StatusCode)))
-                    else
-                        Ok(response.Content.ReadAsStringAsync().GetAwaiter().GetResult())
-                with error ->
-                    Error(FetchFailed error.Message)
-
-            match fetched with
-            | Error refreshError -> Error refreshError
-            | Ok payload ->
-                match parseFeed payload with
-                | Error reason -> Error(ParseFailed reason)
-                | Ok(_, quotes) when not (List.isEmpty (missingQuotes quotes)) ->
-                    let missing = missingQuotes quotes |> List.map Currency.code |> String.concat ", "
-                    Error(ParseFailed(sprintf "the feed does not quote %s" missing))
-                | Ok(_, quotes) ->
-                    let write quoteCurrency rate =
-                        database.execute (
-                            """insert into er_snapshot (on_date, quote, rate) values (@date, @quote, @rate)
-                               on conflict (on_date, quote) do update set rate = @rate""",
-                            [
-                                "@date", Sql.value (Sql.dateText today)
-                                "@quote", Sql.value (Currency.code quoteCurrency)
-                                "@rate", Sql.value (Sql.rateText rate)
-                            ]
-                        )
-                        |> ignore
-
-                    let store =
-                        try
-                            // EUR is the stored base, so its own row is always one.
-                            write EUR 1m
-                            for (currency, rate) in quotes do
-                                write currency rate
-
-                            Ok()
-                        with error ->
-                            Error(StorageFailed error.Message)
-
-                    match store with
-                    | Error refreshError -> Error refreshError
-                    | Ok() ->
-                        let table = Map.ofList ((EUR, 1m) :: quotes)
-
-                        // The feed is complete, so every currency resolves; an error is unexpected.
-                        let into currency =
-                            match ratesInto today currency table with
-                            | Ok rates -> rates
-                            | Error error -> failwithf "the new snapshot has no rates into %s: %A" (Currency.code currency) error
-
-                        match
-                            try
-                                Ok(CurrencyTable.init into)
-                            with error ->
-                                Error error.Message
-                        with
-                        | Error reason -> Error(StorageFailed reason)
-                        | Ok rates ->
-                            match send { OnDate = today; Rates = rates } with
-                            | Ok() -> Ok rates.EUR
-                            | Error(HandlerFailed(messageType, _)) ->
-                                Error(StorageFailed(sprintf "the rates could not be published to %s" messageType.Name))
+        match latestSnapshot database with
+        // The day's snapshot is already stored, so there is nothing to fetch or publish.
+        | Some stored when stored.Day = today -> Ok(ratesInto stored EUR)
+        | _ ->
+            download url
+            |> Result.bind (parseFeed >> Result.mapError ParseFailed)
+            |> Result.bind completeRates
+            |> Result.map (fun rates -> { Day = today; RatesToEuro = rates })
+            |> Result.bind (fun snapshot -> store database snapshot |> Result.bind (fun () -> publish snapshot))

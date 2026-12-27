@@ -56,7 +56,6 @@ type internal AccountKind =
 type OverviewError =
     | CurrencyMismatch of MoneyError
     | UnknownSecurity of Isin
-    | ExchangeRate of ExchangeRateError
 
 module Overview =
     let schemaScript: string =
@@ -167,13 +166,13 @@ module Overview =
 
     /// Values one position from its stored shares and price, converting into the account currency
     /// when the price is in another one. A position with no shares or no price is worth nothing in
-    /// both currencies and needs no rate.
+    /// both currencies.
     let private revalue
-        (convert: Currency -> Money -> Result<Money, ExchangeRateError>)
+        (convert: Currency -> Money -> Money)
         (database: Database)
         (name: string)
         (isin: Isin)
-        : Result<unit, OverviewError> =
+        : unit =
         let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
 
         let position =
@@ -194,51 +193,32 @@ module Overview =
                 Math.Round(decimal owned * unit, 2, MidpointRounding.AwayFromZero)
             | None -> 0m
 
-        let toAccount =
+        let converted =
             match Row.optionalText "price_currency" position |> Option.map currencyOfText with
-            | Some priced when priced <> accountCurrency && worth <> 0m ->
-                convert accountCurrency (moneyOfMinor (minorOf worth) priced)
-                |> Result.map Money.value
-                |> Result.mapError OverviewError.ExchangeRate
-            | _ -> Ok worth
+            | Some priced when priced <> accountCurrency ->
+                convert accountCurrency (moneyOfMinor (minorOf worth) priced) |> Money.value
+            | _ -> worth
 
-        toAccount
-        |> Result.map (fun converted ->
-            database.execute (
-                """update ov_security set value_security = @valueSecurity, value_account = @valueAccount
-                   where account_id = @id and isin = @isin""",
-                key
-                @ [
-                    "@valueSecurity", boxed (minorOf worth)
-                    "@valueAccount", boxed (minorOf converted)
-                ]
-            )
-            |> ignore)
+        database.execute (
+            """update ov_security set value_security = @valueSecurity, value_account = @valueAccount
+               where account_id = @id and isin = @isin""",
+            key
+            @ [
+                "@valueSecurity", boxed (minorOf worth)
+                "@valueAccount", boxed (minorOf converted)
+            ]
+        )
+        |> ignore
 
-    /// A converter with the latest stored rates into the account currency. The rates for a target
-    /// currency are read when the first amount is converted into it and reused for every later
-    /// one, so one update reads them at most once per currency and an update that converts
-    /// nothing needs no stored rates.
-    let private storedRates (database: Database) : Currency -> Money -> Result<Money, ExchangeRateError> =
-        let read = System.Collections.Generic.Dictionary<Currency, Result<ExchangeRates, ExchangeRateError>>()
+    /// A converter with the latest rates into the account currency. The rates for a target currency
+    /// are read when the first amount is converted into it and reused for every later one, so one
+    /// update reads them at most once per currency.
+    let private latestRates (database: Database) : Currency -> Money -> Money =
+        let rates = CurrencyTable.init (fun currency -> lazy (Rates.exchangeRates database currency))
+        fun accountCurrency amount -> (CurrencyTable.get accountCurrency rates).Value.Convert amount
 
-        fun accountCurrency amount ->
-            let rates =
-                match read.TryGetValue accountCurrency with
-                | true, found -> found
-                | _ ->
-                    let fresh = Rates.exchangeRates database accountCurrency
-                    read.[accountCurrency] <- fresh
-                    fresh
-
-            rates |> Result.bind (fun converter -> converter.Convert amount)
-
-    /// Values each position in turn, stopping at the first that cannot be valued.
-    let private revalueEach convert (database: Database) (positions: (string * Isin) list) =
-        positions
-        |> List.fold
-            (fun valued (name, isin) -> valued |> Result.bind (fun () -> revalue convert database name isin))
-            (Ok())
+    let private revalueEach convert (database: Database) (positions: (string * Isin) list) : unit =
+        positions |> List.iter (fun (name, isin) -> revalue convert database name isin)
 
     let private updateSecurities
         (database: Database)
@@ -331,11 +311,14 @@ module Overview =
             |> ignore
 
             updateSecurities database name securities transactions
+
             named
             |> List.map (fun isin -> name, isin)
-            |> revalueEach (storedRates database) database
+            |> revalueEach (latestRates database) database
 
-    let updatePrice (database: Database) (update: PriceUpdated) : Result<unit, OverviewError> =
+            Ok()
+
+    let updatePrice (database: Database) (update: PriceUpdated) : unit =
         let key = [ "@isin", boxed (Isin.value update.Isin) ]
 
         database.execute (
@@ -347,9 +330,9 @@ module Overview =
 
         database.query ("select account_id from ov_security where isin = @isin order by account_id", key)
         |> List.map (fun row -> Row.text "account_id" row, update.Isin)
-        |> revalueEach (storedRates database) database
+        |> revalueEach (latestRates database) database
 
-    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : Result<unit, OverviewError> =
+    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : unit =
         let convert (accountCurrency: Currency) (amount: Money) =
             (CurrencyTable.get accountCurrency rates.Rates).Convert amount
 

@@ -21,8 +21,8 @@ overview -> Rates : Look up the stored exchange rates once (exchangeRates)
 note right: Only for a position priced in another currency than the account; the one lookup serves every position.
 overview -> SQLite : Save each position's value (ov_*)
 note right
-  A currency mismatch, an unknown security or a missing exchange rate
-  is returned as an error and the sender's unit of work is rolled back.
+  A currency mismatch or an unknown security is returned as an error
+  and the sender's unit of work is rolled back.
 end note
 
 == A security's price changes ==
