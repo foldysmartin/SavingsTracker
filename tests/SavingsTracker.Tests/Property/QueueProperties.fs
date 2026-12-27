@@ -77,8 +77,8 @@ module QueueProperties =
         Assert.Equal<Result<unit, DatabaseError> list>(List.replicate 7 (Ok()), outcomes)
 
         (
-            use _ = new RunningBus(bus)
-            Numbered.untilHandled file
+            use running = new RunningBus(bus)
+            running.UntilHandled file
         )
 
         Assert.Empty(Numbered.errors file)
@@ -102,9 +102,9 @@ module QueueProperties =
         =
         use file = new TemporaryDatabase(Numbered.schemaScripts)
         let bus = Numbered.recordingBus file.Connection
-        let start () = new RunningBus(Numbered.recordingBus file.Connection) :> IDisposable
+        let start () = new RunningBus(Numbered.recordingBus file.Connection)
 
-        let perform (worker: IDisposable) (number: int, step: QueueStep) : IDisposable =
+        let perform (worker: RunningBus) (number: int, step: QueueStep) : RunningBus =
             match step with
             | Publish ->
                 Numbered.publish bus file.Connection [ number ]
@@ -115,14 +115,14 @@ module QueueProperties =
                 work.rollback ()
                 worker
             | Restart ->
-                worker.Dispose()
+                (worker :> IDisposable).Dispose()
                 start ()
 
         let numbered = List.indexed steps
 
         (
-            use _ = numbered |> List.fold perform (start ())
-            Numbered.untilHandled file
+            use running = numbered |> List.fold perform (start ())
+            running.UntilHandled file
         )
 
         let committed = numbered |> List.filter (fun (_, step) -> step = Publish) |> List.map (fst >> string)

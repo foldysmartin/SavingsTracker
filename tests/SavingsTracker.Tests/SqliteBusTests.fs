@@ -2,6 +2,7 @@ namespace SavingsTracker.Tests
 
 open System
 open System.Collections.Concurrent
+open System.Diagnostics
 open System.IO
 open System.Runtime.ExceptionServices
 open System.Threading
@@ -22,17 +23,6 @@ module Waiting =
     let until (expectation: string) (condition: unit -> bool) : unit =
         if not (SpinWait.SpinUntil(condition, limit)) then
             failwithf "Gave up waiting until %s." expectation
-
-/// A bus delivering messages in the background. Disposing it stops the delivery and waits for its end.
-type RunningBus(bus: SqliteBus) =
-    let stopping = new CancellationTokenSource()
-    let delivery = bus.run stopping.Token
-
-    interface IDisposable with
-        member _.Dispose() =
-            stopping.Cancel()
-            delivery.WaitAsync(Waiting.limit).GetAwaiter().GetResult()
-            stopping.Dispose()
 
 /// The numbered messages the queue tests send, and what their handlers leave in the database.
 module Numbered =
@@ -77,10 +67,25 @@ module Numbered =
     /// The errors of the messages set aside, oldest first.
     let errors = column "error" "select error from mq_message where error is not null and failed_at is not null order by id"
 
-    /// Waits until every message is delivered or set aside. Handler writes commit with the removal of
-    /// the message, so all effects can be read afterwards.
-    let untilHandled (file: TemporaryDatabase) : unit =
-        Waiting.until "no message is pending" (fun () -> List.isEmpty (pendingPayloads file))
+/// A bus delivering messages in the background. Disposing it stops the delivery and waits for its end.
+type RunningBus(bus: SqliteBus) =
+    let stopping = new CancellationTokenSource()
+    let delivery = bus.run stopping.Token
+
+    /// Waits until every message in the file is delivered or set aside, or the delivery has ended with an
+    /// error, which it throws. Handler writes commit with the removal of the message, so all effects can
+    /// be read afterwards.
+    member _.UntilHandled(file: TemporaryDatabase) : unit =
+        Waiting.until "no message is pending" (fun () ->
+            delivery.IsCompleted || List.isEmpty (Numbered.pendingPayloads file))
+
+        if delivery.IsCompleted then delivery.GetAwaiter().GetResult()
+
+    interface IDisposable with
+        member _.Dispose() =
+            stopping.Cancel()
+            delivery.WaitAsync(Waiting.limit).GetAwaiter().GetResult()
+            stopping.Dispose()
 
 /// Two message types whose short name is the same.
 module First =
@@ -157,8 +162,8 @@ module SqliteBusTests =
                 Ok())
 
         publish bus file.Connection [ 1; 2 ]
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
 
         Assert.Equal<string list>(
             [ "first 1"; "second 1"; "third 1"; "first 2"; "second 2"; "third 2" ],
@@ -168,19 +173,33 @@ module SqliteBusTests =
         Assert.Empty(errors file)
 
     [<Fact>]
+    let ``a bus with nothing to do notices each new message at once`` () =
+        use file = newDatabase ()
+        let bus = recordingBus file.Connection
+        use running = new RunningBus(bus)
+        let elapsed = Stopwatch.StartNew()
+
+        for number in 1..5 do
+            publish bus file.Connection [ number ]
+            running.UntilHandled file
+
+        // A page waits two seconds for one message, and this allows as long for each of them.
+        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds 10.0, sprintf "five messages took %O" elapsed.Elapsed)
+
+    [<Fact>]
     let ``a handler registered while the bus runs receives later messages`` () =
         use file = newDatabase ()
         let bus = recordingBus file.Connection
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         publish bus file.Connection [ 1 ]
-        untilHandled file
+        running.UntilHandled file
 
         bus.subscribe<Numbered, string> (fun database _ ->
             record database "late"
             Ok())
 
         publish bus file.Connection [ 2 ]
-        untilHandled file
+        running.UntilHandled file
 
         Assert.Equal<string list>([ "1"; "2"; "late" ], effects file)
 
@@ -198,8 +217,8 @@ module SqliteBusTests =
             Ok())
 
         publish bus file.Connection [ 1; 2 ]
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
 
         Assert.Equal<string list>([ "2"; "last 2" ], effects file)
         Assert.Single(errors file)
@@ -246,8 +265,8 @@ module SqliteBusTests =
             Ok())
 
         publish bus file.Connection [ 1; 2 ]
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("rolled back", Assert.Single(errors file))
@@ -262,8 +281,8 @@ module SqliteBusTests =
         work.commit ()
         publish bus file.Connection [ 2 ]
 
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("Renamed", Assert.Single(errors file))
@@ -287,8 +306,8 @@ module SqliteBusTests =
         work.commit ()
         publish bus file.Connection [ 2 ]
 
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("payload", Assert.Single(errors file))
@@ -313,7 +332,7 @@ module SqliteBusTests =
         let bus = recordingBus file.Connection
         let running = new RunningBus(bus)
         publish bus file.Connection [ 1 ]
-        untilHandled file
+        running.UntilHandled file
 
         (running :> IDisposable).Dispose()
         publish bus file.Connection [ 2 ]
@@ -360,15 +379,15 @@ module SqliteBusTests =
         let work = file.Connection.beginTransaction ()
         work.Database.execute ("insert into parent (id) values (1)", []) |> ignore
         work.commit ()
-        use _ = new RunningBus(bus)
-        untilHandled file
+        use running = new RunningBus(bus)
+        running.UntilHandled file
         Assert.Equal<string list>([ "1" ], effects file)
 
     [<Fact>]
     let ``messages from many threads arrive once each, in the order they were committed`` () =
         use file = new TemporaryDatabase(schemaScripts @ [ "create table published (id integer primary key autoincrement, number text)" ])
         let bus = recordingBus file.Connection
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         let publishers, messagesEach = 6, 10
         use ready = new Barrier(publishers)
 
@@ -390,7 +409,7 @@ module SqliteBusTests =
             |]
 
         Assert.True(Task.WaitAll(threads, Waiting.limit), "the publishers did not finish")
-        untilHandled file
+        running.UntilHandled file
 
         let published =
             (Connection.readDatabase file.Connection).query ("select number from published order by id", [])
@@ -417,9 +436,9 @@ module SqliteBusTests =
     /// message 1.
     let private assertDeliveredOnceAfterRestart (crashed: TemporaryDatabase) =
         let bus = recordingBus crashed.Connection
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         publish bus crashed.Connection [ 2 ]
-        untilHandled crashed
+        running.UntilHandled crashed
         Assert.Equal<string list>([ "1"; "2" ], effects crashed)
         Assert.Empty(errors crashed)
 
@@ -436,11 +455,11 @@ module SqliteBusTests =
 
         publish bus file.Connection [ 1 ]
         use before = crashCopy file
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         Assert.True(handling.SignalAndWait Waiting.limit, "the handler was not called")
         use during = crashCopy file
         Assert.True(handling.SignalAndWait Waiting.limit, "the handler did not go on")
-        untilHandled file
+        running.UntilHandled file
         use after = crashCopy file
 
         Assert.Single(pendingPayloads before) |> ignore
@@ -481,8 +500,8 @@ module Impatient =
     /// after one second.
     let sharedConnectionTo = openWith "Cache=Shared"
 
-    let assertDelivered (numbers: int list) (file: TemporaryDatabase) : unit =
-        Numbered.untilHandled file
+    let assertDelivered (numbers: int list) (file: TemporaryDatabase) (running: RunningBus) : unit =
+        running.UntilHandled file
         Assert.Equal<string list>(numbers |> List.map string, Numbered.effects file)
         Assert.Empty(Numbered.errors file)
 
@@ -500,11 +519,11 @@ module SqliteBusBusyTests =
         let lock = connection.beginTransaction ()
         use timeouts = new LockTimeouts(5)
 
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         timeouts.UntilOn 1
         lock.rollback ()
 
-        Impatient.assertDelivered [ 1 ] file
+        Impatient.assertDelivered [ 1 ] file running
 
 /// Contract checks for the durable bus while another transaction locks the database (ADR 0004). Each
 /// fact has a database of its own, because it locks the whole file.
@@ -524,11 +543,11 @@ module SqliteBusLockTests =
         Assert.Equal(Ok(), bus.send work.Database { Number = 1 })
         use timeouts = new LockTimeouts(locked)
 
-        use _ = new RunningBus(bus)
+        use running = new RunningBus(bus)
         timeouts.UntilOn 1
         work.commit ()
 
-        Impatient.assertDelivered [ 1 ] file
+        Impatient.assertDelivered [ 1 ] file running
 
     [<Fact>]
     let ``run returns to its caller and can be cancelled while the database is locked`` () =
@@ -562,10 +581,10 @@ module SqliteBusLockTests =
         let lock = connection.beginTransaction ()
         use timeouts = new LockTimeouts(locked)
 
-        use _ = new RunningBus(buses.[0])
+        use running = new RunningBus(buses.[0])
         use _ = new RunningBus(buses.[1])
         // A worker begins a transaction only after it has found a message, so both have found the first.
         timeouts.UntilOn 2
         lock.rollback ()
 
-        Impatient.assertDelivered numbers file
+        Impatient.assertDelivered numbers file running
