@@ -39,12 +39,13 @@ module Rates =
 
     /// Fetches the feed at url with no transaction open, then stores today's supported quotes as the
     /// snapshot, sends the message and commits, all in one unit of work of its own. A feed that does
-    /// not quote every supported currency fails with ParseFailed naming the missing codes, and
-    /// nothing is stored or sent. A failed read, write, send or commit is StorageFailed, and nothing
-    /// is stored. When the latest stored snapshot with a rate for every supported currency is
-    /// already today's, returns it without fetching or sending. When another refresh stored today's
-    /// during the fetch, returns that one without storing or sending. timeout is how long the
-    /// download may take before it fails with FetchFailed.
+    /// not quote every supported currency fails with ParseFailed naming the missing codes, one that
+    /// quotes a supported currency at zero or less fails with ParseFailed naming the currency and the
+    /// rate, and in both cases nothing is stored or sent. A failed read, write, send or commit is
+    /// StorageFailed, and nothing is stored. When the latest stored snapshot with a rate for every
+    /// supported currency is already today's, returns it without fetching or sending. When another
+    /// refresh stored today's during the fetch, returns that one without storing or sending.
+    /// timeout is how long the download may take before it fails with FetchFailed.
     val refreshExchangeRates:
         url: string ->
         timeout: TimeSpan ->

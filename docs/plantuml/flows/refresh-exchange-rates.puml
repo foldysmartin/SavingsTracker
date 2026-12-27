@@ -29,11 +29,12 @@ end note
 Rates -> SQLite : Commit
 note over Rates
   FetchFailed or ParseFailed: no unit of work was begun, so nothing is stored or sent.
-  A feed that does not quote every supported currency is a ParseFailed.
+  A feed that does not quote every supported currency, or quotes one at zero or less, is a ParseFailed.
   StorageFailed: a read, a save, a subscriber or the commit failed. Roll back.
   The service logs the failure and waits 24 hours.
   The handler shows the failure on the rates page with status 500, and logs a StorageFailed.
-  It shows "Already up to date." when the rates returned are today's.
+  It reads the stored rates before the refresh (exchangeRates). When they were already today's it
+  shows "Already up to date.", otherwise "The rates were refreshed."
 end note
 
 == Read the stored rates: GET /rates ==

@@ -132,6 +132,19 @@ module Rates =
         with error ->
             Error error.Message
 
+    /// The feed's quotes, or ParseFailed naming the currencies whose rate is not above zero. Converting
+    /// from a currency divides by its rate.
+    let private positiveQuotes (quotes: (Currency * decimal) list) : Result<(Currency * decimal) list, RefreshError> =
+        match quotes |> List.filter (fun (_, rate) -> rate <= 0m) with
+        | [] -> Ok quotes
+        | refused ->
+            refused
+            |> List.map (fun (currency, rate) -> sprintf "%s %s" (Currency.code currency) (Sql.rateText rate))
+            |> String.concat ", "
+            |> sprintf "the feed quotes a rate that is not above zero: %s"
+            |> ParseFailed
+            |> Error
+
     /// The feed's quotes as a rate for every supported currency, or ParseFailed naming the ones it
     /// does not quote. The feed quotes against EUR, so it carries no EUR rate of its own.
     let private completeRates (quotes: (Currency * decimal) list) : Result<CurrencyTable<decimal>, RefreshError> =
@@ -235,6 +248,7 @@ module Rates =
             | None ->
                 download timeout url
                 |> Result.bind (parseFeed >> Result.mapError ParseFailed)
+                |> Result.bind positiveQuotes
                 |> Result.bind completeRates
                 |> Result.bind (fun rates -> publish send connection { Day = today; RatesToEuro = rates })
                 |> Result.map (fun snapshot -> ratesInto snapshot EUR)

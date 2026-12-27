@@ -25,11 +25,15 @@ module Rates =
     let refreshFailed (reason: string) : XmlNode =
         div [ _class "mb-6 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-900" ] [ str reason ]
 
-    /// The green banner reporting a refresh that already had the day's snapshot.
-    let alreadyUpToDate: XmlNode =
-        div [ _class "mb-6 rounded border border-green-300 bg-green-50 px-4 py-3 text-green-900" ] [
-            str "Already up to date."
-        ]
+    /// The green banner reporting a refresh that succeeded.
+    let private refreshSucceeded (message: string) : XmlNode =
+        div [ _class "mb-6 rounded border border-green-300 bg-green-50 px-4 py-3 text-green-900" ] [ str message ]
+
+    /// The banner for a refresh that already had the day's snapshot.
+    let alreadyUpToDate: XmlNode = refreshSucceeded "Already up to date."
+
+    /// The banner for a refresh that brought in the day's snapshot.
+    let refreshed: XmlNode = refreshSucceeded "The rates were refreshed."
 
     /// Renders the rates page from the given rates. ``banner`` sits above the table.
     let ratesPage (rates: ExchangeRates) (token: string) (banner: XmlNode option) : XmlNode =

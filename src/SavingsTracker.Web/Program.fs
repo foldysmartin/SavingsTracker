@@ -226,8 +226,8 @@ let private refreshFailure (logger: ILogger) (error: RefreshError) : XmlNode =
 /// How long the download of the exchange rates may take.
 let private ratesDownloadTimeout = TimeSpan.FromSeconds 15.0
 
-/// Refreshes the rates and re-renders the page with the outcome. A snapshot
-/// that was already the day's reports "Already up to date." rather than a second fetch.
+/// Refreshes the rates and re-renders the page with the outcome. It reports "Already up to date."
+/// only when the day's rates were stored before the refresh.
 let ratesRefreshHandler: HttpHandler =
     fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         let database = ctx.GetService<AppDatabase>()
@@ -236,18 +236,18 @@ let ratesRefreshHandler: HttpHandler =
         let url =
             url |> Option.ofObj |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
-        let today = DateOnly.FromDateTime DateTime.Today
-
+        let storedBefore = Rates.exchangeRates (Connection.readDatabase database.Connection) EUR
         let outcome = Rates.refreshExchangeRates url ratesDownloadTimeout database.Bus.send database.Connection
 
         let banner =
             match outcome with
-            | Ok rates -> if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
+            | Ok rates when rates.OnDate = storedBefore.OnDate -> Views.Rates.alreadyUpToDate
+            | Ok _ -> Views.Rates.refreshed
             | Error error ->
                 ctx.Response.StatusCode <- FailureClass.status Failed
-                Some(refreshFailure (loggerOf ctx) error)
+                refreshFailure (loggerOf ctx) error
 
-        htmlView (renderRates ctx banner) next ctx
+        htmlView (renderRates ctx (Some banner)) next ctx
 
 /// Renders the securities page from the stored securities, with an optional banner above the table.
 let private renderSecurities (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
