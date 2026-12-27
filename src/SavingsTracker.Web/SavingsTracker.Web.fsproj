@@ -32,6 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../SavingsTracker.Authentication.AuthenticatorCode/SavingsTracker.Authentication.AuthenticatorCode.fsproj" />
     <ProjectReference Include="../SavingsTracker.Authentication.Credentials/SavingsTracker.Authentication.Credentials.fsproj" />
     <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
     <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />

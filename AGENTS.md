@@ -15,9 +15,11 @@ dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/
   served as an `Exe`, styled with Tailwind CSS v4 via the standalone CLI
   ([ADR 0010](docs/adr/0010-giraffe-web-app.md)).
 - **Login:** one user with a username and password, checked by
-  `src/SavingsTracker.Authentication.Credentials`; the cookie, the startup check and the sign-in
-  requirement are in `src/SavingsTracker.Web/Api/Login.fs`. Every route inside `requireSignIn` in
-  `Program.fs` needs a login, so add new routes there. The app does not start without credentials
+  `src/SavingsTracker.Authentication.Credentials`, and an authenticator code, checked by
+  `src/SavingsTracker.Authentication.AuthenticatorCode`; the cookie, the startup check and the
+  sign-in requirement are in `src/SavingsTracker.Web/Api/Login.fs`. Every route inside
+  `requireSignIn` in `Program.fs` needs a login, so add new routes there. The app does not start
+  without credentials, and only `Development` starts without an authenticator secret
   ([ADR 0015](docs/adr/0015-login.md), setup in [`README.md`](README.md#create-the-credentials)).
 - **Libraries:** F# on `net11.0` under `src/` (import, savings, accounts, securities, the
   allocations overview, credentials, authenticator codes, persistence, shared primitives), each with a paired `.fsi` contract and one

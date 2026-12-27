@@ -4,6 +4,7 @@ open System
 open System.Globalization
 open System.Net
 open System.Net.Http
+open System.Security.Cryptography
 open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
@@ -142,6 +143,20 @@ module TestCredentials =
 
     /// The password's hash, precomputed with the script in README.md.
     let passwordHash = "AQAAAAIAAYagAAAAEJLPqQZpp61vWChOklZsaJ0y8Nn1qj7/RV6Ur/xZk3YXkDwDd9sbr5Po2aSluuo8sg=="
+
+    let private authenticatorKey = "savings-test-key-001"
+
+    /// The authenticator key in Base32.
+    let authenticatorSecret = "ONQXM2LOM5ZS25DFON2C223FPEWTAMBR"
+
+    /// The code an authenticator app shows the given number of 30-second steps after a time (RFC 6238).
+    let codeAt (time: DateTimeOffset) (stepsLater: int64) : string =
+        let step = time.ToUnixTimeSeconds() / 30L + stepsLater
+        let counter = BitConverter.GetBytes(IPAddress.HostToNetworkOrder step)
+        let hash = HMACSHA1.HashData(Text.Encoding.ASCII.GetBytes authenticatorKey, counter)
+        let offset = int hash[19] &&& 0xF
+        let number = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(hash, offset)) &&& Int32.MaxValue
+        (number % 1_000_000).ToString "D6"
 
 /// How a fixture's visitor starts out.
 type StartingSession =
@@ -300,10 +315,10 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
 
         WebFixture(session, dataFolder, [], CookieContainer())
 
-    /// The app started again over the same data folder with the changed settings, visited by the same
-    /// browser.
-    member _.Restarted(changedSettings: (string * string) list) =
-        WebFixture(SignedOut, dataFolder, changedSettings, cookieHandler.Cookies)
+    /// The app started again over the same data folder, visited by the same browser. It keeps its
+    /// settings except the changed ones.
+    member _.Restarted(newlyChangedSettings: (string * string) list) =
+        WebFixture(SignedOut, dataFolder, changedSettings @ newlyChangedSettings, cookieHandler.Cookies)
 
     /// The folder that holds the database and the files kept beside it.
     member _.DataFolder = dataFolder
@@ -341,6 +356,9 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
 
     /// Makes the app's clock throw whenever it is read.
     member _.BreakClock() = clock.Break()
+
+    /// The time the app's clock shows.
+    member _.Now = clock.GetUtcNow()
 
     /// Moves the app's clock ahead.
     member _.AdvanceDays(count: int) = clock.Advance count

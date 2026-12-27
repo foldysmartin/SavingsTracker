@@ -11,6 +11,8 @@ type SignInForm =
         ReturnPath: string
         /// The username submitted last, so a failed attempt keeps it, or empty.
         Username: string
+        /// Whether the form has a field for an authenticator code.
+        AsksForCode: bool
         /// Why the last attempt was refused.
         Failure: string option
     }
@@ -32,7 +34,15 @@ module Login =
             input (_class "rounded border border-gray-300 px-2 py-1 font-normal" :: attributes)
         ]
 
-    /// Renders the sign-in form. The password submitted last is never rendered.
+    let private codeField: XmlNode =
+        field "Authenticator code" [
+            _type "text"
+            _name "code"
+            _autocomplete "one-time-code"
+            attr "inputmode" "numeric"
+        ]
+
+    /// Renders the sign-in form. The password and the code submitted last are never rendered.
     let loginPage (signIn: SignInForm) : XmlNode =
         let signInForm =
             form [ _method "post"; _action "/login"
@@ -41,6 +51,8 @@ module Login =
                 input [ _type "hidden"; _name "returnUrl"; _value signIn.ReturnPath ]
                 field "Username" [ _type "text"; _name "username"; _autocomplete "username"; _value signIn.Username ]
                 field "Password" [ _type "password"; _name "password"; _autocomplete "current-password" ]
+                if signIn.AsksForCode then
+                    codeField
                 submitButton "Sign in"
             ]
 
