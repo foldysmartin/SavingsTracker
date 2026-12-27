@@ -24,6 +24,10 @@ type LoginSettings =
     {
         /// The username and password hash a sign-in is checked against.
         Credentials: Credentials
+        /// The secret authenticator codes are checked with, or None when a sign-in needs no code.
+        AuthenticatorSecret: AuthenticatorSecret option
+        /// The file that keeps the step of the last accepted code.
+        LastUsedStepFile: string
         /// The folder the keys that protect the login cookie are kept in.
         KeyFolder: string
         /// Changes whenever a login setting changes, which ends the logins issued before.
@@ -34,11 +38,17 @@ type LoginSettings =
 /// the login and sign-out pages.
 module Login =
     /// Names the setting that is wrong, never its value.
-    let private describe (error: ConfigurationError) : string =
+    let private describeCredentialsError (error: ConfigurationError) : string =
         match error with
         | MissingUsername -> "Authentication:Username is not set."
         | MissingPasswordHash -> "Authentication:PasswordHash is not set."
         | MalformedPasswordHash -> "Authentication:PasswordHash is not a hash made by PasswordHasher."
+
+    /// Names the setting that is wrong, never its value.
+    let private describeSecretError (error: SecretError) : string =
+        match error with
+        | MissingSecret -> "Authentication:AuthenticatorSecret is not set."
+        | MalformedSecret -> "Authentication:AuthenticatorSecret is not a Base32 key of at least 16 bytes."
 
     /// Hashes everything directly under the Authentication section. It names no setting, so one that
     /// is added or removed later needs no change here.
@@ -51,16 +61,33 @@ module Login =
         |> SHA256.HashData
         |> Convert.ToHexString
 
+    /// Reads the authenticator secret. Only in Development may it be missing.
+    let private loadSecret (configuration: IConfiguration) (environment: IHostEnvironment) : Result<AuthenticatorSecret option, SecretError> =
+        match AuthenticatorCode.load configuration with
+        | Ok secret -> Ok(Some secret)
+        | Error MissingSecret when environment.IsDevelopment() -> Ok None
+        | Error error -> Error error
+
+    let private problemsOf (describe: 'error -> string) (loaded: Result<'value, 'error>) : string list =
+        match loaded with
+        | Ok _ -> []
+        | Error error -> [ describe error ]
+
     /// Reads the login settings, or returns one line for each problem that keeps the app from starting.
     let loadSettings (configuration: IConfiguration) (environment: IHostEnvironment) : Result<LoginSettings, string list> =
-        Credentials.load configuration
-        |> Result.map (fun credentials ->
-            {
-                Credentials = credentials
-                KeyFolder = Path.Combine(DatabaseFile.folder configuration environment, "keys")
-                Fingerprint = fingerprintOf configuration
-            })
-        |> Result.mapError (fun error -> [ describe error ])
+        match Credentials.load configuration, loadSecret configuration environment with
+        | Ok credentials, Ok secret ->
+            let folder = DatabaseFile.folder configuration environment
+
+            Ok
+                {
+                    Credentials = credentials
+                    AuthenticatorSecret = secret
+                    LastUsedStepFile = Path.Combine(folder, "last-used-step")
+                    KeyFolder = Path.Combine(folder, "keys")
+                    Fingerprint = fingerprintOf configuration
+                }
+        | credentials, secret -> Error(problemsOf describeCredentialsError credentials @ problemsOf describeSecretError secret)
 
     let private fingerprintClaim = "SavingsTracker.Fingerprint"
 
@@ -101,6 +128,14 @@ module Login =
             .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(configureCookie settings.Fingerprint)
         |> ignore
+
+    /// Logs a warning at startup when a username and a password are enough to sign in.
+    let warnWhenNoCodeIsNeeded (services: IServiceProvider) : unit =
+        if services.GetRequiredService<LoginSettings>().AuthenticatorSecret.IsNone then
+            services
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("SavingsTracker.Web")
+                .LogWarning("Authentication:AuthenticatorSecret is not set, so signing in needs no authenticator code.")
 
     let private accountsList = "/"
 
@@ -151,18 +186,22 @@ module Login =
     let private queriedReturnPath (ctx: HttpContext) : string =
         safeReturnPath (string ctx.Request.Query["returnUrl"])
 
-    let private showSignInForm: HttpHandler =
+    let private renderSignInForm (returnPath: string) (username: string) (failure: string option) : HttpHandler =
         fun next ctx ->
             htmlView
                 (Views.Login.loginPage
                     {
                         Token = RequestContext.csrfToken ctx
-                        ReturnPath = queriedReturnPath ctx
-                        Username = ""
-                        Failure = None
+                        ReturnPath = returnPath
+                        Username = username
+                        AsksForCode = ctx.GetService<LoginSettings>().AuthenticatorSecret.IsSome
+                        Failure = failure
                     })
                 next
                 ctx
+
+    let private showSignInForm: HttpHandler =
+        fun next ctx -> renderSignInForm (queriedReturnPath ctx) "" None next ctx
 
     /// Shows the sign-in form, or sends a visitor who is already signed in on to the return address.
     let loginPageHandler: HttpHandler =
@@ -185,15 +224,59 @@ module Login =
 
         ctx.SignInAsync(ClaimsPrincipal identity, AuthenticationProperties(IsPersistent = true))
 
+    /// Why a sign-in was not accepted.
+    type private SignInFailure =
+        | CredentialsRefused of SignInError
+        | CodeRefused of CodeError
+        /// The file with the last used step could not be read or written. The details say why.
+        | FileAccessFailed of details: string
+
+    let private readIfExists (path: string) () : string option =
+        if File.Exists path then Some(File.ReadAllText path) else None
+
+    let private writeAllText (path: string) (contents: string) : unit = File.WriteAllText(path, contents)
+
+    /// Checks the code when a secret is configured, and marks it as used when it is right.
+    let private verifyCode (settings: LoginSettings) (now: DateTimeOffset) (code: string) : Result<unit, SignInFailure> =
+        match settings.AuthenticatorSecret with
+        | None -> Ok()
+        | Some secret ->
+            let file = settings.LastUsedStepFile
+
+            try
+                AuthenticatorCode.verify secret (readIfExists file) (writeAllText file) now code
+                |> Result.mapError CodeRefused
+            with (:? IOException | :? UnauthorizedAccessException) as error ->
+                Error(FileAccessFailed error.Message)
+
     /// The status and the message a refused sign-in is answered with. The message does not say which
     /// field was wrong.
-    let private refusal (error: SignInError) : int * string =
-        match error with
-        | IncorrectCredentials -> FailureClass.status InvalidInput, "The sign-in details are not correct."
-        | TooManyAttempts -> StatusCodes.Status429TooManyRequests, "Too many attempts. Try again in a minute."
+    let private refusal (failure: SignInFailure) : int * string =
+        match failure with
+        | CredentialsRefused IncorrectCredentials
+        | CodeRefused IncorrectCode
+        | CodeRefused CodeAlreadyUsed -> FailureClass.status InvalidInput, "The sign-in details are not correct."
+        | CredentialsRefused TooManyAttempts -> StatusCodes.Status429TooManyRequests, "Too many attempts. Try again in a minute."
+        | CodeRefused MalformedLastUsedStep
+        | FileAccessFailed _ -> StatusCodes.Status500InternalServerError, "Sign-in is not available."
+
+    let private logFailure (ctx: HttpContext) (stepFile: string) (failure: SignInFailure) : unit =
+        let logger = RequestContext.loggerOf ctx
+
+        let warn (error: obj) =
+            logger.LogWarning("A sign-in from {RemoteAddress} was refused: {Error}", ctx.Connection.RemoteIpAddress, error)
+
+        match failure with
+        | CredentialsRefused error -> warn error
+        | CodeRefused MalformedLastUsedStep ->
+            logger.LogError("Nobody can sign in, because {File} does not hold a step number. Delete the file to fix it.", stepFile)
+        | CodeRefused error -> warn error
+        | FileAccessFailed details ->
+            logger.LogError("Nobody can sign in, because {File} could not be read or written: {Details}", stepFile, details)
 
     /// Checks the posted sign-in. A correct one gets the login cookie and is redirected to the
-    /// return address; any other sees the form again with the reason.
+    /// return address; any other sees the form again with the reason. The code is checked last, so a
+    /// mistyped password does not use it up.
     let signInHandler: HttpHandler =
         fun next ctx ->
             task {
@@ -203,29 +286,20 @@ module Login =
                 let settings = ctx.GetService<LoginSettings>()
                 let now = ctx.GetService<TimeProvider>().GetUtcNow()
 
-                match Credentials.verify settings.Credentials (ctx.GetService<LoginAttempts>()) now signIn with
+                let verified =
+                    Credentials.verify settings.Credentials (ctx.GetService<LoginAttempts>()) now signIn
+                    |> Result.mapError CredentialsRefused
+                    |> Result.bind (fun () -> verifyCode settings now (string form["code"]))
+
+                match verified with
                 | Ok() ->
                     do! issueCookie ctx signIn.Username settings.Fingerprint
                     return! redirectTo false returnPath next ctx
-                | Error error ->
-                    let status, message = refusal error
-
-                    (RequestContext.loggerOf ctx)
-                        .LogWarning("A sign-in from {RemoteAddress} was refused: {Error}", ctx.Connection.RemoteIpAddress, error)
-
+                | Error failure ->
+                    let status, message = refusal failure
+                    logFailure ctx settings.LastUsedStepFile failure
                     ctx.Response.StatusCode <- status
-
-                    return!
-                        htmlView
-                            (Views.Login.loginPage
-                                {
-                                    Token = RequestContext.csrfToken ctx
-                                    ReturnPath = returnPath
-                                    Username = signIn.Username
-                                    Failure = Some message
-                                })
-                            next
-                            ctx
+                    return! renderSignInForm returnPath signIn.Username (Some message) next ctx
             }
 
     /// Asks whether to sign out.

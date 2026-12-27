@@ -10,7 +10,7 @@ holdings — on its home page.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
 - `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
-  authenticator app and accepts each one once. The web app does not ask for a code yet.
+  authenticator app and accepts each one once.
 - `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
@@ -53,7 +53,8 @@ The build generates `src/SavingsTracker.Web/wwwroot/css/app.css` from
 ## Create the credentials
 
 Every page needs a login, and the app does not start without a username and a password hash. It
-stores only the hash, never the password.
+stores only the hash, never the password. Outside the `Development` environment it also needs an
+authenticator secret; in `Development` it starts without one, logs a warning and asks for no code.
 
 1. Outside the repository, save this script as `hash-password.fsx`:
 
@@ -66,17 +67,35 @@ stores only the hash, never the password.
 
 2. Run `dotnet fsi hash-password.fsx`, type the password and copy the hash it prints. The password
    is visible while you type it.
-3. In the repository, store both values as user secrets, which live outside it:
+3. Create an authenticator secret of 160 random bits:
+
+   ```
+   head -c 20 /dev/urandom | base32
+   ```
+
+   Add it to an authenticator app as a time-based key, or open this link on the phone:
+
+   ```
+   otpauth://totp/SavingsTracker:<username>?secret=<secret>&issuer=SavingsTracker
+   ```
+
+4. In the repository, store the values as user secrets, which live outside it. Leave out the last
+   line to sign in without a code during development:
 
    ```
    dotnet user-secrets --project src/SavingsTracker.Web set Authentication:Username '<username>'
    dotnet user-secrets --project src/SavingsTracker.Web set Authentication:PasswordHash '<hash>'
+   dotnet user-secrets --project src/SavingsTracker.Web set Authentication:AuthenticatorSecret '<secret>'
    ```
 
 User secrets are read only in the `Development` environment, which `dotnet run` uses. In any other
-environment, set `Authentication__Username` and `Authentication__PasswordHash` as environment
-variables. Never put the values in `appsettings*.json`, which are committed. The settings are read
-once, so restart the app after changing them.
+environment, set `Authentication__Username`, `Authentication__PasswordHash` and
+`Authentication__AuthenticatorSecret` as environment variables. Never put the values in
+`appsettings*.json`, which are committed. The settings are read once, so restart the app after
+changing them. Changing any of them signs out every device, so after losing the phone, configure a
+new secret and restart.
+
+Each code works once. After signing out, wait for the next code before signing in again.
 
 ## Run
 
@@ -84,7 +103,8 @@ once, so restart the app after changing them.
 dotnet run --project src/SavingsTracker.Web
 ```
 
-The app serves on <http://localhost:5000>. Sign in with the username and password from
+The app serves on <http://localhost:5000>. Sign in with the username, the password and,
+when a secret is configured, the current code from the authenticator app. They come from
 [Create the credentials](#create-the-credentials). A login lasts until 14 days pass without a visit.
 Without usable credentials the app names the setting that is wrong and exits with code 1.
 
@@ -100,6 +120,8 @@ The database lives at the path named by `Storage:DatabasePath`, by default
 The keys that protect the login cookie are kept in `keys/` beside it, so a restart does not sign
 anyone out unless the credentials changed. They are not encrypted, so only the app's account
 should be able to read that folder, and a custom location must stay outside version control.
+The file `last-used-step`, also beside the database, keeps a used code from working again. If it is
+damaged, nobody can sign in; the log then names the file, and deleting it fixes the sign-in.
 
 ## Watch
 

@@ -513,6 +513,7 @@ let configureServices (services: IServiceCollection) (database: AppDatabase) (lo
 /// Configures the ASP.NET Core pipeline around webApp. Static files are served before the login is
 /// read, so they stay public.
 let configureApp (app: IApplicationBuilder) =
+    Api.Login.warnWhenNoCodeIsNeeded app.ApplicationServices
     app.UseStaticFiles().UseRateLimiter().UseAuthentication().UseGiraffe webApp |> ignore
 
 /// Opens the database, applies every module's schema, and subscribes the read models so they

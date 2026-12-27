@@ -294,3 +294,157 @@ Feature: Login
       | username   | hash   | problem                                                           |
       |            |        | Authentication:Username is not set.                               |
       | test-saver | hidden | Authentication:PasswordHash is not a hash made by PasswordHasher. |
+
+  Scenario: The login page asks for a code when a secret is configured
+    Given the app asks for an authenticator code
+    When the visitor opens "/login"
+    Then the login page has a "text" field "code" that autocompletes "one-time-code"
+    And the code field shows a number pad and is empty
+
+  Scenario: Without a secret the login page asks for no code and a warning is logged
+    When the visitor opens "/login"
+    Then the login page has no code field
+    And the login warnings logged "Authentication:AuthenticatorSecret is not set" 1 times
+    When the visitor signs in as "test-saver" with "wrong horse"
+    Then the login page has no code field
+    When the visitor signs in correctly
+    Then the visitor is redirected to "/"
+    And there is no last-used-step file beside the database
+
+  Scenario: A correct code signs in and is stored as used
+    Given the app asks for an authenticator code
+    When the visitor signs in with the current code
+    Then the visitor is redirected to "/"
+    And the last-used-step file beside the database holds a step
+    And the login warnings logged "Authentication:AuthenticatorSecret is not set" 0 times
+    When the visitor opens "/"
+    Then the login host answers 200
+
+  Scenario Outline: A wrong code is refused like a wrong password
+    Given the app asks for an authenticator code
+    When the visitor signs in with <a code>
+    Then the login host answers 400
+    And the login page reports "The sign-in details are not correct."
+    And the code field shows a number pad and is empty
+    And the login page keeps the username "test-saver"
+    And no login cookie is issued
+    And the login warnings logged "IncorrectCode" 1 times
+
+    Examples:
+      | a code        |
+      | a wrong code  |
+      | an empty code |
+
+  Scenario: A form without the code field is refused when a code is needed
+    Given the app asks for an authenticator code
+    When the visitor signs in correctly
+    Then the login host answers 400
+    And the login page reports "The sign-in details are not correct."
+    And no login cookie is issued
+
+  Scenario: A code works once
+    Given the app asks for an authenticator code
+    When the visitor signs in with the current code
+    Then the visitor is redirected to "/"
+    When the visitor signs out
+    And the visitor signs in with the same code
+    Then the login host answers 400
+    And the login page reports "The sign-in details are not correct."
+    And no login cookie is issued
+    And the login warnings logged "CodeAlreadyUsed" 1 times
+    And the log never mentions the entered code or the authenticator secret
+    When the visitor signs in with the next code
+    Then the visitor is redirected to "/"
+
+  Scenario: A used code stays used after a restart
+    Given the app asks for an authenticator code
+    When the visitor signs in with the current code
+    Then the visitor is redirected to "/"
+    When the visitor signs out
+    And the app restarts with the same settings
+    And the visitor signs in with the same code
+    Then the login host answers 400
+    And no login cookie is issued
+
+  Scenario: A wrong password does not use up the code
+    Given the app asks for an authenticator code
+    When the visitor signs in with a wrong password and the current code
+    Then the login host answers 400
+    And the login page reports "The sign-in details are not correct."
+    And no login cookie is issued
+    And the login warnings logged "IncorrectCredentials" 1 times
+    When the visitor signs in with the same code
+    Then the visitor is redirected to "/"
+
+  Scenario: Wrong codes count towards the attempts
+    Given the app asks for an authenticator code
+    And the visitor has entered a wrong code 5 times
+    When the visitor signs in with the current code
+    Then the login host answers 429
+    And the login page reports "Too many attempts. Try again in a minute."
+    And no login cookie is issued
+
+  Scenario: A damaged last used step closes the sign-in until its file is deleted
+    Given the app asks for an authenticator code
+    And the last-used-step file is damaged
+    When the visitor signs in with the current code
+    Then the login host answers 500
+    And the login page reports "Sign-in is not available."
+    And no login cookie is issued
+    And one error is logged that names the last-used-step file and says to delete it
+    When the last-used-step file is deleted
+    And the visitor signs in with the same code
+    Then the visitor is redirected to "/"
+
+  Scenario: A last used step that cannot be written refuses the sign-in
+    Given the app asks for an authenticator code
+    And the last-used-step file cannot be written
+    When the visitor signs in with the current code
+    Then the login host answers 500
+    And the login page reports "Sign-in is not available."
+    And no login cookie is issued
+    And one error is logged that names the last-used-step file and says why access failed
+
+  Scenario Outline: No code and no secret reaches the log
+    Given the app asks for an authenticator code
+    And the last-used-step file <state>
+    When the visitor signs in with a wrong code
+    Then the log never mentions the entered code or the authenticator secret
+    When the visitor signs in with the current code
+    Then the log never mentions the entered code or the authenticator secret
+
+    Examples:
+      | state             |
+      | has no step yet   |
+      | is damaged        |
+      | cannot be written |
+
+  Scenario Outline: An unusable authenticator secret is reported by setting name
+    Given login settings with the username "test-saver" and the authenticator secret "<secret>"
+    When the login settings are checked in <environment>
+    Then the only problem is "<problem>"
+
+    Examples:
+      | secret                           | environment | problem                                                                      |
+      |                                  | Production  | Authentication:AuthenticatorSecret is not set.                               |
+      |                                  | Staging     | Authentication:AuthenticatorSecret is not set.                               |
+      | TOOSHORT                         | Development | Authentication:AuthenticatorSecret is not a Base32 key of at least 16 bytes. |
+      | TOOSHORT                         | Production  | Authentication:AuthenticatorSecret is not a Base32 key of at least 16 bytes. |
+      | 01890189018901890189018901890189 | Development | Authentication:AuthenticatorSecret is not a Base32 key of at least 16 bytes. |
+      | 01890189018901890189018901890189 | Production  | Authentication:AuthenticatorSecret is not a Base32 key of at least 16 bytes. |
+
+  Scenario: Development needs no authenticator secret
+    Given login settings with the username "test-saver" and the authenticator secret ""
+    When the login settings are checked in Development
+    Then there are no problems
+
+  Scenario: Problems with the credentials and the secret are reported together
+    Given login settings with the username "" and the authenticator secret ""
+    When the login settings are checked in Production
+    Then the problems are "Authentication:Username is not set." and "Authentication:AuthenticatorSecret is not set."
+
+  Scenario: Outside Development the app does not start without an authenticator secret
+    When the app is started in Production without an authenticator secret
+    Then the app exits with code 1
+    And the app writes only "Authentication:AuthenticatorSecret is not set." to standard error
+    And the app has not created a database

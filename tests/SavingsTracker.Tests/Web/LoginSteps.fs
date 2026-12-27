@@ -51,6 +51,7 @@ type LoginSteps() =
     let mutable settings: (string * string) list = []
     let mutable checkedSettings: Result<Api.LoginSettings, string list> option = None
     let mutable appExit: AppExit option = None
+    let mutable enteredCode = ""
 
     let lastAnswer () =
         answer |> Option.defaultWith (fun () -> failwith "The visitor has not made a request.")
@@ -105,6 +106,21 @@ type LoginSteps() =
     let restart (changedSettings: (string * string) list) =
         let restarted = host.Value.Restarted changedSettings
         host <- lazy restarted
+
+    let lastUsedStepFile () =
+        Path.Combine(host.Value.DataFolder, "last-used-step")
+
+    /// A code that no step around the current one has.
+    let wrongCode () =
+        let nearbyCodes = List.map (TestCredentials.codeAt host.Value.Now) [ -2L .. 2L ]
+        [ "000000"; "111111"; "222222"; "333333"; "444444"; "555555" ] |> List.find (fun code -> not (List.contains code nearbyCodes))
+
+    let signInWithCode (password: string) (code: string) =
+        enteredCode <- code
+        submitSignIn "/login" [ "username", TestCredentials.username; "password", password; "code", code ]
+
+    let loggedErrors () =
+        host.Value.Logged |> List.filter (fun entry -> entry.Level = LogLevel.Error)
 
     let loginCookies () =
         (lastAnswer ()).Cookies |> List.filter (fun cookie -> cookie.Name.Value = "SavingsTracker.Auth")
@@ -183,7 +199,7 @@ type LoginSteps() =
 
     /// Runs the app in a process of its own, because it reports through its exit
     /// code and standard error.
-    let startApp (username: string) (passwordHash: string) : AppExit =
+    let startApp (username: string) (passwordHash: string) (authenticatorSecret: string) : AppExit =
         let dataFolder =
             Path.Combine(Path.GetTempPath(), sprintf "savingstracker-start-%s" (Guid.NewGuid().ToString "N"))
 
@@ -197,6 +213,7 @@ type LoginSteps() =
                     sprintf "--Storage:DatabasePath=%s" (Path.Combine(dataFolder, "savingstracker.db"))
                     sprintf "--Authentication:Username=%s" username
                     sprintf "--Authentication:PasswordHash=%s" passwordHash
+                    sprintf "--Authentication:AuthenticatorSecret=%s" authenticatorSecret
                 ],
                 RedirectStandardError = true,
                 RedirectStandardOutput = true
@@ -410,13 +427,27 @@ type LoginSteps() =
 
     [<Given("login settings with the username \"([^\"]*)\" and the password hash \"([^\"]*)\"")>]
     member _.GivenLoginSettings(username: string, passwordHash: string) =
-        settings <- [ "Authentication:Username", username; "Authentication:PasswordHash", passwordHash ]
+        settings <-
+            [
+                "Authentication:Username", username
+                "Authentication:PasswordHash", passwordHash
+                "Authentication:AuthenticatorSecret", TestCredentials.authenticatorSecret
+            ]
 
     [<Given("login settings with usable credentials")>]
     member this.GivenUsableSettings() =
         this.GivenLoginSettings(TestCredentials.username, TestCredentials.passwordHash)
 
-    [<When("the login settings are checked in (Development|Production)")>]
+    [<Given("login settings with the username \"([^\"]*)\" and the authenticator secret \"([^\"]*)\"")>]
+    member _.GivenSettingsWithASecret(username: string, authenticatorSecret: string) =
+        settings <-
+            [
+                "Authentication:Username", username
+                "Authentication:PasswordHash", TestCredentials.passwordHash
+                "Authentication:AuthenticatorSecret", authenticatorSecret
+            ]
+
+    [<When("the login settings are checked in (Development|Production|Staging)")>]
     member _.WhenTheSettingsAreChecked(environment: string) =
         let builder = WebApplication.CreateBuilder(WebApplicationOptions(EnvironmentName = environment))
 
@@ -433,6 +464,12 @@ type LoginSteps() =
         | Some(Error problems) -> Assert.Equal<string list>([ problem ], problems)
         | _ -> failwith "The settings were accepted."
 
+    [<Then("the problems are \"([^\"]+)\" and \"([^\"]+)\"")>]
+    member _.ThenTheProblemsAre(first: string, second: string) =
+        match checkedSettings with
+        | Some(Error problems) -> Assert.Equal<string list>([ first; second ], problems)
+        | _ -> failwith "The settings were accepted."
+
     [<Then("there are no problems")>]
     member _.ThenThereAreNoProblems() =
         match checkedSettings with
@@ -442,7 +479,11 @@ type LoginSteps() =
 
     [<When("the app is started with the username \"([^\"]*)\" and the password hash \"([^\"]*)\"")>]
     member _.WhenTheAppIsStarted(username: string, passwordHash: string) =
-        appExit <- Some(startApp username passwordHash)
+        appExit <- Some(startApp username passwordHash TestCredentials.authenticatorSecret)
+
+    [<When("the app is started in Production without an authenticator secret")>]
+    member _.WhenTheAppIsStartedWithoutASecret() =
+        appExit <- Some(startApp TestCredentials.username TestCredentials.passwordHash "")
 
     [<Then("the app exits with code (\\d+)")>]
     member _.ThenTheAppExits(code: int) = Assert.Equal(code, (lastExit ()).Code)
@@ -454,3 +495,79 @@ type LoginSteps() =
     [<Then("the app has not created a database")>]
     member _.ThenNoDatabase() =
         Assert.False(Directory.Exists (lastExit ()).DataFolder)
+
+    [<Given("the app asks for an authenticator code")>]
+    member _.GivenTheAppAsksForACode() =
+        restart [ "Authentication:AuthenticatorSecret", TestCredentials.authenticatorSecret ]
+
+    [<Then("the code field shows a number pad and is empty")>]
+    member _.ThenTheCodeFieldIsEmpty() =
+        let input = Regex.Match((lastAnswer ()).Page, "<input\\b[^>]*name=\"code\"[^>]*>")
+        Assert.Contains("inputmode=\"numeric\"", input.Value)
+        Assert.DoesNotContain("value=", input.Value)
+
+    [<Then("the login page has no code field")>]
+    member _.ThenNoCodeField() =
+        Assert.DoesNotContain("name=\"code\"", (lastAnswer ()).Page)
+
+    [<When("the visitor signs in with (the current|the next|a wrong|the same|an empty) code")>]
+    member _.WhenSigningInWithACode(choice: string) =
+        match choice with
+        | "the current" -> TestCredentials.codeAt host.Value.Now 0L
+        | "the next" -> TestCredentials.codeAt host.Value.Now 1L
+        | "a wrong" -> wrongCode ()
+        | "the same" -> enteredCode
+        | _ -> ""
+        |> signInWithCode TestCredentials.password
+
+    [<When("the visitor signs in with a wrong password and the current code")>]
+    member _.WhenSigningInWithAWrongPassword() =
+        signInWithCode "wrong horse" (TestCredentials.codeAt host.Value.Now 0L)
+
+    [<Given("the visitor has entered a wrong code (\\d+) times")>]
+    member _.GivenWrongCodes(count: int) =
+        for _ in 1..count do
+            signInWithCode TestCredentials.password (wrongCode ())
+
+    [<Given("the last-used-step file is damaged")>]
+    member _.GivenADamagedStepFile() =
+        File.WriteAllText(lastUsedStepFile (), "damaged")
+
+    [<Given("the last-used-step file has no step yet")>]
+    member _.GivenNoStepFile() =
+        Assert.False(File.Exists(lastUsedStepFile ()))
+
+    // A folder in the file's place makes writing fail for every account, also for root.
+    [<Given("the last-used-step file cannot be written")>]
+    member _.GivenAnUnwritableStepFile() =
+        Directory.CreateDirectory(lastUsedStepFile ()) |> ignore
+
+    [<When("the last-used-step file is deleted")>]
+    member _.WhenTheStepFileIsDeleted() = File.Delete(lastUsedStepFile ())
+
+    [<Then("the last-used-step file beside the database holds a step")>]
+    member _.ThenTheStepFileHoldsAStep() =
+        Assert.Matches("^[0-9]+$", File.ReadAllText(lastUsedStepFile ()))
+
+    [<Then("there is no last-used-step file beside the database")>]
+    member _.ThenNoStepFile() =
+        Assert.False(File.Exists(lastUsedStepFile ()))
+
+    [<Then("one error is logged that names the last-used-step file and says to delete it")>]
+    member _.ThenTheDamagedFileIsLogged() =
+        let entry = Assert.Single(loggedErrors ())
+        Assert.Contains(lastUsedStepFile (), entry.Message)
+        Assert.Contains("Delete the file", entry.Message)
+
+    [<Then("one error is logged that names the last-used-step file and says why access failed")>]
+    member _.ThenTheFailedWriteIsLogged() =
+        let entry = Assert.Single(loggedErrors ())
+        Assert.Contains(lastUsedStepFile (), entry.Message)
+        Assert.Contains("is denied", entry.Message)
+
+    [<Then("the log never mentions the entered code or the authenticator secret")>]
+    member _.ThenTheLogKeepsTheCodeSecret() =
+        Assert.NotEmpty enteredCode
+
+        for hidden in [ enteredCode; TestCredentials.authenticatorSecret ] do
+            Assert.All(host.Value.Logged, fun entry -> Assert.DoesNotContain(hidden, sprintf "%s %O" entry.Message entry.Error))
