@@ -13,6 +13,12 @@ Feature: Allocations
     Then the allocation bucket Cash is 1000.00 SEK
     And the allocation total is 1000.00 SEK
 
+  Scenario: A write without transactions leaves the allocation as it was
+    Given an allocation savings account "Savings" in SEK
+    And the allocation account "Savings" deposits 1000.00
+    When the allocation is given no transactions for "Savings"
+    Then the allocation total is 1000.00 SEK
+
   Scenario: An interest payment adds to Cash
     Given an allocation savings account "Savings" in SEK
     When the allocation account "Savings" deposits 1000.00

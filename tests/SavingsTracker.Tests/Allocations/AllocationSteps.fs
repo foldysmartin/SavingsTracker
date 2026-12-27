@@ -421,6 +421,11 @@ type AllocationSteps() =
 
         inWork (fun database -> bus.send database update) |> succeeded "Publishing the new price"
 
+    [<When("the allocation is given no transactions for \"([^\"]+)\"")>]
+    member _.WhenGivenNoTransactions(name: string) =
+        let written: TransactionsWritten = { AccountId = accountOf name; Transactions = [] }
+        inWork (fun database -> bus.send database written) |> succeeded "Publishing no transactions"
+
     [<Then("the allocation total is (-?[\\d.]+) SEK")>]
     member _.ThenTheTotalIs(amount: string) = assertSek amount (Allocations.read query).Total
 

@@ -85,9 +85,7 @@ module RatesTests =
     /// Every stored rate as its date, currency and rate, ordered by date and currency.
     let private storedRates (connection: Connection) : (string * string * string) list =
         (Connection.readDatabase connection).query ("select on_date, quote, rate from er_snapshot order by on_date, quote", [])
-        |> List.map (fun row ->
-            let text name = row |> List.find (fun (column, _) -> column = name) |> snd |> string
-            text "on_date", text "quote", text "rate")
+        |> List.map (fun row -> string row.["on_date"], string row.["quote"], string row.["rate"])
 
     let private money (currency: Currency) (text: string) =
         Money.parse currency text |> Result.defaultWith (fun reason -> failwith reason)
@@ -236,32 +234,73 @@ module RatesTests =
         finally
             cleanup ()
 
-    [<Fact>]
-    let ``a refresh of a feed without a dated cube fails and says so`` () =
+    let private feedAnswering (cubes: string) =
+        sprintf "<Envelope><Cube>%s</Cube></Envelope>" cubes
+
+    [<Theory>]
+    [<InlineData("""<Cube currency="USD" rate="1.0850"/>""", "the feed carries no dated cube")>]
+    [<InlineData("""<Cube time="27/11/2026"/>""", "the feed date is not yyyy-MM-dd: 27/11/2026")>]
+    [<InlineData("""<Cube time="2026-11-27"><Cube currency="USD" rate="1.0850"/><Cube currency="SEK" rate="eleven"/><Cube currency="GBP" rate="0.85"/></Cube>""",
+                 "the feed does not quote SEK")>]
+    let ``a feed that cannot be read says why`` (cubes: string) (reason: string) =
         let connection, cleanup = tempDatabase ()
 
         try
-            match refreshFrom (eurofxref.Replace(" time=\"2026-11-27\"", "")) connection with
-            | Ok _ -> failwith "Expected a feed without a date to fail the refresh."
-            | Error error -> Assert.Equal(ParseFailed "the feed carries no dated cube", error)
+            match refreshFrom (feedAnswering cubes) connection with
+            | Error(ParseFailed actual) -> Assert.Equal(reason, actual)
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected ParseFailed but got: %A" error
         finally
             cleanup ()
 
     [<Fact>]
-    let ``a refresh stores the euro next to the feed's supported quotes`` () =
+    let ``a feed that cannot be reached is a failed fetch`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            refreshFrom eurofxref connection |> Result.isOk |> Assert.True
+            let work = connection.beginTransaction ()
+            let outcome = Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ -> Ok()) work.Database
+            work.rollback ()
 
-            let stored =
-                (Connection.readDatabase connection).query ("select quote, rate from er_snapshot order by quote", [])
-                |> List.map (fun row -> string row.["quote"], string row.["rate"])
+            match outcome with
+            | Error(FetchFailed reason) -> Assert.NotEmpty reason
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected FetchFailed but got: %A" error
+        finally
+            cleanup ()
 
-            Assert.Equal<(string * string) list>(
-                [ "EUR", "1"; "GBP", "0.8500"; "SEK", "11.5000"; "USD", "1.0850" ],
-                stored
-            )
+    [<Fact>]
+    let ``a snapshot that cannot be saved is a failed store and sends nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            use stub = WireMockServer.Start()
+            stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(eurofxref)) |> ignore
+            let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+            let work = connection.beginTransaction ()
+
+            let readOnly =
+                { new Database with
+                    member _.query(sql, parameters) = work.Database.query (sql, parameters)
+                    member _.querySingle(sql, parameters) = work.Database.querySingle (sql, parameters)
+                    member _.execute(_, _) = failwith "The disk is full." }
+
+            let sent = ref 0
+
+            let send _ =
+                sent.Value <- sent.Value + 1
+                Ok()
+
+            let outcome = Rates.refreshExchangeRates url send readOnly
+            work.rollback ()
+
+            match outcome with
+            | Error(StorageFailed reason) -> Assert.Equal("The disk is full.", reason)
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected StorageFailed but got: %A" error
+
+            Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 
