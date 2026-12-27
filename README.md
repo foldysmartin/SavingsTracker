@@ -108,6 +108,10 @@ when a secret is configured, the current code from the authenticator app. They c
 [Create the credentials](#create-the-credentials). A login lasts until 14 days pass without a visit.
 Without usable credentials the app names the setting that is wrong and exits with code 1.
 
+This command uses the launch profile, which sets `Development` and listens on every network
+interface, so other devices can reach the app. The traffic is plain HTTP: anyone on the network can
+read the password and the login cookie. Use it for development only.
+
 The home page lists every account that has activity
 with its cash and security count. An account's page shows its current cash, a table of holdings
 per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
@@ -122,6 +126,24 @@ anyone out unless the credentials changed. They are not encrypted, so only the a
 should be able to read that folder, and a custom location must stay outside version control.
 The file `last-used-step`, also beside the database, keeps a used code from working again. If it is
 damaged, nobody can sign in; the log then names the file, and deleting it fixes the sign-in.
+
+## Run in production
+
+Serve real data without the launch profile. Set the three `Authentication__` variables from
+[Create the credentials](#create-the-credentials) in the environment, then run:
+
+```
+ASPNETCORE_ENVIRONMENT=Production \
+ASPNETCORE_URLS=http://localhost:5000 \
+dotnet run -c Release --project src/SavingsTracker.Web --no-launch-profile
+```
+
+The app then answers only on this machine, at <http://localhost:5000>. Always set `ASPNETCORE_URLS`:
+the dev container sets `ASPNETCORE_HTTP_PORTS=8080`, so without it the app listens on port 8080 of
+every network interface, over plain HTTP.
+
+The database, `keys/` and `last-used-step` are in the same place as in development, unless
+`Storage__DatabasePath` names another path. Keep the three together when you move the database.
 
 ## Watch
 
