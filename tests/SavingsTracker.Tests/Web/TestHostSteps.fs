@@ -292,6 +292,11 @@ type WebFixture() =
         with get () = lastLocation
         and set value = lastLocation <- value
 
+    /// Makes every later request carry the address as the client a reverse proxy forwards it for.
+    member _.ForwardFor(address: string) =
+        client.DefaultRequestHeaders.Remove "X-Forwarded-For" |> ignore
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", address)
+
     /// Fetches a path without following redirects, returning the status, body and location header.
     member _.GetWithLocation(path: string) =
         task {
@@ -377,6 +382,8 @@ type TestHostSteps() =
         | other -> failwithf "Unknown category %s" other
 
     let mutable accountCreated = false
+
+    let mutable manualTransactionsPosted = 0
 
     let ensureAccount () =
         if not accountCreated then
@@ -902,18 +909,27 @@ type TestHostSteps() =
         let status, _ = (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
         web.LastStatus <- status
 
-    [<When("I post six manual transactions to \"([^\"]+)\"")>]
-    member this.WhenIPostSixManualTransactions(name: string) =
+    /// Posts count valid manual transactions and keeps the last response's status. Each has a date
+    /// of its own, because a second deposit on one date is refused as a duplicate.
+    member private _.PostManualTransactions(name: string, count: int) =
         accountId <- accountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
         let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
         let token = web.TokenOf page
-        let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
 
-        let statuses =
-            [ for _ in 1 .. 6 -> (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst ]
+        for _ in 1 .. count do
+            manualTransactionsPosted <- manualTransactionsPosted + 1
+            let date = DateOnly(2025, 9, 1).AddDays(manualTransactionsPosted).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", date; "amount", "1.00"; "currency", "SEK" ]
+            web.LastStatus <- (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst
 
-        web.LastStatus <- List.last statuses
+    [<When("I post six manual transactions to \"([^\"]+)\"")>]
+    member this.WhenIPostSixManualTransactions(name: string) = this.PostManualTransactions(name, 6)
+
+    [<When("the client (\\S+) posts (\\d+) manual transactions? to \"([^\"]+)\"")>]
+    member this.WhenTheClientPostsManualTransactions(address: string, count: int, name: string) =
+        web.ForwardFor address
+        this.PostManualTransactions(name, count)
 
     [<When("I post two imports to \"([^\"]+)\"")>]
     member this.WhenIPostTwoImports(name: string) =

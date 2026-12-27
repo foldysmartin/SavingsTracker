@@ -62,6 +62,9 @@
     <EmbeddedResource Include="Web/Features/FormContract.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.FormContract.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/Proxy.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.Proxy.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Securities.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Securities.feature</LogicalName>
     </EmbeddedResource>

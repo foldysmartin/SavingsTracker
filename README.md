@@ -61,6 +61,13 @@ new.
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.
 
+### Behind a reverse proxy
+
+A reverse proxy that serves the app over HTTPS must run on the same machine and set both the
+`X-Forwarded-For` and `X-Forwarded-Proto` headers. The app reads the client's address and scheme
+from them, and its rate limits count each client by that address. It ignores the headers when they
+come from another machine.
+
 ## Watch
 
 For a live loop, watch the app and regenerate the stylesheet on changes:

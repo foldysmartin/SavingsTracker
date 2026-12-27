@@ -147,6 +147,14 @@ module FeatureTests =
         member _.``Form contract scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type ProxyFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.Proxy.feature"
+
+        [<Theory; MemberData(nameof ProxyFeature.Scenarios)>]
+        member _.``Reverse proxy scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type SecuritiesPageFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Web.Features.Securities.feature"

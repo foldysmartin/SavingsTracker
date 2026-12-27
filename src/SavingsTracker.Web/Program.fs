@@ -4,6 +4,7 @@ open System
 open System.IO
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
+open Microsoft.AspNetCore.HttpOverrides
 open Microsoft.AspNetCore.RateLimiting
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
@@ -523,9 +524,15 @@ let configureServices (services: IServiceCollection) (database: AppDatabase) =
                 limiterFor ctx))
     |> ignore
 
-/// Configures the ASP.NET Core pipeline around webApp.
+/// Configures the ASP.NET Core pipeline around webApp. The forwarded headers come first, so that
+/// everything after them sees the client's address and scheme rather than the reverse proxy's. They
+/// are trusted only from a loopback address, which is the middleware's default.
 let configureApp (app: IApplicationBuilder) =
-    app.UseStaticFiles().UseRateLimiter().UseGiraffe webApp |> ignore
+    let forwardedHeaders =
+        ForwardedHeadersOptions(ForwardedHeaders = (ForwardedHeaders.XForwardedFor ||| ForwardedHeaders.XForwardedProto))
+
+    app.UseForwardedHeaders(forwardedHeaders).UseStaticFiles().UseRateLimiter().UseGiraffe webApp
+    |> ignore
 
 /// The path the SQLite file lives at, defaulting to data/savingstracker.db under the content
 /// root. Creates the directory if it is absent.
