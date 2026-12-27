@@ -27,6 +27,7 @@ Shared ← Persistence ← Accounts.Current
                      ← Messaging ← Securities ← Savings.Transactions
                      ← Messaging ← Avanza.Import
                      ← Messaging ← InMemoryBus
+                     ← Messaging ← SqliteBus
 Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                     Securities, Rates
 Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
