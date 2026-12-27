@@ -85,7 +85,7 @@ type SecurityCategorised =
         Category: Category
     }
 
-/// The base addresses of the external services securities are looked up in.
+/// The external services securities are looked up in, and how long to wait for them.
 type SecuritySources =
     {
         /// The base address of the listing service (OpenFIGI).
