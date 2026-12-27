@@ -46,3 +46,28 @@ module Waiting =
         within limit (fun () ->
             if not (condition ()) then
                 failwithf "Gave up waiting until %s." expectation)
+
+/// Lets a stand-in service hold back its answers until the test releases them, so that several callers
+/// are certain to wait for the service at the same time. Disposing it releases them too.
+type HeldRequests(expected: int) =
+    let arrived = new CountdownEvent(expected)
+    let released = new ManualResetEventSlim(false)
+    let mutable received = 0
+
+    /// Called by the service for each request it receives. Returns the request's number, from 1, once the
+    /// answers are released.
+    member _.Hold() : int =
+        let number = Interlocked.Increment &received
+        arrived.Signal() |> ignore
+        released.Wait Waiting.limit |> ignore
+        number
+
+    /// Waits until every expected request has arrived.
+    member _.WaitForAll() : unit =
+        if not (arrived.Wait Waiting.limit) then
+            failwith "The service did not receive the expected requests."
+
+    member _.Release() : unit = released.Set()
+
+    interface IDisposable with
+        member _.Dispose() = released.Set()

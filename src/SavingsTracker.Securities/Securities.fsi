@@ -196,8 +196,9 @@ module Securities =
     /// send. When the quote service answers for the symbol with neither a price nor a currency
     /// (both null or left out), the security is stored as Unquoted and returned, with no price and
     /// no PriceUpdated; an answer lacking only one of the two, or without a result, is ParseFailed.
-    /// A stored security, priced or unquoted, is returned without any request or event. Exceptions
-    /// are reported as errors.
+    /// A stored security, priced or unquoted, is returned without any request or event. One that
+    /// another caller stores while it is fetched is returned as that caller stored it, and sends
+    /// nothing. Exceptions are reported as errors.
     val resolve:
         sources: SecuritySources ->
         bus: MessageBus ->

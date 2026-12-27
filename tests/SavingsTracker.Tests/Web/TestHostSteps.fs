@@ -392,7 +392,7 @@ type WebFixture
     member _.Resolve(isin: Isin) =
         let sources = SecurityServices.sourcesAt securities.Url
 
-        match tracker.WhileResolving(fun () -> SavingsTracker.Securities.Securities.resolve sources tracker.Bus tracker.Connection isin) with
+        match SavingsTracker.Securities.Securities.resolve sources tracker.Bus tracker.Connection isin with
         | Ok _ -> ()
         | Error error -> failwithf "The security could not be resolved: %A" error
 
@@ -524,8 +524,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     /// Posts an export to an account, which stores the securities it names.
     let importFile (slug: string) (export: string) (token: string) : int * string =
-        scenario.Tracker.WhileResolving(fun () ->
-            (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result)
+        (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result
 
     /// Compares on the text the browser shows, so HTML-encoded characters still match.
     let assertPageContains (text: string) =
@@ -994,7 +993,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let complete = known |> List.map (fun key -> key, valueOf key)
 
         let postStatus, html =
-            scenario.Tracker.WhileResolving(fun () -> (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result)
+            (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
+
         web.Value.LastStatus <- postStatus
         web.Value.LastPage <- html
         html

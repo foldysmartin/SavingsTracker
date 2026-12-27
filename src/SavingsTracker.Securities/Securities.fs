@@ -461,18 +461,9 @@ module Securities =
                 | Ok() -> Ok()
                 | Error error -> Error(CategoryError.MessageNotStored error)
 
-    /// Reads a stored security on a unit of work that is rolled back straight away, so nothing is
-    /// held open while the services are called.
-    let private readStored (connection: Connection) (isin: Isin) : Security option =
-        let work = connection.beginTransaction ()
-
-        try
-            read work.Database isin
-        finally
-            work.rollback ()
-
     /// Writes a fetched security and commits. A quoted one gets its first price, which is
-    /// announced first.
+    /// announced first. When another caller stored the security during the fetch, that one is returned
+    /// and nothing is written or announced.
     let private store
         (bus: MessageBus)
         (connection: Connection)
@@ -490,7 +481,7 @@ module Securities =
             with _ ->
                 ()
 
-        try
+        let insert () : Result<Security, DatabaseError> =
             work.Database.execute (
                 """insert into se_security (isin, name, ticker, exch_code, currency, checked_on, category)
                    values (@isin, @name, @ticker, @exchange, @currency, @today, @category)""",
@@ -534,13 +525,22 @@ module Securities =
                         let categorised: SecurityCategorised = { Isin = isin; Category = guessed }
                         bus.send work.Database categorised |> Result.map (fun () -> quote))
 
-            match announcedWithCategory with
-            | Ok quote ->
-                work.commit ()
-                Ok { Isin = isin; Name = listing.Name; Quote = quote; Category = category }
-            | Error(DatabaseError reason) ->
+            announcedWithCategory
+            |> Result.map (fun quote -> { Isin = isin; Name = listing.Name; Quote = quote; Category = category })
+
+        try
+            match read work.Database isin with
+            | Some stored ->
                 rollBack ()
-                Error(StorageFailed(isin, reason))
+                Ok stored
+            | None ->
+                match insert () with
+                | Ok security ->
+                    work.commit ()
+                    Ok security
+                | Error(DatabaseError reason) ->
+                    rollBack ()
+                    Error(StorageFailed(isin, reason))
         with error ->
             rollBack ()
             Error(StorageFailed(isin, error.Message))
@@ -560,7 +560,7 @@ module Securities =
             |> List.map (fun isin ->
                 isin,
                 try
-                    Ok(readStored connection isin)
+                    Ok(read (Connection.readDatabase connection) isin)
                 with error ->
                     Error(StorageFailed(isin, error.Message)))
 
@@ -630,36 +630,31 @@ module Securities =
         | NeverQuoted of Isin
 
     let private storedQuote (connection: Connection) (isin: Isin) : Stored option =
-        let work = connection.beginTransaction ()
-
-        try
-            work.Database.querySingle (
-                """select s.ticker, s.exch_code, s.currency, s.checked_on,
-                          (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
-                   from se_security s
-                   where s.isin = @isin""",
-                [ "@isin", Sql.value (Isin.value isin) ]
-            )
-            |> Option.bind (fun row ->
-                match Sql.optionalText "currency" row with
-                | None -> Some(NeverQuoted isin)
-                | Some currencyText ->
-                    match Currency.parse currencyText, Price.parse (Sql.text "price" row) with
-                    | Ok currency, Ok price ->
-                        Some(
-                            Refreshable
-                                {
-                                    Isin = isin
-                                    Ticker = Sql.text "ticker" row
-                                    ExchangeCode = Sql.text "exch_code" row
-                                    Currency = currency
-                                    CheckedOn = Sql.date (Sql.text "checked_on" row)
-                                    Price = price
-                                }
-                        )
-                    | _ -> None)
-        finally
-            work.rollback ()
+        (Connection.readDatabase connection).querySingle (
+            """select s.ticker, s.exch_code, s.currency, s.checked_on,
+                      (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
+               from se_security s
+               where s.isin = @isin""",
+            [ "@isin", Sql.value (Isin.value isin) ]
+        )
+        |> Option.bind (fun row ->
+            match Sql.optionalText "currency" row with
+            | None -> Some(NeverQuoted isin)
+            | Some currencyText ->
+                match Currency.parse currencyText, Price.parse (Sql.text "price" row) with
+                | Ok currency, Ok price ->
+                    Some(
+                        Refreshable
+                            {
+                                Isin = isin
+                                Ticker = Sql.text "ticker" row
+                                ExchangeCode = Sql.text "exch_code" row
+                                Currency = currency
+                                CheckedOn = Sql.date (Sql.text "checked_on" row)
+                                Price = price
+                            }
+                    )
+                | _ -> None)
 
     /// Records a fetched price: moves checked_on to today and, when the price changed, writes the
     /// price row and announces it, all in one unit of work. Returns whether the price changed.

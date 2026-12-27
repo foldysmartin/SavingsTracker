@@ -10,11 +10,19 @@ participant SqliteBus
 
 caller -> Securities : Resolve the ISIN (resolve / resolveMany)
 Securities -> SQLite : Read the stored security (se_*)
-note right: A stored security needs this read only: no request, no event.
+note right
+  A stored security needs this read only: no request, no event.
+  The read does not wait for a unit of work that is saving something else.
+end note
 Securities -> OpenFIGI : Look up the primary listing for the ISIN (OpenFIGI /v3/mapping)
 Securities -> Yahoo : Get the latest price and long name for the listing (Yahoo /v8/finance/chart)
 note right: No unit of work is open during the requests, so other saves go on.
-Securities -> SQLite : Begin a unit of work and save the security with its guessed category
+Securities -> SQLite : Begin a unit of work and read the security again
+note right
+  Another caller may have stored it during the requests. The unit of work is then
+  rolled back, and that security is returned: nothing is saved or announced twice.
+end note
+Securities -> SQLite : Save the security with its guessed category
 Securities -> SqliteBus : Announce the new price (PriceUpdated)
 Securities -> SqliteBus : Announce the guessed category (SecurityCategorised),\nonly when a category is guessed
 Securities -> SQLite : Commit the security

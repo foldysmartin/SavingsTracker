@@ -17,7 +17,6 @@ type TrackerDatabase() =
     let bus = SqliteBus.create file.Connection
     let starting = obj ()
     let mutable delivery: RunningBus option = None
-    let resolving = obj ()
 
     do
         Subscriptions.register bus
@@ -33,10 +32,6 @@ type TrackerDatabase() =
         lock starting (fun () ->
             if delivery.IsNone then
                 delivery <- Some(new RunningBus(bus)))
-
-    /// Runs an action that resolves securities, such as an import. Two resolving one new ISIN at once
-    /// would have the second fail to store it, so one resolves at a time.
-    member _.WhileResolving(action: unit -> 'a) : 'a = lock resolving action
 
     interface IDisposable with
         member _.Dispose() =
@@ -123,16 +118,12 @@ type DatabaseFixture(chosen: Lazy<TrackerDatabase>) =
             work.rollback ()
             failwithf "The account could not be created: %A" error
 
-    /// Runs an action that resolves securities itself, such as an import.
-    member _.WhileResolving(action: unit -> 'a) : 'a = tracker.Value.WhileResolving action
-
     /// Stores the securities, which a transaction naming one depends on.
     member _.Resolve(isins: Isin list) =
-        tracker.Value.WhileResolving(fun () ->
-            for isin in isins do
-                match SecuritiesModule.resolve Shared.sources tracker.Value.Bus tracker.Value.Connection isin with
-                | Ok _ -> ()
-                | Error error -> failwithf "The security could not be resolved: %A" error)
+        for isin in isins do
+            match SecuritiesModule.resolve Shared.sources tracker.Value.Bus tracker.Value.Connection isin with
+            | Ok _ -> ()
+            | Error error -> failwithf "The security could not be resolved: %A" error
 
     /// The read surface every scenario reads the overview through.
     member _.ReadDatabase: Query = Connection.readDatabase tracker.Value.Connection
