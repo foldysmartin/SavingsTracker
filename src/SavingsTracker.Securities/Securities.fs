@@ -669,12 +669,12 @@ module Securities =
             with _ ->
                 ()
 
-        let isLatestStored () : bool =
+        let latestStored () : string option =
             work.Database.querySingle (
                 "select price from se_price where isin = @isin order by on_date desc limit 1",
                 [ "@isin", Sql.value (Isin.value stored.Isin) ]
             )
-            |> Option.exists (fun row -> Sql.text "price" row = Sql.priceText price)
+            |> Option.map (Sql.text "price")
 
         try
             work.Database.execute (
@@ -683,7 +683,7 @@ module Securities =
             )
             |> ignore
 
-            if isLatestStored () then
+            if latestStored () = Some(Sql.priceText price) then
                 work.commit ()
                 Ok false
             else
