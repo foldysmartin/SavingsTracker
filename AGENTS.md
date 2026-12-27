@@ -40,6 +40,9 @@ scripts/coverage.sh                            # report in coverage/report/index
 scripts/mutate-changed.sh origin/main          # report in .mutato/reports/mutation-report.html
 ```
 
+`dotnet run` uses the launch profile, which sets `Development` and listens on every interface. Serve
+real data with the command under [Run in production](README.md#run-in-production) instead.
+
 `scripts/coverage.sh` runs `tests/SavingsTracker.Tests` in Release and reports the line and branch
 coverage of the library projects. `--no-report` stops after the tests and keeps only the raw
 Cobertura file.

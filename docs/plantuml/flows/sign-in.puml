@@ -1,0 +1,48 @@
+@startuml sign-in
+title Sign in and sign out
+autonumber
+participant "Giraffe handlers\n(Api.Login)" as login
+participant "Authentication.Credentials" as credentials
+participant "Authentication.AuthenticatorCode" as code
+
+== A signed-out visitor asks for a page ==
+login -> login : Look for a valid login cookie (requireSignIn)
+note right
+  A cookie issued under other login settings is rejected, so changing one ends every login.
+  With a valid cookie the request goes on to its own handler.
+end note
+login -> login : Redirect to the login page with the address to return to (/login?returnUrl=...)
+note right: A signed-out POST is not processed; its visitor returns to the page that shows the form.
+
+== The visitor opens the login page: GET /login ==
+login -> login : Render the form with a field for the code
+note right: A visitor who is already signed in is redirected to the return address instead.
+
+== The visitor signs in: POST /login ==
+login -> credentials : Check the username and password (Credentials.verify)
+note right: Every call counts as an attempt for the submitted username, also a successful one.
+credentials --> login : Accept them
+login -> code : Check the authenticator code (AuthenticatorCode.verify)
+note right
+  Called only when the username and password are right, so a mistyped password does not use up a code.
+  Skipped when no secret is configured, which only Development allows.
+  The handler passes in the functions that read and write the last used step,
+  kept in the file last-used-step beside the database.
+end note
+code --> login : Accept the code, which cannot be used again
+login -> login : Issue the login cookie, valid for 14 days and renewed by visits
+login -> login : Redirect to the return address, or to / when it leaves the app
+note over login
+  A refused sign-in issues no cookie and renders the form again with a message and a status:
+  wrong username, password or code, or a used code, with one message for all of them (400) ·
+  sixth attempt with one username within a minute (429) ·
+  last-used-step damaged, unreadable or not writable (500).
+  A missing or invalid antiforgery token gives 403 without the form, before anything is checked.
+  Refusals are logged with the reason, never with what was submitted.
+end note
+
+== The visitor signs out: POST /logout ==
+login -> login : Clear the login cookie in this browser
+login -> login : Redirect to the login page
+note right: GET /logout asks for confirmation first.
+@enduml
