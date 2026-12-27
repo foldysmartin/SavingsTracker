@@ -138,7 +138,7 @@ module AccountTotalProperties =
 
     /// Stores each security with its price and category, as resolving and then categorising it does.
     let private store (connection: Connection) (Listings listings) =
-        let sources = { OpenFigiUrl = listingService.Url; YahooUrl = listingService.Url }
+        let sources = SecurityServices.sourcesAt listingService.Url
 
         for isin, price, category in listings do
             listingService.Quotes(Isin.value isin, Text.ofPrice price)

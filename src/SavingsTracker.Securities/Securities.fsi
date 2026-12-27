@@ -85,13 +85,15 @@ type SecurityCategorised =
         Category: Category
     }
 
-/// The base addresses of the external services securities are looked up in.
+/// The external services securities are looked up in, and how long to wait for them.
 type SecuritySources =
     {
         /// The base address of the listing service (OpenFIGI).
         OpenFigiUrl: string
         /// The base address of the quote service (Yahoo).
         YahooUrl: string
+        /// How long one request to either service may take before it fails with FetchFailed.
+        Timeout: TimeSpan
     }
 
 /// The ways changing a security's category can fail.

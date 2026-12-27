@@ -21,8 +21,7 @@ module private Shared =
 
     let private securities = SecuritiesStub()
 
-    let sources: SavingsTracker.Securities.SecuritySources =
-        { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+    let sources = SecurityServices.sourcesAt securities.Url
 
     /// Scenarios share securities, and two resolving one new ISIN at once would have the second
     /// fail to store it, so one scenario resolves at a time.

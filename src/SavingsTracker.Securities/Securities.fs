@@ -70,6 +70,7 @@ type SecuritySources =
     {
         OpenFigiUrl: string
         YahooUrl: string
+        Timeout: TimeSpan
     }
 
 type CategoryError =
@@ -175,11 +176,11 @@ module private Services =
 
     /// Sends one request and returns the body, mapping status codes and transport failures to the
     /// error of whichever ISIN the caller names.
-    let private send (request: HttpRequestMessage) : Result<string, Isin -> SecurityError> =
+    let private send (timeout: TimeSpan) (request: HttpRequestMessage) : Result<string, Isin -> SecurityError> =
         try
             request.Headers.UserAgent.ParseAdd "price-client/1.0"
             use client = new HttpClient()
-            client.Timeout <- TimeSpan.FromSeconds 15.0
+            client.Timeout <- timeout
             use response = client.SendAsync(request).GetAwaiter().GetResult()
 
             if response.StatusCode = HttpStatusCode.TooManyRequests then
@@ -234,7 +235,7 @@ module private Services =
 
         let failAll (error: Isin -> SecurityError) = jobs |> List.map (fun (isin, _) -> Error(error isin))
 
-        match send request with
+        match send sources.Timeout request with
         | Error error -> failAll error
         | Ok payload ->
             try
@@ -285,7 +286,7 @@ module private Services =
                 sprintf "%s/v8/finance/chart/%s?range=1d&interval=1d" (sources.YahooUrl.TrimEnd('/')) (Uri.EscapeDataString symbol)
             )
 
-        send request
+        send sources.Timeout request
         |> Result.mapError (fun error -> error isin)
         |> Result.bind (fun payload ->
             try

@@ -154,8 +154,7 @@ type ScenarioSteps() =
         listedBefore <- securities.Value.ListedIsins.Length
         quotedBefore <- securities.Value.QuotedIsins.Length
 
-        let sources: SavingsTracker.Securities.SecuritySources =
-            { OpenFigiUrl = securities.Value.Url; YahooUrl = securities.Value.Url }
+        let sources = SecurityServices.sourcesAt securities.Value.Url
 
         // Import.parse opens, commits and rolls back its own units of work on the connection.
         importOutcome <-

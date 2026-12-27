@@ -13,8 +13,7 @@ open SavingsTracker.Securities
 type CategorySteps() =
     let stub = SecuritiesStub()
 
-    let sources =
-        { OpenFigiUrl = stub.Url; YahooUrl = stub.Url }
+    let sources = SecurityServices.sourcesAt stub.Url
 
     let connection =
         let path =
