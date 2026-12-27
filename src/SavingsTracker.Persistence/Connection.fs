@@ -96,14 +96,20 @@ module private Sqlite =
 
     let beginTransaction (connectionString: string) : UnitOfWork =
         let connection = openAndConfigure connectionString
-        let transaction = connection.BeginTransaction()
+
+        let transaction =
+            try
+                connection.BeginTransaction()
+            with _ ->
+                connection.Dispose()
+                reraise ()
+
         let database = databaseOf connection
 
         // A finished transaction refuses to finish again. One whose commit failed is still open, so it
         // can be rolled back.
         let finish (complete: SqliteTransaction -> unit) =
             complete transaction
-            transaction.Dispose()
             connection.Dispose()
 
         { new UnitOfWork with
