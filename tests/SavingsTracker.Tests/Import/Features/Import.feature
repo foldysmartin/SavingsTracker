@@ -641,3 +641,16 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     And the dividend on 2026-05-13 has an adr fee of 0.28
     And the dividend on 2026-08-20 has an adr fee of 0.00
+
+  Scenario: Redemption rows in different currencies are refused
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;10;20,00;-200,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;EUR;;US87901J1051
+      """
+    When I import the file
+    Then the import fails because the account holds SEK and not EUR
+    And no transactions are stored
