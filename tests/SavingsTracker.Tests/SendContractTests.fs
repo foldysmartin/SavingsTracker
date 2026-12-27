@@ -203,9 +203,14 @@ module SendContractTests =
 
         let url = feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
+        let bus = failing ()
+        let outcome = Rates.refreshExchangeRates url (bus :> MessageBus).send file.Connection
+
         // ExchangeRates holds a function, so only the error can be compared.
-        (fun (bus: MessageBus) database -> Rates.refreshExchangeRates url bus.send database |> Result.map ignore)
-        |> assertFailedSend file.Connection "er_snapshot" (Error(RefreshError.StorageFailed "disk full"))
+        Assert.Equal(Error(RefreshError.StorageFailed "disk full"), Result.map ignore outcome)
+        Assert.Single bus.UsedDatabases |> ignore
+        Assert.Empty(rowsOf file.Connection "er_snapshot")
+        Assert.Empty(sentMessages file.Connection)
 
     [<Fact>]
     let ``an import whose message is not stored writes no transactions`` () =

@@ -1233,7 +1233,8 @@ type TestHostSteps() =
             web.Logged
             |> List.exists (fun entry ->
                 entry.Level = LogLevel.Error
-                && (entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
+                && (entry.Message.Contains text
+                    || entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
 
         Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Logged)
 

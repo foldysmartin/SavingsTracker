@@ -207,6 +207,21 @@ Feature: Account overview
     Then the position US0378331005 is worth 1000.00 USD locally and 11000.00 SEK to the account
     And the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
 
+  Scenario: New exchange rates are read once per account currency
+    Given a valuation account in SEK
+    And a second valuation account in EUR
+    And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    And the valuation security US0378331005 is quoted at 100 USD
+    And the valuation security IE00B77D4428 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    And the valuation account buys 10 of IE00B77D4428
+    And the second valuation account buys 11 of US0378331005
+    And a later rate refresh quotes USD 2.00 and SEK 11.00 to the euro
+    Then the exchange rates were read 2 times by the last rate refresh
+    And the position US0378331005 is worth 1000.00 USD locally and 5500.00 SEK to the account
+    And the position IE00B77D4428 is worth 1000.00 USD locally and 5500.00 SEK to the account
+    And the second account's position US0378331005 is worth 550.00 EUR
+
   Scenario: A buy and sell above the 32-bit minor unit range keep exact totals
     Given a fresh account
     When I import the CSV

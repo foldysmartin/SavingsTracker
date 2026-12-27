@@ -3,6 +3,8 @@ namespace SavingsTracker.Tests
 open System
 open System.Globalization
 open System.IO
+open System.Threading
+open System.Threading.Tasks
 open global.Xunit
 open WireMock.Server
 open WireMock.RequestBuilders
@@ -13,7 +15,8 @@ open SavingsTracker.Rates
 
 /// Contract checks for the rates library: parsing the ECB feed, reading a stored snapshot, and
 /// converting between currencies (ADR 0004). Each fact gets a temporary SQLite file it applies the
-/// rates schema to and deletes when it finishes.
+/// rates schema to and deletes when it finishes: every test sharing a database sees the same latest
+/// rates, so a stored snapshot would change the result of another test.
 module RatesTests =
     let private eurofxref =
         """<?xml version="1.0" encoding="UTF-8"?>
@@ -90,21 +93,24 @@ module RatesTests =
     let private money (currency: Currency) (text: string) =
         Money.parse currency text |> Result.defaultWith (fun reason -> failwith reason)
 
-    /// Serves the canned feed on a stub the refresh reads from, and refreshes once into the given
-    /// database. Returns the stored rates.
-    let private refreshWith send (payload: string) (connection: Connection) =
-        use stub = WireMockServer.Start()
-        stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(payload: string)) |> ignore
+    /// Starts a feed that answers every request with the payload.
+    let private feedOf (payload: string) : WireMockServer =
+        let feed = WireMockServer.Start()
+        feed.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(payload)) |> ignore
+        feed
 
+    let private urlOf (feed: WireMockServer) : string =
+        feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
+
+    let private execute (connection: Connection) (sql: string) =
         let work = connection.beginTransaction ()
-
-        let url =
-            stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
-
-        let outcome = Rates.refreshExchangeRates url send work.Database
-
+        work.Database.execute (sql, []) |> ignore
         work.commit ()
-        outcome
+
+    /// Refreshes once from a feed answering with the payload.
+    let private refreshWith send (payload: string) (connection: Connection) =
+        use feed = feedOf payload
+        Rates.refreshExchangeRates (urlOf feed) send connection
 
     let private refreshFrom (payload: string) (connection: Connection) =
         refreshWith (fun _ _ -> Ok()) payload connection
@@ -258,33 +264,36 @@ module RatesTests =
         let connection, cleanup = tempDatabase ()
 
         try
-            let work = connection.beginTransaction ()
-            let outcome = Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ _ -> Ok()) work.Database
-            work.rollback ()
-
-            match outcome with
+            match Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ _ -> Ok()) connection with
             | Error(FetchFailed reason) -> Assert.NotEmpty reason
             | Ok _ -> failwith "Expected the refresh to fail."
             | Error error -> failwithf "Expected FetchFailed but got: %A" error
         finally
             cleanup ()
 
+    let private assertStorageFailed (expected: string) (outcome: Result<ExchangeRates, RefreshError>) =
+        match outcome with
+        | Error(StorageFailed reason) -> Assert.Contains(expected, reason)
+        | Ok _ -> failwith "Expected the refresh to fail."
+        | Error error -> failwithf "Expected StorageFailed but got: %A" error
+
+    /// Checks that nothing was stored and that the refresh left no unit of work open: this one could
+    /// not begin while another holds the write lock.
+    let private assertRolledBack (connection: Connection) =
+        Assert.Empty(storedRates connection)
+        storeSnapshot connection (DateOnly(2026, 11, 27)) completeQuotes
+        Assert.Equal(4, (storedRates connection).Length)
+
     [<Fact>]
     let ``a snapshot that cannot be saved is a failed store and sends nothing`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            use stub = WireMockServer.Start()
-            stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(eurofxref)) |> ignore
-            let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
-
-            let work = connection.beginTransaction ()
-
-            let readOnly =
-                { new Database with
-                    member _.query(sql, parameters) = work.Database.query (sql, parameters)
-                    member _.querySingle(sql, parameters) = work.Database.querySingle (sql, parameters)
-                    member _.execute(_, _) = failwith "The disk is full." }
+            // GBP is refused after other currencies were accepted, so those must be rolled back.
+            execute
+                connection
+                """create trigger refuse_gbp before insert on er_snapshot when new.quote = 'GBP'
+                   begin select raise(abort, 'The disk is full.'); end"""
 
             let sent = ref 0
 
@@ -292,15 +301,183 @@ module RatesTests =
                 sent.Value <- sent.Value + 1
                 Ok()
 
-            let outcome = Rates.refreshExchangeRates url send readOnly
-            work.rollback ()
-
-            match outcome with
-            | Error(StorageFailed reason) -> Assert.Equal("The disk is full.", reason)
-            | Ok _ -> failwith "Expected the refresh to fail."
-            | Error error -> failwithf "Expected StorageFailed but got: %A" error
-
+            refreshWith send eurofxref connection |> assertStorageFailed "The disk is full."
             Assert.Equal(0, sent.Value)
+
+            execute connection "drop trigger refuse_gbp"
+            assertRolledBack connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a failed send is a failed store and stores nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            refreshWith (fun _ _ -> Error(DatabaseError "disk full")) eurofxref connection
+            |> assertStorageFailed "disk full"
+
+            assertRolledBack connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a send that throws is a failed store and stores nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            refreshWith (fun _ _ -> failwith "The send threw.") eurofxref connection
+            |> assertStorageFailed "The send threw."
+
+            assertRolledBack connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a refresh that cannot be committed is a failed store and stores nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            execute connection "create table parent (id integer primary key)"
+
+            execute
+                connection
+                "create table child (parent_id integer references parent (id) deferrable initially deferred)"
+
+            // The missing parent is only found when the unit of work commits.
+            let sendOrphan (database: Database) (_: ExchangeRatesRefreshed) =
+                database.execute ("insert into child (parent_id) values (1)", []) |> ignore
+                Ok()
+
+            refreshWith sendOrphan eurofxref connection |> assertStorageFailed "FOREIGN KEY constraint failed"
+            assertRolledBack connection
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``stored rates that cannot be read are a failed store and nothing is requested`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            execute connection "drop table er_snapshot"
+            use feed = feedOf eurofxref
+
+            Rates.refreshExchangeRates (urlOf feed) (fun _ _ -> Ok()) connection
+            |> assertStorageFailed "no such table: er_snapshot"
+
+            Assert.Empty feed.LogEntries
+        finally
+            cleanup ()
+
+    /// How long a test waits for a signal before it fails.
+    let private patience = TimeSpan.FromSeconds 20.0
+
+    /// A feed that holds every response back until it is released. Each request is answered with its own
+    /// rate for USD, the first with 2, the second with 3 and so on, so a test can tell whose rates were
+    /// stored.
+    type private HeldFeed(expectedRequests: int) =
+        let arrived = new CountdownEvent(expectedRequests)
+        let released = new ManualResetEventSlim(false)
+        let requests = ref 1
+
+        let respond () =
+            let usd = Interlocked.Increment requests
+            arrived.Signal() |> ignore
+            released.Wait patience |> ignore
+
+            sprintf
+                """<Cube><Cube time="2026-11-27"><Cube currency="USD" rate="%d"/><Cube currency="SEK" rate="11.5"/><Cube currency="GBP" rate="0.85"/></Cube></Cube>"""
+                usd
+
+        let server = WireMockServer.Start()
+
+        do
+            server
+                .Given(Request.Create().UsingGet())
+                .RespondWith(Response.Create().WithStatusCode(200).WithBody(fun _ -> respond ()))
+            |> ignore
+
+        member _.Url = urlOf server
+
+        /// Waits until every expected request has arrived.
+        member _.WaitForRequests() =
+            Assert.True(arrived.Wait patience, "The feed did not receive the expected requests.")
+
+        member _.Release() = released.Set()
+
+        interface IDisposable with
+            member _.Dispose() =
+                released.Set()
+                server.Stop()
+                server.Dispose()
+                arrived.Dispose()
+                released.Dispose()
+
+    let private finished (refresh: Task<'a>) : 'a =
+        Assert.True(refresh.Wait patience, "The refresh did not finish.")
+        refresh.Result
+
+    [<Fact>]
+    let ``another unit of work commits while the feed's response is held back`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            use feed = new HeldFeed(1)
+            let yesterday = (DateOnly.FromDateTime DateTime.Today).AddDays -1
+
+            let refresh =
+                Task.Run(fun () -> Rates.refreshExchangeRates feed.Url (fun _ _ -> Ok()) connection)
+
+            feed.WaitForRequests()
+            storeSnapshot connection yesterday completeQuotes
+            Assert.Equal(yesterday, (ratesInto EUR connection).OnDate)
+            Assert.False(refresh.IsCompleted, "The refresh finished before the feed answered.")
+
+            feed.Release()
+
+            match finished refresh with
+            | Ok rates -> Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
+            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``two refreshes at once store one snapshot, send one message and return the same rates`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            use feed = new HeldFeed(2)
+            let sent = System.Collections.Concurrent.ConcurrentQueue<ExchangeRatesRefreshed>()
+
+            let send _ message =
+                sent.Enqueue message
+                Ok()
+
+            let refreshes =
+                [ for _ in 1..2 -> Task.Run(fun () -> Rates.refreshExchangeRates feed.Url send connection) ]
+
+            // Both have found no rates for today and are downloading.
+            feed.WaitForRequests()
+            feed.Release()
+
+            let today = DateOnly.FromDateTime DateTime.Today
+            let sample = money USD "100.00"
+
+            let converted =
+                refreshes
+                |> List.map (fun refresh ->
+                    match finished refresh with
+                    | Ok rates ->
+                        Assert.Equal(today, rates.OnDate)
+                        rates.Convert sample
+                    | Error error -> failwithf "Expected the refresh to succeed but got: %A" error)
+
+            Assert.Equal({ OnDate = today }, Assert.Single sent)
+            Assert.Equal(4, (storedRates connection).Length)
+            Assert.Equal<Money list>(List.replicate 2 ((ratesInto EUR connection).Convert sample), converted)
+
+            // The refresh that found the other's rates left no unit of work open.
+            execute connection "delete from er_snapshot"
         finally
             cleanup ()
 
@@ -360,51 +537,50 @@ module RatesTests =
             cleanup ()
 
     [<Fact>]
-    let ``a refresh sends one converter into every currency`` () =
+    let ``a refresh sends its day once the new rates can be read through the same database`` () =
         let connection, cleanup = tempDatabase ()
 
         try
-            match refreshCollecting connection with
-            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok _, [ message ] ->
-                Assert.Equal(DateOnly.FromDateTime DateTime.Today, message.OnDate)
+            let received = System.Collections.Generic.List<ExchangeRatesRefreshed * Money>()
 
-                for currency in [ SEK; USD; EUR; GBP ] do
-                    let rates = CurrencyTable.get currency message.Rates
-                    Assert.Equal(currency, rates.BaseCurrency)
-                    Assert.Equal(message.OnDate, rates.OnDate)
-            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
+            let send (database: Database) (message: ExchangeRatesRefreshed) =
+                received.Add(message, (Rates.exchangeRates database EUR).Convert(money USD "100.00"))
+                Ok()
+
+            refreshWith send eurofxref connection |> Result.isOk |> Assert.True
+
+            Assert.Equal(
+                ({ OnDate = DateOnly.FromDateTime DateTime.Today }, money EUR "92.17"),
+                Assert.Single received
+            )
         finally
             cleanup ()
 
     [<Fact>]
-    let ``the sent converters agree with the stored snapshot`` () =
-        let connection, cleanup = tempDatabase ()
-
-        try
-            match refreshCollecting connection with
-            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok _, [ message ] ->
-                for amount, baseCurrency in [ money USD "10.00", SEK; money GBP "10.00", EUR; money SEK "10.00", GBP ] do
-                    let expected = (ratesInto baseCurrency connection).Convert amount
-                    Assert.Equal(expected, (CurrencyTable.get baseCurrency message.Rates).Convert amount)
-            | Ok _, messages -> failwithf "Expected exactly one message but got %d" messages.Length
-        finally
-            cleanup ()
-
-    [<Fact>]
-    let ``a refresh returns today's stored snapshot and sends nothing`` () =
+    let ``today's stored rates are returned without a request, a message or the write lock`` () =
         let connection, cleanup = tempDatabase ()
 
         try
             storeSnapshot connection (DateOnly.FromDateTime DateTime.Today) [ "EUR", "1"; "USD", "2"; "SEK", "20"; "GBP", "2" ]
+            use feed = feedOf eurofxref
+            let sent = ref 0
 
-            match refreshCollecting connection with
-            | Error error, _ -> failwithf "Expected the refresh to succeed but got: %A" error
-            | Ok rates, messages ->
-                Assert.Empty messages
+            let send _ _ =
+                sent.Value <- sent.Value + 1
+                Ok()
+
+            let writing = connection.beginTransaction ()
+            let outcome = Rates.refreshExchangeRates (urlOf feed) send connection
+            writing.rollback ()
+
+            match outcome with
+            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
+            | Ok rates ->
                 Assert.Equal(EUR, rates.BaseCurrency)
                 Assert.Equal(money EUR "50.00", rates.Convert(money USD "100.00"))
+
+            Assert.Empty feed.LogEntries
+            Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 

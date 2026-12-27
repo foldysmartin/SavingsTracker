@@ -43,7 +43,8 @@ note right: No position is revalued: the category only decides which bucket a po
 == Exchange rates are refreshed ==
 InMemoryBus -> allocations : ExchangeRatesRefreshed
 allocations -> SQLite : Read the cash and positions held in another currency than SEK (al_*)
-note right: The converter comes with the event, so Rates is not asked again.
+allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
+note right: Only when something is held in another currency than SEK; the one lookup serves every conversion.
 allocations -> SQLite : Save their worth in SEK (al_*)
 
 == The home page reads the allocation ==

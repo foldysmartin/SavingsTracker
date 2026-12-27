@@ -45,6 +45,7 @@ Feature: Exchange rates
     And I refresh the rates
     Then the response status is 500
     And the page reports "The rates could not be stored:"
+    And the application logged the error "The subscriber failed."
     And the page reports "Last refreshed: 2000-01-01"
 
   Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
@@ -52,7 +53,7 @@ Feature: Exchange rates
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
-    And the page reports "The rates could not be stored."
+    And the page reports "The rates could not be stored: The subscriber threw."
     And the application logged the error "The subscriber threw."
     And the page reports "Last refreshed: 2000-01-01"
     When I refresh the rates
@@ -64,5 +65,5 @@ Feature: Exchange rates
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
-    And the page reports "The rates could not be stored."
+    And the page reports "The rates could not be stored: This SqliteTransaction has completed"
     And the application logged the error "This SqliteTransaction has completed"

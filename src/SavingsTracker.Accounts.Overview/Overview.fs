@@ -332,10 +332,7 @@ module Overview =
         |> List.map (fun row -> Row.text "account_id" row, update.Isin)
         |> revalueEach (latestRates database) database
 
-    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : unit =
-        let convert (accountCurrency: Currency) (amount: Money) =
-            (CurrencyTable.get accountCurrency rates.Rates).Convert amount
-
+    let updateRates (database: Database) (_: ExchangeRatesRefreshed) : unit =
         database.query (
             """select account_id, isin from ov_security
                where price_currency <> currency order by account_id, isin""",
@@ -348,7 +345,7 @@ module Overview =
                 | Error reason -> invalidOp reason
 
             Row.text "account_id" row, isin)
-        |> revalueEach convert database
+        |> revalueEach (latestRates database) database
 
     /// The securities a stored account holds, read by the exact account_id text the row carries.
     let private securitiesOf (database: Query) (name: string) =

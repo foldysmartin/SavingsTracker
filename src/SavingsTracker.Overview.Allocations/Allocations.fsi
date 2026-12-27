@@ -47,8 +47,8 @@ module Allocations =
     /// commit.
     val updateCurrent: database: Database -> update: CashUpdate -> unit
 
-    /// Revalues every cash row and position held in another currency than SEK with the converter
-    /// into SEK the message carries. Rows in SEK are left as they are. Does not commit.
+    /// Revalues every cash row and position held in another currency than SEK with the latest
+    /// exchange rates. Rows in SEK are left as they are. Does not commit.
     val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> unit
 
     /// Stores the security's new price, whether or not any account holds it, and revalues every
