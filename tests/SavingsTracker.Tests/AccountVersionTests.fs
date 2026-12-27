@@ -49,11 +49,6 @@ module AccountVersionTests =
             messages <- messages @ [ message ]
             Ok()
 
-    let private versionOf (account: Account) : int =
-        match account with
-        | Account.Current current -> current.Version
-        | Account.Savings savings -> savings.Version
-
     let private accountIdOf (account: Account) : AccountId =
         match account with
         | Account.Current current -> current.AccountId
@@ -75,7 +70,7 @@ module AccountVersionTests =
             |> List.filter (fun account -> accountIdOf account = accountId)
             |> List.exactlyOne
 
-        versionOf (overviewOf connection accountId), versionOf listed
+        OverviewReading.versionOf (overviewOf connection accountId), OverviewReading.versionOf listed
 
     [<Fact>]
     let ``a new savings account is sent and stored with version 1`` () =
@@ -215,6 +210,7 @@ module AccountVersionTests =
     let ``transactions the overview refuses leave its version as it was`` () =
         let accountId = newAccountId ()
         fixture.CreateAccount(accountId, SEK)
+        OverviewReading.waitFor fixture.ReadDatabase accountId
 
         let refused: TransactionsWritten =
             {
@@ -300,7 +296,7 @@ module AccountVersionTests =
 
         update 1 500m |> assertOk
 
-        Assert.Equal((2, 2), overviewVersions file.Connection accountId)
+        Waiting.eventually (fun () -> Assert.Equal((2, 2), overviewVersions file.Connection accountId))
         Assert.Equal(Valid.money SEK 500m, cashOf (overviewOf file.Connection accountId))
         Assert.Equal(Error(CashError.VersionConflict(1, 2)), update 1 600m)
 
@@ -313,5 +309,5 @@ module AccountVersionTests =
         inWork file.Connection (fun database -> Transactions.apply bus.send database accountId [ deposit 1 ])
         |> assertOk
 
-        Assert.Equal((3, 3), overviewVersions file.Connection accountId)
+        Waiting.eventually (fun () -> Assert.Equal((3, 3), overviewVersions file.Connection accountId))
         Assert.Equal(Valid.money SEK 200m, cashOf (overviewOf file.Connection accountId))

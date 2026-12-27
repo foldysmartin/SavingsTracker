@@ -133,6 +133,8 @@ Feature: Manual transaction entry
     And the hidden form fields are "tax, adrFee"
 
   Scenario: A buy of a security not stored yet stores the security and the transaction
+    # Own database: other tests store securities, and this scenario needs them not stored yet.
+    Given a database of its own
     When I add a transaction to "Manual Resolve Account"
       | kind | isin         | date       | quantity | price | amount |
       | Buy  | US0378331005 | 2025-09-01 | 5        | 10.00 | 50.00  |
@@ -158,7 +160,9 @@ Feature: Manual transaction entry
     And the web application has not stored the security US88160R1014
 
   Scenario: A buy of a security priced in another currency is stored before any rate refresh
-    Given the security US0378331005 is quoted in USD
+    # Own database: the security gets another currency than other tests expect.
+    Given a database of its own
+    And the security US0378331005 is quoted in USD
     When I add a transaction to "Manual Default Rates Account"
       | kind | isin         | date       | quantity | price | amount |
       | Buy  | US0378331005 | 2025-09-01 | 5        | 10.00 | 50.00  |
@@ -192,7 +196,9 @@ Feature: Manual transaction entry
     And the web account "Manual Unreachable Account" has no transactions
 
   Scenario: A failing subscriber is a failed save and writes nothing
-    Given a web account named "Manual Failing Account"
+    # Own database: its failing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a web account named "Manual Failing Account"
     And a subscriber of written transactions fails
     When I add a transaction to "Manual Failing Account"
       | kind    | date       | amount |
@@ -203,7 +209,9 @@ Feature: Manual transaction entry
     And the web account "Manual Failing Account" has no transactions
 
   Scenario: A throwing subscriber is a failed save, is rolled back and leaves the app usable
-    Given a web account named "Manual Throwing Account"
+    # Own database: its throwing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a web account named "Manual Throwing Account"
     And a subscriber of written transactions throws once
     When I add a transaction to "Manual Throwing Account"
       | kind    | date       | amount |

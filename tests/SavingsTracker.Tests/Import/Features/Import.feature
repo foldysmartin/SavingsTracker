@@ -655,7 +655,9 @@ Feature: AVANZA transaction import
     And it has quantity 14, price 34.70, proceeds 4428.84 and fee 11.06
 
   Scenario: Each security an import names is fetched once
-    Given a fresh account
+    # Own database: other tests store securities, and this scenario needs them not stored yet.
+    Given a database of its own
+    And a fresh account
     And the CSV
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
@@ -680,7 +682,9 @@ Feature: AVANZA transaction import
     Then the last import made no requests
 
   Scenario: One security that cannot be resolved stops the whole import
-    Given a fresh account
+    # Own database: other tests store securities, and this scenario needs them not stored yet.
+    Given a database of its own
+    And a fresh account
     And the listing service does not know US88160R1014
     And the CSV
       """

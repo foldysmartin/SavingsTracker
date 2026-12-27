@@ -4,8 +4,7 @@ Feature: Savings accounts are created explicitly
   Scenario: A created account is listed with no cash and no securities
     Given a savings account named "Savings Created"
     When I open the accounts list
-    Then the page reports "Savings Created"
-    And the page reports "0.00 SEK"
+    Then the row "Savings Created" shows "0.00 SEK" under "Cash"
     And the row for "Savings Created" shows 0 securities
 
   Scenario: Importing into an uncreated account is a missing page
@@ -49,14 +48,18 @@ Feature: Savings accounts are created explicitly
     Then the response status is 200
 
   Scenario: A failing subscriber is a failed save
-    Given a subscriber of created savings accounts fails
+    # Own database: its failing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a subscriber of created savings accounts fails
     When I create a savings account named "Savings Subscriber Fails"
     Then the response status is 500
     And the page reports "The account could not be created."
     And the accounts list has no account named "Savings Subscriber Fails"
 
   Scenario: A throwing subscriber is a failed save and the app stays usable
-    Given a subscriber of created savings accounts throws
+    # Own database: its throwing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a subscriber of created savings accounts throws
     When I create a savings account named "Savings Subscriber Throws"
     Then the response status is 500
     And the page reports "The account could not be created."
