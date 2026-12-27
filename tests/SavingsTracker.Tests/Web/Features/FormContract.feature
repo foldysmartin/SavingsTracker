@@ -14,3 +14,12 @@ Feature: Form contract
     Given a web account named "Contract Import Account"
     When I post two imports to "Contract Import Account"
     Then the last import response is 429
+
+  # Own database: a table of it is lost.
+  Scenario: A form whose handler throws is a failure, not a refused token
+    Given a database of its own
+    When I open the rates page
+    And the exchange rates are lost
+    And I refresh the rates from the open page
+    Then the response status is 500
+    And the application logged the error "no such table: er_snapshot"
