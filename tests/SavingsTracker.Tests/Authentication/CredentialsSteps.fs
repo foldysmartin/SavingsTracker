@@ -33,16 +33,19 @@ type CredentialsSteps() =
     let credentials =
         lazy (load () |> Result.defaultWith (fun error -> failwithf "Expected usable credentials but got %A" error))
 
+    let correctSignIn =
+        {
+            Client = "A"
+            Username = "saver"
+            Password = "correct horse"
+        }
+
     let signInAt (second: int) (client: string) (password: string) =
         Credentials.verify
             credentials.Value
             attempts
             (start.AddSeconds(float second))
-            {
-                Client = client
-                Username = "saver"
-                Password = password
-            }
+            { correctSignIn with Client = client; Password = password }
 
     let attemptRepeatedly (count: int) (second: int) client password expected =
         for _ in 1..count do
@@ -55,16 +58,7 @@ type CredentialsSteps() =
 
         let signIn () =
             barrier.SignalAndWait()
-
-            Credentials.verify
-                credentials.Value
-                sharedAttempts
-                start
-                {
-                    Client = "A"
-                    Username = "saver"
-                    Password = "correct horse"
-                }
+            Credentials.verify credentials.Value sharedAttempts start correctSignIn
 
         Array.init threads (fun _ -> Task.Factory.StartNew(signIn, TaskCreationOptions.LongRunning))
         |> Task.WhenAll
@@ -120,11 +114,7 @@ type CredentialsSteps() =
     [<When("\"([^\"]*)\" signs in with \"([^\"]*)\"")>]
     member _.WhenSigningIn(username: string, password: string) =
         let signIn =
-            {
-                Client = "A"
-                Username = username
-                Password = password
-            }
+            { correctSignIn with Username = username; Password = password }
 
         outcome <- Some(Credentials.verify credentials.Value attempts start signIn)
 
