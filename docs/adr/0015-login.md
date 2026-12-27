@@ -4,8 +4,8 @@
 
 Accepted
 
-Adds two exceptions to [0010](0010-giraffe-web-app.md): signing in answers with a redirect, and the
-app keeps a login cookie.
+Adds two exceptions to [0010](0010-giraffe-web-app.md): signing in and signing out answer with a
+redirect, and the app keeps a login cookie.
 
 ## Context
 
@@ -27,14 +27,24 @@ One user signs in with a username and a password.
 - `requireSignIn` wraps every route except `/login`, so a new route is protected by default. A
   signed-out request is redirected to `/login`, and a signed-out POST is not processed. Static files
   are served before the check and stay public.
+- The redirect carries the address to return to in `returnUrl`: the requested address with its query,
+  or, for a POST, the page that shows the posted form. The login form keeps it in a hidden field.
+- `returnUrl` can be edited, so it is checked when the page is shown and again when the form is
+  posted. It must start with a single `/`, contain only printable ASCII and no backslash, and not
+  point to `/login` or `/logout`. Any other value becomes `/`.
 - `POST /login` validates the antiforgery token like every other form. A correct sign-in redirects to
-  `/`. A wrong one renders the form again with status 400 and one message that does not say which field
+  the return address. A wrong one renders the form again with status 400 and one message that does not say which field
   was wrong.
 - A submitted username gets five attempts a minute; further ones get status 429. The count is kept in
   memory.
 - The login is an ASP.NET Core cookie, `SavingsTracker.Auth`. It lasts 14 days, renewed by visits, and
   is `HttpOnly` and `SameSite=Lax`. Its `Secure` flag follows the request, because the app is served
   over plain HTTP. The server keeps no list of logins.
+- The cookie carries a fingerprint: a SHA-256 hash of the sorted keys and values directly under
+  `Authentication`. A cookie whose fingerprint differs from the current one is rejected. The hash names
+  no setting, so a setting can be added or removed without changing it.
+- "Sign out" in the navigation opens `/logout`, which asks for confirmation. `POST /logout` validates
+  the antiforgery token, clears the cookie and redirects to `/login`.
 - The keys that protect the cookie are stored in `keys/` beside the database, under a fixed
   application name.
 - Refused sign-ins are logged as warnings with the error and the remote address. The submitted
@@ -44,7 +54,11 @@ One user signs in with a username and a password.
 
 - The app does not start until credentials are configured, also in development. `README.md` describes
   how to create them.
-- A restart does not sign anyone out, but it does reset the attempt counts.
+- An ordinary restart does not sign anyone out, but it does reset the attempt counts.
+- Changing anything under `Authentication` signs out every device after a restart.
+- What was typed into a form is lost when the login has ended before it is posted.
+- Signing out clears the cookie in that browser only. A copied cookie works until it expires or a
+  setting changes.
 - The keys are not encrypted on disk. Anyone who can read the folder can forge a login.
 - Attempts are limited per username, so anyone who can reach the app and knows the username can block
   sign-in for a minute at a time. Existing logins keep working.

@@ -9,6 +9,7 @@ open System.Net.Http
 open System.Text.RegularExpressions
 open System.Threading.Tasks
 open global.Xunit
+open Microsoft.AspNetCore.Identity
 open Microsoft.AspNetCore.Builder
 open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.Logging
@@ -35,7 +36,7 @@ type private AppExit =
 
 /// Steps for the login. The visitor starts signed out, and the login follows the scenario's clock.
 type LoginSteps() =
-    let host = lazy (WebFixture SignedOut)
+    let mutable host = lazy (WebFixture SignedOut)
 
     let savingsAccount = "/accounts/Nest%20Egg"
     let currentAccount = "/accounts/Wallet"
@@ -69,7 +70,7 @@ type LoginSteps() =
             Some
                 {
                     Status = int response.StatusCode
-                    Location = response.Headers.Location |> Option.ofObj |> Option.map string |> Option.defaultValue ""
+                    Location = response.Headers.Location |> Option.ofObj |> Option.map _.OriginalString |> Option.defaultValue ""
                     Page = response.Content.ReadAsStringAsync().Result
                     Cookies = cookies
                 }
@@ -79,14 +80,31 @@ type LoginSteps() =
         let _, html = host.Value.Get(page).Result
         "__RequestVerificationToken", host.Value.TokenOf html
 
+    /// The return address the login page carries in its hidden field.
+    let returnAddressOf (page: string) =
+        let input = Regex.Match(page, "<input type=\"hidden\" name=\"returnUrl\" value=\"([^\"]*)\"")
+        Assert.True(input.Success, "The login page carries no return address.")
+        WebUtility.HtmlDecode input.Groups[1].Value
+
+    /// Submits the form of a login page that is already open. Like the form itself, it posts to the
+    /// address without a query.
+    let submitOpenForm (loginAddress: string) (page: string) (returnAddress: string) (fields: (string * string) list) =
+        let hidden = [ "__RequestVerificationToken", host.Value.TokenOf page; "returnUrl", returnAddress ]
+        keep (host.Value.PostForResponse(loginAddress, hidden @ fields).Result)
+
     let submitSignIn (loginAddress: string) (fields: (string * string) list) =
-        keep (host.Value.PostForResponse(loginAddress, tokenField loginAddress :: fields).Result)
+        let _, page = host.Value.Get(loginAddress).Result
+        submitOpenForm loginAddress page (returnAddressOf page) fields
 
     let correctFields =
         [ "username", TestCredentials.username; "password", TestCredentials.password ]
 
     let signInAs (username: string) (password: string) =
         submitSignIn "/login" [ "username", username; "password", password ]
+
+    let restart (changedSettings: (string * string) list) =
+        let restarted = host.Value.Restarted changedSettings
+        host <- lazy restarted
 
     let loginCookies () =
         (lastAnswer ()).Cookies |> List.filter (fun cookie -> cookie.Name.Value = "SavingsTracker.Auth")
@@ -209,6 +227,66 @@ type LoginSteps() =
     [<Then("the visitor is redirected to \"([^\"]*)\"")>]
     member _.ThenRedirected(location: string) =
         Assert.Equal((302, location), ((lastAnswer ()).Status, (lastAnswer ()).Location))
+
+    [<Then("the visitor is asked to sign in to reach \"([^\"]*)\"")>]
+    member _.ThenAskedToSignIn(address: string) =
+        Assert.Equal((302, "/login?returnUrl=" + Uri.EscapeDataString address), ((lastAnswer ()).Status, (lastAnswer ()).Location))
+
+    [<When("the visitor follows the redirect")>]
+    member _.WhenFollowing() =
+        keep (host.Value.GetForResponse((lastAnswer ()).Location).Result)
+
+    [<When("the visitor fills in the open login page (correctly|wrongly)")>]
+    member _.WhenFillingIn(outcome: string) =
+        let page = (lastAnswer ()).Page
+
+        let fields =
+            if outcome = "correctly" then correctFields
+            else [ "username", TestCredentials.username; "password", "wrong horse" ]
+
+        submitOpenForm "/login" page (returnAddressOf page) fields
+
+    [<When("the visitor signs in correctly after changing the return address to \"([^\"]*)\"")>]
+    member _.WhenChangingTheReturnAddress(encodedAddress: string) =
+        let _, page = host.Value.Get("/login").Result
+        submitOpenForm "/login" page (Uri.UnescapeDataString encodedAddress) correctFields
+
+    [<Then("the login page returns to \"([^\"]*)\"")>]
+    member _.ThenTheLoginPageReturnsTo(address: string) =
+        Assert.Equal(address, returnAddressOf (lastAnswer ()).Page)
+
+    [<Then("the page links to \"([^\"]*)\" as \"([^\"]*)\"")>]
+    member _.ThenThePageLinksTo(address: string, caption: string) =
+        Assert.Matches(sprintf "<a href=\"%s\"[^>]*>%s</a>" address caption, (lastAnswer ()).Page)
+
+    [<Then("the page asks \"([^\"]*)\" with a \"([^\"]*)\" button that posts to \"([^\"]*)\"")>]
+    member _.ThenThePageAsks(question: string, caption: string, address: string) =
+        let page = (lastAnswer ()).Page
+        Assert.Contains(question, page)
+        Assert.Matches(sprintf "<form method=\"post\" action=\"%s\"[\\s\\S]*<button type=\"submit\"[^>]*>%s</button>" address caption, page)
+
+    [<When("the visitor signs out")>]
+    member _.WhenSigningOut() =
+        keep (host.Value.PostForResponse("/logout", [ tokenField "/logout" ]).Result)
+
+    [<When("the visitor signs out without a token")>]
+    member _.WhenSigningOutWithoutAToken() =
+        keep (host.Value.PostForResponse("/logout", []).Result)
+
+    [<When("the app restarts with the same settings")>]
+    member _.WhenRestarting() =
+        restart []
+
+    [<When("the app restarts with a different (username|password hash|authenticator secret)")>]
+    member _.WhenRestartingWithADifferent(setting: string) =
+        let changed =
+            match setting with
+            | "username" -> "Authentication:Username", "another-saver"
+            // The salt is random, so this differs from the configured hash of the same password.
+            | "password hash" -> "Authentication:PasswordHash", PasswordHasher<string>().HashPassword("", TestCredentials.password)
+            | _ -> "Authentication:AuthenticatorSecret", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+        restart [ changed ]
 
     [<Then("the login host answers (\\d+)")>]
     member _.ThenAnswers(status: int) =

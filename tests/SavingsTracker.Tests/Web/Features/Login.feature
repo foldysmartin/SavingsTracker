@@ -3,7 +3,7 @@ Feature: Login
 
   Scenario Outline: A signed-out visitor who opens a page is sent to the login page
     When the visitor opens "<path>"
-    Then the visitor is redirected to "/login"
+    Then the visitor is asked to sign in to reach "<path>"
 
     Examples:
       | path                              |
@@ -12,25 +12,26 @@ Feature: Login
       | /rates                            |
       | /accounts/Nest%20Egg              |
       | /accounts/Nest%20Egg/transactions |
+      | /rates?view=a%26b&page=2          |
       | /no-such-page                     |
 
   Scenario Outline: A form posted while signed out changes nothing
     Given stored accounts and a visitor who is signed out
     When the visitor submits the <form> form with a valid token
-    Then the visitor is redirected to "/login"
+    Then the visitor is asked to sign in to reach "<page>"
     And nothing that is stored has changed
     And no outside service was called
 
     Examples:
-      | form              |
-      | current account   |
-      | savings account   |
-      | cash              |
-      | transaction       |
-      | import            |
-      | security category |
-      | price refresh     |
-      | rates refresh     |
+      | form              | page                 |
+      | current account   | /                    |
+      | savings account   | /                    |
+      | cash              | /accounts/Wallet     |
+      | transaction       | /accounts/Nest%20Egg |
+      | import            | /accounts/Nest%20Egg |
+      | security category | /securities          |
+      | price refresh     | /                    |
+      | rates refresh     | /rates               |
 
   Scenario Outline: The same form posted while signed in is stored
     Given stored accounts and a visitor who is signed in
@@ -68,6 +69,107 @@ Feature: Login
     When the visitor opens "/no-such-page"
     Then the login host answers 404
 
+  Scenario Outline: Signing in returns to the requested page
+    When the visitor opens "<address>"
+    And the visitor follows the redirect
+    And the visitor fills in the open login page correctly
+    Then the visitor is redirected to "<address>"
+
+    Examples:
+      | address                  |
+      | /rates                   |
+      | /rates?view=a%26b&page=2 |
+      | /accounts/Nest%20Egg     |
+      | /accounts/Sp%C3%B6ket    |
+      | /accounts/50%25          |
+      | /login-help              |
+
+  Scenario: A refused sign-in keeps the page to return to
+    When the visitor opens "/rates?page=2"
+    And the visitor follows the redirect
+    And the visitor fills in the open login page wrongly
+    Then the login host answers 400
+    And the login page returns to "/rates?page=2"
+    When the visitor fills in the open login page correctly
+    Then the visitor is redirected to "/rates?page=2"
+
+  Scenario Outline: A return address that is not a page of the app is replaced by the accounts list
+    When the visitor opens "/login?returnUrl=<encoded address>"
+    Then the login page returns to "/"
+    When the visitor signs in correctly after changing the return address to "<encoded address>"
+    Then the visitor is redirected to "/"
+    When the visitor opens "/login?returnUrl=<encoded address>"
+    Then the visitor is redirected to "/"
+
+    Examples:
+      | encoded address           |
+      |                           |
+      | rates                     |
+      | https://example.com/rates |
+      | //example.com             |
+      | /%5Cexample.com           |
+      | /rates%5C                 |
+      | /%09/example.com          |
+      | /rates%0D%0AX-Header:1    |
+      | /accounts/Sp%C3%B6ket     |
+      | /login                    |
+      | /login?returnUrl=/rates   |
+      | /login%23top              |
+      | /logout                   |
+      | /logout?now=1             |
+
+  Scenario: The login page sends a signed-in visitor on
+    Given the visitor is signed in
+    When the visitor opens "/login?returnUrl=/rates"
+    Then the visitor is redirected to "/rates"
+    When the visitor opens "/login"
+    Then the visitor is redirected to "/"
+
+  Scenario: Every page links to signing out
+    Given the visitor is signed in
+    When the visitor opens "/"
+    Then the page links to "/logout" as "Sign out"
+
+  Scenario: Signing out is confirmed first
+    Given the visitor is signed in
+    When the visitor opens "/logout"
+    Then the login host answers 200
+    And the page asks "Sign out of SavingsTracker?" with a "Sign out" button that posts to "/logout"
+    When the visitor opens "/"
+    Then the login host answers 200
+
+  Scenario: Signing out ends the login
+    Given the visitor is signed in
+    When the visitor signs out
+    Then the visitor is redirected to "/login"
+    When the visitor opens "/"
+    Then the visitor is asked to sign in to reach "/"
+
+  Scenario: Signing out without a token is refused
+    Given the visitor is signed in
+    When the visitor signs out without a token
+    Then the login host answers 403
+    When the visitor opens "/"
+    Then the login host answers 200
+
+  Scenario: A login survives a restart
+    Given the visitor is signed in
+    When the app restarts with the same settings
+    And the visitor opens "/"
+    Then the login host answers 200
+
+  Scenario Outline: Changing a credential ends every login
+    Given the visitor is signed in
+    When the app restarts with a different <setting>
+    And the visitor opens "/"
+    Then the visitor is asked to sign in to reach "/"
+
+    Examples:
+      | setting              |
+      | username             |
+      | password hash        |
+      | authenticator secret |
+
   Scenario: The login cookie is persistent and hidden from scripts
     When the visitor signs in correctly
     Then the login cookie lasts 14 days
@@ -89,7 +191,7 @@ Feature: Login
     And the login page reports "The sign-in details are not correct."
     And no login cookie is issued
     When the visitor opens "/"
-    Then the visitor is redirected to "/login"
+    Then the visitor is asked to sign in to reach "/"
 
     Examples:
       | username   | password              |
@@ -147,7 +249,7 @@ Feature: Login
     Given the visitor is signed in
     And 14 days have passed for the login
     When the visitor opens "/"
-    Then the visitor is redirected to "/login"
+    Then the visitor is asked to sign in to reach "/"
 
   Scenario: A visit renews the login
     Given the visitor is signed in

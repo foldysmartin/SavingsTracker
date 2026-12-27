@@ -11,6 +11,7 @@ module Layout =
             a [ _href "/"; _class "underline" ] [ str "Accounts" ]
             a [ _href "/securities"; _class "underline" ] [ str "Securities" ]
             a [ _href "/rates"; _class "underline" ] [ str "Exchange rates" ]
+            a [ _href "/logout"; _class "underline" ] [ str "Sign out" ]
         ]
 
     /// Wraps a page body in the HTML document, its stylesheet and the page frame, for a page shown
