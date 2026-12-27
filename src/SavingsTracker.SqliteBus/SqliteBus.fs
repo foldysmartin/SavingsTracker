@@ -103,10 +103,12 @@ module private Subscription =
         subscription.Handlers
         |> List.fold (fun outcome handler -> outcome |> Result.bind (fun () -> handler database payload)) (Ok())
 
+module private Polling =
+    [<Literal>]
+    let IntervalMilliseconds = 10
+
 /// Delivers the messages of one database to the subscriptions, which are keyed by type name.
 type private Worker(connection: Connection, subscriptions: ConcurrentDictionary<string, Subscription>) =
-    static let pollInterval = TimeSpan.FromMilliseconds 10.0
-
     let queue = Connection.readDatabase connection
 
     /// None when another transaction kept the database locked for longer than SQLite waits.
@@ -167,7 +169,7 @@ type private Worker(connection: Connection, subscriptions: ConcurrentDictionary<
     member _.DeliverUntil(stopping: CancellationToken) : unit =
         while not stopping.IsCancellationRequested do
             match unlessLocked (fun () -> Queue.oldestPending queue) |> Option.flatten with
-            | None -> stopping.WaitHandle.WaitOne pollInterval |> ignore
+            | None -> stopping.WaitHandle.WaitOne Polling.IntervalMilliseconds |> ignore
             | Some _ ->
                 match inTransaction stopping deliverOldest with
                 | Ok() -> ()
