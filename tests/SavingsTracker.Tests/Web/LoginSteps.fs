@@ -96,11 +96,11 @@ type LoginSteps() =
     /// Every table with its rows as text, so two readings are equal when nothing was written between them.
     let readStored () : Map<string, string> =
         let database = Connection.readDatabase host.Value.Connection
-        let rowText (row: Row) = row |> List.map (fun (field, value) -> sprintf "%s=%O" field value) |> String.concat ";"
+        let rowText (row: Row) = row |> Map.toList |> List.map (fun (field, value) -> sprintf "%s=%O" field value) |> String.concat ";"
 
         database.query ("SELECT name FROM sqlite_master WHERE type = 'table'", [])
-        |> List.collect (List.map (snd >> string))
-        |> List.map (fun table ->
+        |> List.map (fun row ->
+            let table = string row["name"]
             table, database.query (sprintf "SELECT * FROM \"%s\"" table, []) |> List.map rowText |> String.concat "\n")
         |> Map.ofList
 
