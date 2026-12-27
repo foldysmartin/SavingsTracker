@@ -350,6 +350,59 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     And it has quantity 20, price 22.00, proceeds 440.00 and fee 10.00
 
+  Scenario: An amount written in two formats on the redemption rows is counted once
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;220,00;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 220.00
+
+  Scenario: A price written in two formats on the redemption rows is one price
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22,00;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 220.00
+
+  Scenario: A fee written in two formats on the redemption rows is counted once
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;5;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;5,00;US87901J1051
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 220.00
+    And the sell has a fee of 5.00
+
+  Scenario: Different amounts in different formats on the redemption rows are refused
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;220,01;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Belopp
+    And no transactions are stored
+
   Scenario: Four redemption rows of one security on one day are refused
     Given a fresh account
     And the CSV

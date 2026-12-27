@@ -378,7 +378,7 @@ module private Merge =
             // A redemption arrives as two half-filled rows: one carries the shares, the other
             // the proceeds. Two rows carrying different values for one field is a disagreement an
             // operator must settle.
-            let disagreeing (field: Field, value: ParsedRow -> string) =
+            let disagreeing (field: Field, value: ParsedRow -> decimal) =
                 let values =
                     rows
                     |> List.filter (fun row -> Set.contains field row.Present)
@@ -387,12 +387,12 @@ module private Merge =
 
                 List.length values > 1
 
-            let fields : (Field * (ParsedRow -> string)) list =
+            let fields : (Field * (ParsedRow -> decimal)) list =
                 [
-                    QuantityField, (fun row -> Quantity.value row.Quantity |> string)
-                    PriceField, (fun row -> Price.value row.Price |> string)
-                    AmountField, (fun row -> Money.value row.Amount |> string)
-                    FeeField, (fun row -> row.Fee |> Option.map Money.value |> Option.defaultValue 0m |> string)
+                    QuantityField, (fun row -> Quantity.value row.Quantity |> decimal)
+                    PriceField, (fun row -> Price.value row.Price)
+                    AmountField, (fun row -> Money.value row.Amount)
+                    FeeField, (fun row -> row.Fee |> Option.map Money.value |> Option.defaultValue 0m)
                 ]
 
             match List.tryItem rowsPerRedemption rows, List.tryFind disagreeing fields with
