@@ -35,21 +35,20 @@ type CredentialsSteps() =
 
     let correctSignIn =
         {
-            Client = "A"
             Username = "saver"
             Password = "correct horse"
         }
 
-    let signInAt (second: int) (client: string) (password: string) =
+    let signInAt (second: int) (username: string) (password: string) =
         Credentials.verify
             credentials.Value
             attempts
             (start.AddSeconds(float second))
-            { correctSignIn with Client = client; Password = password }
+            { Username = username; Password = password }
 
-    let attemptRepeatedly (count: int) (second: int) client password expected =
+    let attemptRepeatedly (count: int) (second: int) username password expected =
         for _ in 1..count do
-            Assert.Equal<Result<unit, SignInError>>(expected, signInAt second client password)
+            Assert.Equal<Result<unit, SignInError>>(expected, signInAt second username password)
 
     /// Signs in from the given number of threads, released together, and counts the successes.
     let successesInParallel (threads: int) =
@@ -113,26 +112,23 @@ type CredentialsSteps() =
 
     [<When("\"([^\"]*)\" signs in with \"([^\"]*)\"")>]
     member _.WhenSigningIn(username: string, password: string) =
-        let signIn =
-            { correctSignIn with Username = username; Password = password }
+        outcome <- Some(signInAt 0 username password)
 
-        outcome <- Some(Credentials.verify credentials.Value attempts start signIn)
+    [<Given("\"([^\"]*)\" has made (\\d+) failed attempts at second (\\d+)")>]
+    member _.GivenFailedAttempts(username: string, count: int, second: int) =
+        attemptRepeatedly count second username "wrong horse" (Error IncorrectCredentials)
 
-    [<Given("client (\\S+) has made (\\d+) failed attempts at second (\\d+)")>]
-    member _.GivenFailedAttempts(client: string, count: int, second: int) =
-        attemptRepeatedly count second client "wrong horse" (Error IncorrectCredentials)
+    [<Given("\"([^\"]*)\" has made (\\d+) successful attempts at second (\\d+)")>]
+    member _.GivenSuccessfulAttempts(username: string, count: int, second: int) =
+        attemptRepeatedly count second username "correct horse" (Ok())
 
-    [<Given("client (\\S+) has made (\\d+) successful attempts at second (\\d+)")>]
-    member _.GivenSuccessfulAttempts(client: string, count: int, second: int) =
-        attemptRepeatedly count second client "correct horse" (Ok())
+    [<Given("\"([^\"]*)\" has been refused (\\d+) times at second (\\d+)")>]
+    member _.GivenRefusedAttempts(username: string, count: int, second: int) =
+        attemptRepeatedly count second username "correct horse" (Error TooManyAttempts)
 
-    [<Given("client (\\S+) has been refused (\\d+) times at second (\\d+)")>]
-    member _.GivenRefusedAttempts(client: string, count: int, second: int) =
-        attemptRepeatedly count second client "correct horse" (Error TooManyAttempts)
-
-    [<When("client (\\S+) signs in correctly at second (\\d+)")>]
-    member _.WhenAClientSignsIn(client: string, second: int) =
-        outcome <- Some(signInAt second client "correct horse")
+    [<When("\"([^\"]*)\" signs in correctly at second (\\d+)")>]
+    member _.WhenSigningInCorrectly(username: string, second: int) =
+        outcome <- Some(signInAt second username "correct horse")
 
     [<Then("the sign-in succeeds")>]
     member _.ThenTheSignInSucceeds() = Assert.Equal(Some(Ok()), outcome)
@@ -143,7 +139,7 @@ type CredentialsSteps() =
         | Some(Error error) -> Assert.Equal(expected, string error)
         | other -> failwithf "Expected %s but got %A" expected other
 
-    [<When("client A signs in correctly (\\d+) times in parallel, in (\\d+) separate rounds")>]
+    [<When("\"saver\" signs in correctly (\\d+) times in parallel, in (\\d+) separate rounds")>]
     member _.WhenSigningInParallel(threads: int, rounds: int) =
         successesPerRound <- List.init rounds (fun _ -> successesInParallel threads)
 

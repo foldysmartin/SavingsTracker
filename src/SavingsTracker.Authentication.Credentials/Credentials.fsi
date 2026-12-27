@@ -18,7 +18,7 @@ type ConfigurationError =
 
 /// The ways a sign-in can be refused.
 type SignInError =
-    /// The client has used up its attempts for the current window. The password was not checked.
+    /// The username has used up its attempts for the current window. The password was not checked.
     | TooManyAttempts
     /// The username or the password is wrong. Which one is not reported.
     | IncorrectCredentials
@@ -26,19 +26,18 @@ type SignInError =
 /// One submitted sign-in.
 type SignIn =
     {
-        /// Identifies who is signing in, such as the remote address. Attempts are counted per client.
-        Client: string
-        /// The submitted username.
+        /// The submitted username. Attempts are counted per submitted username.
         Username: string
         /// The submitted password, in plain text.
         Password: string
     }
 
-/// The recent sign-in attempts of every client, held in memory. Safe to share between threads.
+/// The recent sign-in attempts for every submitted username, held in memory. Safe to share between
+/// threads.
 type LoginAttempts
 
 module LoginAttempts =
-    /// Creates a record of attempts in which no client has made any.
+    /// Creates a record of attempts in which there are none yet.
     val create: unit -> LoginAttempts
 
 module Credentials =
@@ -46,11 +45,11 @@ module Credentials =
     /// the username's error is returned.
     val load: configuration: IConfiguration -> Result<Credentials, ConfigurationError>
 
-    /// Counts the attempt for the client, then checks the username, case-sensitively, and the
-    /// password. A client gets five attempts, successful ones included, in the minute that starts at
-    /// its first attempt; further ones return TooManyAttempts and do not extend that minute. The
-    /// password is checked even when the username is wrong, so that the response time does not
-    /// reveal the username.
+    /// Counts the attempt for the submitted username, then checks the username, case-sensitively, and
+    /// the password. A username gets five attempts, successful ones included, in the minute that starts
+    /// at its first attempt; further ones return TooManyAttempts and do not extend that minute. Unknown
+    /// usernames are counted in the same way. The password is checked even when the username is wrong,
+    /// so that the response time does not reveal the username.
     val verify:
         credentials: Credentials ->
         attempts: LoginAttempts ->

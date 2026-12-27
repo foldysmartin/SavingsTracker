@@ -24,12 +24,11 @@ type SignInError =
 
 type SignIn =
     {
-        Client: string
         Username: string
         Password: string
     }
 
-/// The attempts one client has made since its window started.
+/// The attempts made with one username since its window started.
 type private AttemptWindow =
     {
         StartedAt: DateTimeOffset
@@ -49,9 +48,9 @@ module LoginAttempts =
 
     let create () : LoginAttempts = { Gate = obj (); Windows = Map.empty }
 
-    /// Counts an attempt by the client, or refuses it when its window is full. Every call drops
-    /// the expired windows of all clients, so the memory in use stays bounded by recent traffic.
-    let register (attempts: LoginAttempts) (now: DateTimeOffset) (client: string) : Result<unit, SignInError> =
+    /// Counts an attempt for the username, or refuses it when its window is full. Every call drops
+    /// the expired windows of all usernames, so the memory in use stays bounded by recent traffic.
+    let register (attempts: LoginAttempts) (now: DateTimeOffset) (username: string) : Result<unit, SignInError> =
         lock attempts.Gate (fun () ->
             attempts.Windows <-
                 attempts.Windows
@@ -59,14 +58,14 @@ module LoginAttempts =
 
             let window =
                 attempts.Windows
-                |> Map.tryFind client
+                |> Map.tryFind username
                 |> Option.defaultValue { StartedAt = now; Count = 0 }
 
             if window.Count >= maximumAttempts then
                 Error TooManyAttempts
             else
                 attempts.Windows <-
-                    attempts.Windows |> Map.add client { window with Count = window.Count + 1 }
+                    attempts.Windows |> Map.add username { window with Count = window.Count + 1 }
 
                 Ok())
 
@@ -130,5 +129,5 @@ module Credentials =
         (now: DateTimeOffset)
         (signIn: SignIn)
         : Result<unit, SignInError> =
-        LoginAttempts.register attempts now signIn.Client
+        LoginAttempts.register attempts now signIn.Username
         |> Result.bind (fun () -> check credentials signIn)
