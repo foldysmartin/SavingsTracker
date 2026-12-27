@@ -137,45 +137,38 @@ type private Listing =
 
 /// The primary-listing rule and the two external services.
 module private Services =
-    /// The exchanges (OpenFIGI codes) a primary listing is taken from, per ISIN country prefix,
+    /// The exchanges (OpenFIGI codes) a primary listing is taken from for the ISIN's country prefix,
     /// most preferred first.
-    let private listingExchanges =
-        Map.ofList
-            [
-                "US", [ "US" ]
-                "CA", [ "US" ]
-                "KY", [ "US" ]
-                "IE", [ "LN"; "GR"; "IM" ]
-                "LU", [ "LN"; "GR"; "IM" ]
-                "XS", [ "LN"; "GR"; "IM" ]
-                "NL", [ "NA"; "SM" ]
-                "SE", [ "SS" ]
-                "GB", [ "LN" ]
-                "DE", [ "GY" ]
-                "FR", [ "FP" ]
-                "FI", [ "FH" ]
-            ]
-
-    /// The Yahoo symbol suffix for each OpenFIGI exchange code a listing is taken from.
-    let private quoteSuffixes =
-        Map.ofList
-            [
-                "US", ""
-                "LN", ".L"
-                "GR", ".DE"
-                "GY", ".DE"
-                "IM", ".MI"
-                "NA", ".AS"
-                "SM", ".MC"
-                "SS", ".ST"
-                "FP", ".PA"
-                "FH", ".HE"
-            ]
-
     let exchangesFor (isin: Isin) : string list option =
-        Map.tryFind ((Isin.value isin).Substring(0, 2)) listingExchanges
+        match (Isin.value isin).Substring(0, 2) with
+        | "US"
+        | "CA"
+        | "KY" -> Some [ "US" ]
+        | "IE"
+        | "LU"
+        | "XS" -> Some [ "LN"; "GR"; "IM" ]
+        | "NL" -> Some [ "NA"; "SM" ]
+        | "SE" -> Some [ "SS" ]
+        | "GB" -> Some [ "LN" ]
+        | "DE" -> Some [ "GY" ]
+        | "FR" -> Some [ "FP" ]
+        | "FI" -> Some [ "FH" ]
+        | _ -> None
 
-    let quoteSuffix (exchangeCode: string) : string option = Map.tryFind exchangeCode quoteSuffixes
+    /// The Yahoo symbol suffix for an OpenFIGI exchange code a listing is taken from.
+    let quoteSuffix (exchangeCode: string) : string option =
+        match exchangeCode with
+        | "US" -> Some ""
+        | "LN" -> Some ".L"
+        | "GR"
+        | "GY" -> Some ".DE"
+        | "IM" -> Some ".MI"
+        | "NA" -> Some ".AS"
+        | "SM" -> Some ".MC"
+        | "SS" -> Some ".ST"
+        | "FP" -> Some ".PA"
+        | "FH" -> Some ".HE"
+        | _ -> None
 
     /// The symbol the quote service knows a listing by.
     let quoteSymbol (suffix: string) (ticker: string) : string =
@@ -275,7 +268,7 @@ module private Services =
         |> Result.bind (fun (currency, price) ->
             let rounded = Math.Round(price, 6, MidpointRounding.AwayFromZero)
 
-            match Price.parse (rounded.ToString("0.000000", CultureInfo.InvariantCulture)) with
+            match Price.parse (rounded.ToString(CultureInfo.InvariantCulture)) with
             | Ok parsed -> Ok(parsed, currency)
             | Error reason -> Error(ParseFailed(isin, reason)))
 
