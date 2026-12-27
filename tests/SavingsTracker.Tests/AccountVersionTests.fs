@@ -6,6 +6,7 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
+open SavingsTracker.SqliteBus
 open SavingsTracker.Web
 open SavingsTracker.Tests.Property
 
@@ -272,8 +273,8 @@ module AccountVersionTests =
         DatabaseSetup.applySchemas file.Connection
         file
 
-    let private newBus () =
-        let bus = SavingsTracker.InMemoryBus.InMemoryBus.create ()
+    let private newBus (file: TemporaryDatabase) =
+        let bus = SqliteBus.create file.Connection
         Subscriptions.register bus
         bus
 
@@ -288,7 +289,8 @@ module AccountVersionTests =
     let ``the cash of an account from before versions were stored can be updated`` () =
         use file = openEarlierDatabase ()
         let accountId = Valid.accountId "Earlier Current"
-        let bus = newBus ()
+        let bus = newBus file
+        use _ = new RunningBus(bus)
 
         let update expectedVersion amount =
             inWork file.Connection (fun database ->
@@ -304,7 +306,8 @@ module AccountVersionTests =
     let ``a savings account from before versions were stored catches up at its next write`` () =
         use file = openEarlierDatabase ()
         let accountId = Valid.accountId "Earlier Savings"
-        let bus = newBus ()
+        let bus = newBus file
+        use _ = new RunningBus(bus)
 
         inWork file.Connection (fun database -> Transactions.apply bus.send database accountId [ deposit 1 ])
         |> assertOk

@@ -22,10 +22,16 @@ dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/
   without credentials, and only `Development` starts without an authenticator secret
   ([ADR 0015](docs/adr/0015-login.md), setup in [`README.md`](README.md#create-the-credentials)).
 - **Libraries:** F# on `net11.0` under `src/` (import, savings, accounts, securities, the
-  allocations overview, credentials, authenticator codes, persistence, shared primitives), each with a paired `.fsi` contract and one
-  owned concern ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
+  allocations overview, credentials, authenticator codes, messages, persistence, shared
+  primitives), each with a paired `.fsi` contract and one owned concern
+  ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
 - **Database:** one SQLite file for the app, one shared temp file for tests; each module owns
   tables with its own prefix ([ADR 0009](docs/adr/0009-sqlite-shared-file-schema-prefixes.md)).
+- **Messages:** `src/SavingsTracker.SqliteBus` stores a message in the transaction of the save that
+  sends it and delivers it on a background thread, so the read models follow a moment later. Add
+  subscriptions in `src/SavingsTracker.Web/Subscriptions.fs` and schema scripts in
+  `src/SavingsTracker.Web/DatabaseSetup.fs`
+  ([ADR 0012](docs/adr/0012-durable-messaging.md)).
 - **Behavior tests:** TickSpec Gherkin features run through xUnit
   (`tests/SavingsTracker.Tests`).
 - **Structural tests:** xUnit architecture facts (`tests/SavingsTracker.ArchitectureTests`).
@@ -85,6 +91,10 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
   function that calls it. See ADR 0011.
 - **Tests share one database.** A test with its own database has a comment saying why. See
   ADR 0013.
+- **No web request inside a transaction.** Fetch first, then begin the unit of work that stores the
+  result. See ADR 0012.
+- **Read models follow later.** A test that reads the overview or the allocations after a save waits
+  for them, without fixed sleeps. See ADR 0012.
 - **One schema prefix per module.** See ADRs 0008 and 0009; the architecture tests enforce it.
 - **Diagrams.** Flows are PlantUML sequence diagrams under
   [`docs/plantuml/flows/`](docs/plantuml/flows/). Each has one focus module and draws its calls one

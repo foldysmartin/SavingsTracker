@@ -98,15 +98,27 @@ Feature: Price refresh
     And the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the page reports "The security US0378331005 could not be refreshed: the service answered 500."
 
-  Scenario: A new price a subscriber refuses is a failed refresh
+  Scenario: A new price a subscriber refuses is refreshed and its message set aside
     Given a web account named "Price Refused"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
     And a subscriber of price updates fails
     And the quote for US0378331005 changes to 240.00
     And a day has passed
     When I refresh the prices
+    Then the response status is 200
+    And the page reports "Prices refreshed: 1 updated, 0 unchanged."
+    And only the PriceUpdated message is set aside
+
+  Scenario: A new price whose message cannot be stored is a failed refresh
+    Given a web account named "Price Unsent"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And no PriceUpdated message can be stored
+    And the quote for US0378331005 changes to 240.00
+    And a day has passed
+    When I refresh the prices
     Then the response status is 500
     And the page reports "The security US0378331005 could not be refreshed: it could not be stored: "
+    And the application logged the error "The message PriceUpdated could not be stored:"
 
   Scenario: A new price in another currency is converted at the default rates before any rate refresh
     Given the security US0378331005 is quoted in USD
@@ -129,16 +141,17 @@ Feature: Price refresh
     And I open the account page for "Revalued Holder"
     Then the row "US0378331005" shows "240.00" under "Value"
 
-  Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
-    Given a web account named "Price Throwing"
+  Scenario: A price the database cannot write is a failed refresh, is rolled back and leaves the app usable
+    Given a web account named "Price Unwritten"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
     And the quote for US0378331005 changes to 240.00
-    And a subscriber of price updates throws once
+    And the database cannot write prices
     And a day has passed
     When I refresh the prices
     Then the response status is 500
     And the page reports "The security US0378331005 could not be refreshed"
-    When I refresh the prices
+    When the database works again
+    And I refresh the prices
     Then the response status is 200
     And the page reports "Prices refreshed: 1 updated, 0 unchanged."
 

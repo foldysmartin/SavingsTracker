@@ -26,7 +26,7 @@ module OverviewReading =
 
     /// The version the module that owns the account has stored, or None for an account that was never
     /// created.
-    let private storedVersion (database: Query) (accountId: AccountId) : int option =
+    let storedVersion (database: Query) (accountId: AccountId) : int option =
         match Transactions.read database accountId with
         | 0, _ -> currentAccountVersion database accountId
         | version, _ -> Some version

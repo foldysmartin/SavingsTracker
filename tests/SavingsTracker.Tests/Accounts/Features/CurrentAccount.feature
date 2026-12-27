@@ -56,26 +56,29 @@ Feature: Current accounts
     Then the response status is 409
     And the page reports "An account with that name already exists."
 
-  Scenario: A failing subscriber is a failed save
-    # Own database: its failing subscriber would receive the messages of other tests.
+  Scenario: An account whose message cannot be stored is a failed save
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a subscriber of created current accounts fails
-    When I create a current account named "Current Subscriber Fails"
+    And no CurrentAccountCreated message can be stored
+    When I create a current account named "Current Unsent"
     Then the response status is 500
     And the page reports "The account could not be created."
-    And the accounts list has no account named "Current Subscriber Fails"
+    And the application logged the error "The message CurrentAccountCreated could not be stored:"
+    And the account "Current Unsent" is not stored
 
-  Scenario: A throwing subscriber is a failed save and the app stays usable
-    # Own database: its throwing subscriber would receive the messages of other tests.
+  Scenario: An account the database cannot write is a failed save and the app stays usable
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a subscriber of created current accounts throws
-    When I create a current account named "Current Subscriber Throws"
+    And the database cannot write current accounts
+    When I create a current account named "Current Unwritten"
     Then the response status is 500
     And the page reports "The account could not be created."
-    And the application logged the error "The subscriber threw."
-    And the accounts list has no account named "Current Subscriber Throws"
-    When I open the accounts list
-    Then the page reports "No accounts yet."
+    And the application logged the error "broken_disk"
+    And the account "Current Unwritten" is not stored
+    When the database works again
+    And I create a current account named "Current Unwritten"
+    Then the response status is 200
+    And the page reports "Current Unwritten"
 
   Scenario: Setting the cash answers 200
     Given a current account named "Current Answered Cash"
@@ -127,30 +130,33 @@ Feature: Current accounts
     When I set the cash of "Current Missing Cash" to 10.00
     Then the response status is 404
 
-  Scenario: A failing subscriber is a failed save and keeps the old cash
-    # Own database: its failing subscriber would receive the messages of other tests.
+  Scenario: Cash whose message cannot be stored is a failed save and keeps the old cash
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a current account named "Current Cash Fails"
-    And I set the cash of "Current Cash Fails" to 5.00
-    And a subscriber of cash updates fails
-    When I set the cash of "Current Cash Fails" to 9.00
+    And a current account named "Current Cash Unsent"
+    And I set the cash of "Current Cash Unsent" to 5.00
+    And no CashUpdate message can be stored
+    When I set the cash of "Current Cash Unsent" to 9.00
     Then the response status is 500
     And the page reports "The cash could not be saved."
-    And the web account "Current Cash Fails" has cash 5.00
+    And the application logged the error "The message CashUpdate could not be stored:"
+    And the web account "Current Cash Unsent" has cash 5.00
 
-  Scenario: A throwing subscriber is a failed save and the app stays usable
-    # Own database: its throwing subscriber would receive the messages of other tests.
+  Scenario: Cash the database cannot write is a failed save and the app stays usable
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a current account named "Current Cash Throws"
-    And I set the cash of "Current Cash Throws" to 5.00
-    And a subscriber of cash updates throws
-    When I set the cash of "Current Cash Throws" to 9.00
+    And a current account named "Current Cash Unwritten"
+    And I set the cash of "Current Cash Unwritten" to 5.00
+    And the database cannot write cash
+    When I set the cash of "Current Cash Unwritten" to 9.00
     Then the response status is 500
     And the page reports "The cash could not be saved."
-    And the application logged the error "The subscriber threw."
-    And the web account "Current Cash Throws" has cash 5.00
-    When I open the account page for "Current Cash Throws"
-    Then the page reports "5.00 SEK"
+    And the application logged the error "broken_disk"
+    And the web account "Current Cash Unwritten" has cash 5.00
+    When the database works again
+    And I set the cash of "Current Cash Unwritten" to 9.00
+    Then the response status is 200
+    And the web account "Current Cash Unwritten" has cash 9.00
 
   Scenario: Setting the cash of a foreign currency account works before any rate refresh
     # Own database: the default rates apply only while no test has refreshed them.

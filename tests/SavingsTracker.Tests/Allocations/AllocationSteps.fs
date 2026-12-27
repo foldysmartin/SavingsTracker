@@ -2,7 +2,6 @@ namespace SavingsTracker.Tests
 
 open System
 open System.Globalization
-open System.IO
 open global.Xunit
 open TickSpec
 open WireMock.Server
@@ -14,8 +13,10 @@ open SavingsTracker.Savings
 open SavingsTracker.Accounts
 open SavingsTracker.Overview
 open SavingsTracker.Securities
-open SavingsTracker.InMemoryBus
+open SavingsTracker.Messaging
+open SavingsTracker.SqliteBus
 open SavingsTracker.Rates
+open SavingsTracker.Tests.Property
 
 module CurrentModule = SavingsTracker.Accounts.Current
 
@@ -26,47 +27,40 @@ type AllocationSteps() =
 
     let sources = SecurityServices.sourcesAt securities.Url
 
-    let path =
-        Path.Combine(Path.GetTempPath(), sprintf "savingstracker-allocations-%s.db" (Guid.NewGuid().ToString "N"))
-
-    let connection = Persistence.openConnection (ConnectionString path)
-    let bus = InMemoryBus.create ()
-
-    do
-        let work = connection.beginTransaction ()
-
-        for script in
+    let file =
+        new TemporaryDatabase(
             [
                 Transactions.schemaScript
                 CurrentModule.schemaScript
                 Securities.schemaScript
                 Rates.schemaScript
                 Allocations.schemaScript
-            ] do
-            work.Database.execute (script, []) |> ignore
+                SqliteBus.schemaScript
+            ]
+        )
 
-        work.commit ()
+    let connection = file.Connection
+    let bus = SqliteBus.create connection
+    let lookups = RateLookups()
 
-        bus.subscribe<TransactionsWritten, unit> (fun database written ->
-            Allocations.updateSavings database written
-            Ok())
+    do
+        /// Subscribes an update of the allocations and counts the rate lookups of each message.
+        let follow (update: Database -> 'message -> unit) =
+            bus.subscribe<'message, unit> (fun database message ->
+                update (lookups.Counting database) message
+                Ok())
 
-        bus.subscribe<CashUpdate, unit> (fun database update ->
-            Allocations.updateCurrent database update
-            Ok())
+        follow Allocations.updateSavings
+        follow Allocations.updateCurrent
+        follow Allocations.updatePrice
+        follow Allocations.updateCategory
+        follow Allocations.updateRates
 
-        bus.subscribe<PriceUpdated, unit> (fun database update ->
-            Allocations.updatePrice database update
-            Ok())
+        // The app tells the overview about new accounts; the allocations do not follow them.
+        bus.subscribe<SavingsAccountCreated, unit> (fun _ _ -> Ok())
+        bus.subscribe<CurrentAccountCreated, unit> (fun _ _ -> Ok())
 
-        bus.subscribe<SecurityCategorised, unit> (fun database categorised ->
-            Allocations.updateCategory database categorised
-            Ok())
-
-        bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
-            Allocations.updateRates database rates
-            Ok())
-
+    let delivery = new RunningBus(bus)
     let query = Connection.readDatabase connection
     let feed = WireMockServer.Start()
 
@@ -101,32 +95,10 @@ type AllocationSteps() =
     let money (currency: Currency) (amount: string) =
         Money.parse currency amount |> Result.defaultWith (fun reason -> failwith reason)
 
-    /// How many times the last unit of work read the stored exchange rate snapshots.
-    let mutable rateLookups = 0
-
-    /// Hands every statement to the real database and counts the lookups of the stored
-    /// rates, each of which is one query on er_snapshot.
-    let counting (inner: Database) : Database =
-        let countLookup (sql: string) =
-            if sql.Contains "er_snapshot" then
-                rateLookups <- rateLookups + 1
-
-        { new Database with
-            member _.query(sql, parameters) =
-                countLookup sql
-                inner.query (sql, parameters)
-
-            member _.querySingle(sql, parameters) =
-                countLookup sql
-                inner.querySingle (sql, parameters)
-
-            member _.execute(sql, parameters) = inner.execute (sql, parameters) }
-
     /// Runs the action in a unit of work of its own, committing when it succeeds.
     let inWork (action: Database -> Result<'a, 'e>) : Result<'a, 'e> =
         let work = connection.beginTransaction ()
-        rateLookups <- 0
-        let outcome = action (counting work.Database)
+        let outcome = action work.Database
 
         match outcome with
         | Ok _ -> work.commit ()
@@ -139,8 +111,7 @@ type AllocationSteps() =
         | Ok _ -> ()
         | Error error -> failwithf "%s failed: %A" what error
 
-    /// Refreshes the rates from the feed and sends the message to this scenario's subscribers, which
-    /// read the new rates from the same unit of work.
+    /// Refreshes the rates from the feed.
     let refreshRates (usd: string) (sek: string) =
         feed.ResetMappings()
 
@@ -150,11 +121,7 @@ type AllocationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let send (database: Database) (message: ExchangeRatesRefreshed) =
-            rateLookups <- 0
-            bus.send (counting database) message
-
-        match Rates.refreshExchangeRates url RatesDownload.generousTimeout send connection with
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout bus.send connection with
         | Ok _ -> ()
         | Error error -> failwithf "The rates could not be refreshed: %A" error
 
@@ -247,8 +214,12 @@ type AllocationSteps() =
 
     [<Given("the allocation security (\\S+) is stored without allocations listening")>]
     member _.GivenTheSecurityIsStoredQuietly(isin: string) =
-        Securities.resolve sources (InMemoryBus.create ()) connection (isinOf isin)
-        |> succeeded "Resolving the security"
+        let silent =
+            { new MessageBus with
+                member _.send<'a> (_: Database) (_: 'a) = Ok()
+                member _.subscribe<'a, 'error>(_: Database -> 'a -> Result<unit, 'error>) = () }
+
+        Securities.resolve sources silent connection (isinOf isin) |> succeeded "Resolving the security"
 
     /// Stores the security as text, as a database written earlier holds it.
     [<Given("the allocation database holds (\\S+) at ([\\d.]+) SEK with the category code \"([^\"]+)\"")>]
@@ -369,7 +340,9 @@ type AllocationSteps() =
         apply name [ Buy(isinOf isin, day, price, total, None, quantity); Sell(isinOf isin, day, price, total, None, quantity) ]
 
     [<Then("the exchange rates were read (\\d+) times? by the last allocation update")>]
-    member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)
+    member _.ThenTheRatesWereReadTimes(count: int) =
+        delivery.UntilHandled connection
+        Assert.Equal(count, lookups.OfLastMessage)
 
     [<When("the allocation account \"([^\"]+)\" sells (\\d+) of (\\S+) for ([\\d.]+)")>]
     [<Given("the allocation account \"([^\"]+)\" sells (\\d+) of (\\S+) for ([\\d.]+)")>]
@@ -462,3 +435,8 @@ type AllocationSteps() =
         Waiting.eventually (fun () ->
             for _, holding in currentHoldings () do
                 Assert.Equal(decimalOf share, holding.Share))
+
+    interface IDisposable with
+        member _.Dispose() =
+            (delivery :> IDisposable).Dispose()
+            (file :> IDisposable).Dispose()

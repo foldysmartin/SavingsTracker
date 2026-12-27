@@ -8,10 +8,12 @@
     <Compile Include="WaitingTests.fs" />
     <Compile Include="SecuritiesStub.fs" />
     <Compile Include="Property/TemporaryDatabase.fs" />
+    <Compile Include="MessageQueue.fs" />
+    <Compile Include="RateLookups.fs" />
     <Compile Include="DatabaseSteps.fs" />
     <Compile Include="OverviewReading.fs" />
     <Compile Include="AccountNames.fs" />
-    <Compile Include="BusTests.fs" />
+    <Compile Include="OverviewWaitTests.fs" />
     <Compile Include="AccountIdTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
     <Compile Include="CategoryTableTests.fs" />
@@ -84,6 +86,9 @@
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/PagesAfterSave.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.PagesAfterSave.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Login.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Login.feature</LogicalName>
     </EmbeddedResource>
@@ -133,7 +138,6 @@
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
-    <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />

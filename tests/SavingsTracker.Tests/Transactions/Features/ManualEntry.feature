@@ -195,33 +195,35 @@ Feature: Manual transaction entry
     And the page reports "The security US88160R1014 could not be resolved: the service answered 503."
     And the web account "Manual Unreachable Account" has no transactions
 
-  Scenario: A failing subscriber is a failed save and writes nothing
-    # Own database: its failing subscriber would receive the messages of other tests.
+  Scenario: A transaction whose message cannot be stored is a failed save and writes nothing
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a web account named "Manual Failing Account"
-    And a subscriber of written transactions fails
-    When I add a transaction to "Manual Failing Account"
+    And a web account named "Manual Unsent Account"
+    And no TransactionsWritten message can be stored
+    When I add a transaction to "Manual Unsent Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
     Then the response status is 500
     And the page reports "The transaction could not be saved."
+    And the application logged the error "The message TransactionsWritten could not be stored:"
     And the form keeps the amount "100.00"
-    And the web account "Manual Failing Account" has no transactions
+    And the web account "Manual Unsent Account" has no transactions
 
-  Scenario: A throwing subscriber is a failed save, is rolled back and leaves the app usable
-    # Own database: its throwing subscriber would receive the messages of other tests.
+  Scenario: A transaction the database cannot write is a failed save and leaves the app usable
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a web account named "Manual Throwing Account"
-    And a subscriber of written transactions throws once
-    When I add a transaction to "Manual Throwing Account"
+    And a web account named "Manual Unwritten Account"
+    And the database cannot write transactions
+    When I add a transaction to "Manual Unwritten Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
     Then the response status is 500
     And the page reports "The transaction could not be saved."
-    And the application logged the error "The subscriber threw."
-    And the web account "Manual Throwing Account" has no transactions
-    When I add a transaction to "Manual Throwing Account"
+    And the application logged the error "broken_disk"
+    And the web account "Manual Unwritten Account" has no transactions
+    When the database works again
+    And I add a transaction to "Manual Unwritten Account"
       | kind    | date       | amount |
       | Deposit | 2025-09-01 | 100.00 |
     Then the response status is 200
-    And the web account "Manual Throwing Account" has cash 100.00
+    And the web account "Manual Unwritten Account" has cash 100.00

@@ -20,6 +20,8 @@
     <Compile Include="DatabaseSetup.fs" />
     <Compile Include="Subscriptions.fs" />
     <Compile Include="RequestContext.fs" />
+    <Compile Include="MessageDelivery.fs" />
+    <Compile Include="OverviewWait.fs" />
     <Compile Include="Api/Import.fs" />
     <Compile Include="Api/TransactionForm.fs" />
     <Compile Include="Api/ManualEntry.fs" />
@@ -35,7 +37,7 @@
     <ProjectReference Include="../SavingsTracker.Authentication.AuthenticatorCode/SavingsTracker.Authentication.AuthenticatorCode.fsproj" />
     <ProjectReference Include="../SavingsTracker.Authentication.Credentials/SavingsTracker.Authentication.Credentials.fsproj" />
     <ProjectReference Include="../SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
-    <ProjectReference Include="../SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj" />
     <ProjectReference Include="../SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj" />
     <ProjectReference Include="../SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />

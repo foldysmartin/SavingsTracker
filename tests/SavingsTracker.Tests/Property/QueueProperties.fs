@@ -78,7 +78,7 @@ module QueueProperties =
 
         (
             use running = new RunningBus(bus)
-            running.UntilHandled file
+            running.UntilHandled file.Connection
         )
 
         Assert.Empty(Numbered.errors file)
@@ -122,7 +122,7 @@ module QueueProperties =
 
         (
             use running = numbered |> List.fold perform (start ())
-            running.UntilHandled file
+            running.UntilHandled file.Connection
         )
 
         let committed = numbered |> List.filter (fun (_, step) -> step = Publish) |> List.map (fst >> string)

@@ -155,10 +155,10 @@ Feature: Security categories
     And the category security LU0000000001 is resolved
     Then the category events are none
 
-  Scenario: A failing category subscriber leaves nothing stored
+  Scenario: A security whose category message cannot be stored is not stored
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "Common Stock"
-    And a category subscriber refuses every category
+    And category messages cannot be stored
     When the category security LU0000000001 fails to resolve because its category cannot be sent
     Then the category security LU0000000001 is not stored
 
@@ -204,11 +204,11 @@ Feature: Security categories
     When the category security LU0000000009 is categorised as Stocks
     Then the category change fails because LU0000000009 is unknown
 
-  Scenario: A failing subscriber rolls the change back
+  Scenario: A change whose message cannot be stored is rolled back
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "Common Stock"
     And the category security LU0000000001 is already stored
-    And a category subscriber refuses every category
+    And category messages cannot be stored
     When the category security LU0000000001 is categorised as Gold
     Then the category change fails because its message is not stored
     And the stored category security LU0000000001 is Stocks

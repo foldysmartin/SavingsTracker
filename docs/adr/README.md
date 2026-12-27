@@ -20,6 +20,7 @@ not changed; changing a decision still requires a new ADR that supersedes the ol
 | [0009](0009-sqlite-shared-file-schema-prefixes.md) | SQLite shared file with schema prefixes | Accepted |
 | [0010](0010-giraffe-web-app.md) | Giraffe web app | Accepted |
 | [0011](0011-tests-via-public-surface-not-internals.md) | Tests use the public surface | Accepted |
+| [0012](0012-durable-messaging.md) | Durable messaging | Accepted |
 | [0013](0013-quality-gates-and-test-databases.md) | Quality gates and test databases | Accepted |
 | [0014](0014-mutation-build-warning-exemption.md) | Warning exemption for the mutation build | Accepted |
 | [0015](0015-login.md) | Login | Accepted |

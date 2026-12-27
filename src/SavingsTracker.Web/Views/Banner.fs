@@ -63,6 +63,12 @@ module Banner =
     let failure (message: string) : XmlNode =
         div [ _class "mb-6 rounded border border-red-300 bg-red-50 px-4 py-3 text-red-900" ] [ str message ]
 
+    /// The banner for a change that is saved while the overview has not followed it yet.
+    let stillUpdating: XmlNode =
+        div [ _class "mb-6 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900" ] [
+            str "Saved. Totals are still updating; reload to see them."
+        ]
+
     /// The banner for a finished import: the inserted count, why nothing was inserted, or the
     /// failures with their reasons. ``accountExists`` says whether the account had rows already,
     /// which is what separates "nothing new" from "the account was never created".

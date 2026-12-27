@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted. The rule that an import and its overview update share one database transaction is superseded
+by [0012](0012-durable-messaging.md).
 
 ## Context
 
@@ -30,8 +31,8 @@ One SQLite database file for the app, and one shared temporary file per test pro
   are ISO `yyyy-MM-dd` `TEXT`; currencies are the three-letter code.
 - Transactions are stored once per trading event with a unique index over account, date, kind,
   and ISIN; duplicates are rejected there rather than by a pre-check.
-- An import's writes — its transactions and the overview update they cause — share one
-  database transaction, so the two can never disagree. Tests observe this by beginning
+- Superseded by [0012](0012-durable-messaging.md): an import's writes — its transactions and the
+  overview update they cause — share one database transaction, so the two can never disagree. Tests observe this by beginning
   transactions explicitly; the app leaves none pending between requests.
 
 ## Consequences

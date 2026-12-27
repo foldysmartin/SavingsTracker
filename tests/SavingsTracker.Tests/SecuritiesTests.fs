@@ -11,7 +11,6 @@ open WireMock.ResponseBuilders
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
-open SavingsTracker.InMemoryBus
 open SavingsTracker.Securities
 
 /// Contract checks for the securities library (ADR 0004). Each fact gets a temporary SQLite file
@@ -133,14 +132,23 @@ module SecuritiesTests =
         let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The stub has no URL.")
         SecurityServices.sourcesAt url
 
-    /// A bus that records every PriceUpdated it delivers.
+    /// A bus that answers each send with the function and delivers nothing.
+    let private busAnswering (answer: objnull -> Result<unit, DatabaseError>) : MessageBus =
+        { new MessageBus with
+            member _.send<'a> (_: Database) (message: 'a) = answer (box message)
+            member _.subscribe<'a, 'error>(_: Database -> 'a -> Result<unit, 'error>) : unit = invalidOp "the stub bus delivers nothing" }
+
+    /// A bus that records every PriceUpdated it is sent.
     let private recordingBus () =
-        let bus = InMemoryBus.create ()
         let received = List<PriceUpdated>()
 
-        bus.subscribe<PriceUpdated, string> (fun _ update ->
-            received.Add update
-            Ok())
+        let bus =
+            busAnswering (fun message ->
+                match message with
+                | :? PriceUpdated as update -> received.Add update
+                | _ -> ()
+
+                Ok())
 
         bus, received
 
@@ -277,7 +285,7 @@ module SecuritiesTests =
 
     /// Resolves Apple with a short timeout while the service holds back its answer to the request, and
     /// checks that the resolve fails in time and leaves nothing behind.
-    let private assertTimesOut (heldRequest: IRequestBuilder) (stub: WireMockServer) (bus: MessageBus) (received: List<PriceUpdated>) (connection: Connection) =
+    let private assertTimesOut (heldRequest: IRequestBuilder) (stub: WireMockServer) (connection: Connection) =
         let arrived = TaskCompletionSource()
         let released = TaskCompletionSource()
 
@@ -289,11 +297,12 @@ module SecuritiesTests =
         stub.Given(heldRequest).RespondWith(Response.Create().WithStatusCode(200).WithBody(fun _ -> holdBack ()))
         |> ignore
 
-        let categorised = List<SecurityCategorised>()
+        let sent = List<objnull>()
 
-        bus.subscribe<SecurityCategorised, string> (fun _ message ->
-            categorised.Add message
-            Ok())
+        let bus =
+            busAnswering (fun message ->
+                sent.Add message
+                Ok())
 
         let sources = { sourcesOf stub with Timeout = TimeSpan.FromSeconds 1.0 }
 
@@ -311,20 +320,19 @@ module SecuritiesTests =
             | other -> failwithf "Expected FetchFailed but got: %A" other
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple))
-            Assert.Empty received
-            Assert.Empty categorised
+            Assert.Empty sent
         finally
             released.SetResult()
 
     [<Fact>]
     let ``a listing service that does not answer within the timeout is a failed fetch and stores and sends nothing`` () =
-        withServices (assertTimesOut (mappingRequest apple))
+        withServices (fun stub _ _ connection -> assertTimesOut (mappingRequest apple) stub connection)
 
     [<Fact>]
     let ``a quote service that does not answer within the timeout is a failed fetch and stores and sends nothing`` () =
-        withServices (fun stub bus received connection ->
+        withServices (fun stub _ _ connection ->
             stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
-            assertTimesOut (Request.Create().WithPath("/v8/finance/chart/AAPL").UsingGet()) stub bus received connection)
+            assertTimesOut (Request.Create().WithPath("/v8/finance/chart/AAPL").UsingGet()) stub connection)
 
     [<Fact>]
     let ``a throttled quote service reports Throttled`` () =
@@ -391,19 +399,16 @@ module SecuritiesTests =
             Assert.Equal("APPLE INC", security.Name)
             Assert.Equal(None, security.Category))
 
-    /// A bus whose subscriber handles the first price update as given and accepts every later one.
-    let private busHandlingFirst (first: unit -> Result<unit, string>) =
-        let bus = InMemoryBus.create ()
-        let mutable handled = false
+    /// A bus that answers the first send as given and accepts every later one.
+    let private busAnsweringFirst (first: unit -> Result<unit, DatabaseError>) =
+        let mutable answered = false
 
-        bus.subscribe<PriceUpdated, string> (fun _ _ ->
-            if handled then
+        busAnswering (fun _ ->
+            if answered then
                 Ok()
             else
-                handled <- true
+                answered <- true
                 first ())
-
-        bus
 
     /// Resolves twice: the failed attempt must leave nothing open that keeps the next one from writing.
     let private assertResolvesAfterFailure (reason: string) (bus: MessageBus) =
@@ -420,11 +425,11 @@ module SecuritiesTests =
 
     [<Fact>]
     let ``a security resolves after its price update was refused`` () =
-        busHandlingFirst (fun () -> Error "refused") |> assertResolvesAfterFailure "refused"
+        busAnsweringFirst (fun () -> Error(DatabaseError "refused")) |> assertResolvesAfterFailure "refused"
 
     [<Fact>]
-    let ``a security resolves after a subscriber threw`` () =
-        busHandlingFirst (fun () -> failwith "broken subscriber") |> assertResolvesAfterFailure "broken subscriber"
+    let ``a security resolves after a send threw`` () =
+        busAnsweringFirst (fun () -> failwith "broken bus") |> assertResolvesAfterFailure "broken bus"
 
     [<Fact>]
     let ``a security that cannot be looked up is a failed store and calls no service`` () =
@@ -447,21 +452,6 @@ module SecuritiesTests =
             let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
             Assert.Single report.Failed |> assertStorageFailed
             Assert.Empty(stub.LogEntries))
-
-    [<Fact>]
-    let ``a failing price subscriber rolls the security back`` () =
-        withServices (fun stub _ _ connection ->
-            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
-            stubQuote stub "AAPL" "USD" "231.45"
-
-            let bus = InMemoryBus.create ()
-            bus.subscribe<PriceUpdated, string> (fun _ _ -> Error "refused")
-
-            match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
-            | Error(StorageFailed(failed, _)) -> Assert.Equal(isin apple, failed)
-            | other -> failwithf "Expected StorageFailed but got: %A" other
-
-            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
 
     // ----- listing rule -----
 
@@ -765,7 +755,7 @@ module SecuritiesTests =
             Securities.resolve (sourcesOf stub) accepting connection (isin apple) |> resolved |> ignore
             resetQuote stub "AAPL" "240.00"
 
-            let bus = busHandlingFirst (fun () -> Error "refused")
+            let bus = busAnsweringFirst (fun () -> Error(DatabaseError "refused"))
             let refresh () = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
 
             Assert.Single((refresh ()).Failed) |> ignore

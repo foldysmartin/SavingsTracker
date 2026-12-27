@@ -2,7 +2,6 @@ namespace SavingsTracker.Tests
 
 open System
 open System.Globalization
-open System.IO
 open global.Xunit
 open TickSpec
 open WireMock.Server
@@ -12,10 +11,11 @@ open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
-open SavingsTracker.InMemoryBus
+open SavingsTracker.SqliteBus
 open SavingsTracker.Securities
 open SavingsTracker.Rates
 open SavingsTracker.Avanza.Import
+open SavingsTracker.Tests.Property
 
 /// Steps for position valuation. Every scenario gets a database of its own, because a stored rate
 /// snapshot or a changed price would otherwise reach every scenario sharing the database.
@@ -24,36 +24,38 @@ type ValuationSteps() =
 
     let sources = SecurityServices.sourcesAt securities.Url
 
-    let connection =
-        let path =
-            Path.Combine(Path.GetTempPath(), sprintf "savingstracker-valuation-%s.db" (Guid.NewGuid().ToString "N"))
+    let file =
+        new TemporaryDatabase(
+            [
+                Transactions.schemaScript
+                Overview.schemaScript
+                Rates.schemaScript
+                Securities.schemaScript
+                SqliteBus.schemaScript
+            ]
+        )
 
-        let opened = Persistence.openConnection (ConnectionString path)
-        let work = opened.beginTransaction ()
-
-        for script in
-            [ Transactions.schemaScript; Overview.schemaScript; Rates.schemaScript; Securities.schemaScript ] do
-            work.Database.execute (script, []) |> ignore
-
-        work.commit ()
-        opened
-
-    let bus = InMemoryBus.create ()
+    let connection = file.Connection
+    let bus = SqliteBus.create connection
+    let lookups = RateLookups()
 
     do
         bus.subscribe<TransactionsWritten, OverviewError> Overview.updateSavings
         bus.subscribe<SavingsAccountCreated, OverviewError> Overview.registerSavingsAccount
 
         bus.subscribe<PriceUpdated, unit> (fun database update ->
-            Overview.updatePrice database update
+            Overview.updatePrice (lookups.Counting database) update
             Ok())
 
         bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
-            Overview.updateRates database rates
+            Overview.updateRates (lookups.Counting database) rates
             Ok())
 
+        // The app subscribes the allocations to categories; here nothing follows them.
+        bus.subscribe<SecurityCategorised, unit> (fun _ _ -> Ok())
+
+    let delivery = new RunningBus(bus)
     let query = Connection.readDatabase connection
-    let mutable rateLookups = 0
     let feed = WireMockServer.Start()
 
     /// The ECB daily feed quoting the given rates against the euro.
@@ -72,28 +74,7 @@ type ValuationSteps() =
             usd
             sek
 
-    /// Hands every statement to the real database and counts the lookups of the stored rates, each of
-    /// which is one query on er_snapshot. Starts the count again.
-    let counting (inner: Database) : Database =
-        rateLookups <- 0
-
-        let countLookup (sql: string) =
-            if sql.Contains "er_snapshot" then
-                rateLookups <- rateLookups + 1
-
-        { new Database with
-            member _.query(sql, parameters) =
-                countLookup sql
-                inner.query (sql, parameters)
-
-            member _.querySingle(sql, parameters) =
-                countLookup sql
-                inner.querySingle (sql, parameters)
-
-            member _.execute(sql, parameters) = inner.execute (sql, parameters) }
-
-    /// Refreshes the rates from the feed and sends the message to this scenario's subscribers, which
-    /// read the new rates from the same unit of work.
+    /// Refreshes the rates from the feed.
     let refreshRates (usd: string) (sek: string) =
         feed.ResetMappings()
 
@@ -103,10 +84,7 @@ type ValuationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let send (database: Database) (message: ExchangeRatesRefreshed) =
-            bus.send (counting database) message
-
-        match Rates.refreshExchangeRates url RatesDownload.generousTimeout send connection with
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout bus.send connection with
         | Ok _ -> ()
         | Error error -> failwithf "The rates could not be refreshed: %A" error
 
@@ -259,14 +237,16 @@ type ValuationSteps() =
 
         let work = connection.beginTransaction ()
 
-        match bus.send (counting work.Database) update with
+        match bus.send work.Database update with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The price could not be published: %A" error
 
     [<Then("the exchange rates were read (\\d+) times? by the last (?:price publication|rate refresh)")>]
-    member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)
+    member _.ThenTheRatesWereReadTimes(count: int) =
+        delivery.UntilHandled connection
+        Assert.Equal(count, lookups.OfLastMessage)
 
     [<Then("the second account's position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP)")>]
     member _.ThenTheSecondPositionIsWorth(isin: string, amount: string, currency: string) =
@@ -343,3 +323,8 @@ type ValuationSteps() =
             let value = (positionOf accountId isin).CurrentValue
             assertMoney local localCurrency value.InSecurityCurrency
             assertMoney held heldCurrency value.InAccountCurrency)
+
+    interface IDisposable with
+        member _.Dispose() =
+            (delivery :> IDisposable).Dispose()
+            (file :> IDisposable).Dispose()

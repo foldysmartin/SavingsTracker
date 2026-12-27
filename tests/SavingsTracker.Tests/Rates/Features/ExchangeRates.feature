@@ -57,31 +57,42 @@ Feature: Exchange rates
     And the page reports "Last refreshed: 2000-01-01"
     And the row "SEK" shows "0.09" under "Rate in EUR"
 
-  Scenario: A failing subscriber is a failed refresh and keeps the stored rates
+  Scenario: Rates a subscriber refuses are refreshed and their message set aside
     Given a subscriber of refreshed exchange rates fails
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 200
+    And the page reports "The rates were refreshed."
+    And the page shows today's refresh date
+    And only the ExchangeRatesRefreshed message is set aside
+
+  Scenario: Rates whose message cannot be stored are a failed refresh and the stored rates stay in use
+    Given no ExchangeRatesRefreshed message can be stored
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
     And the page reports "The rates could not be stored:"
-    And the application logged the error "The subscriber failed."
+    And the application logged the error "The message ExchangeRatesRefreshed could not be stored:"
     And the page reports "Last refreshed: 2000-01-01"
 
-  Scenario: A throwing subscriber is a failed refresh, is rolled back and leaves the app usable
-    Given a subscriber of refreshed exchange rates throws once
+  Scenario: Rates the database cannot write are a failed refresh and leave the app usable
+    Given the database cannot write exchange rates
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
-    And the page reports "The rates could not be stored: The subscriber threw."
-    And the application logged the error "The subscriber threw."
+    And the page reports "The rates could not be stored: "
+    And the application logged the error "broken_disk"
     And the page reports "Last refreshed: 2000-01-01"
-    When I refresh the rates
+    When the database works again
+    And I refresh the rates
     Then the response status is 200
     And the page shows today's refresh date
 
   Scenario: A refresh that cannot be committed is a failed refresh and is logged
-    Given a subscriber of refreshed exchange rates ends the unit of work early
+    Given the database cannot commit
     When I open the rates page
     And I refresh the rates
     Then the response status is 500
-    And the page reports "The rates could not be stored: This SqliteTransaction has completed"
-    And the application logged the error "This SqliteTransaction has completed"
+    And the page reports "The rates could not be stored: "
+    And the application logged the error "FOREIGN KEY constraint failed"
+    And the page reports "Last refreshed: 2000-01-01"

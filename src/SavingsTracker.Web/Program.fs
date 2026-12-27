@@ -2,6 +2,7 @@ module SavingsTracker.Web.Program
 
 open System
 open System.IO
+open System.Threading.Tasks
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.RateLimiting
@@ -15,7 +16,7 @@ open SavingsTracker.Accounts
 open SavingsTracker.Overview
 open SavingsTracker.Securities
 open SavingsTracker.Rates
-open SavingsTracker.InMemoryBus
+open SavingsTracker.SqliteBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
 open SavingsTracker.Web.RequestContext
@@ -48,6 +49,51 @@ let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: Acc
 
     let entryForm = Api.ManualEntry.form target (csrfToken ctx) fieldErrors posted
     Views.Account.accountPage (csrfToken ctx) overview banner entryForm
+
+/// Waits until the overview has the version a save gave the account, and logs when it does not in time.
+let private followSave (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: AccountId) (savedVersion: int) : Task<Followed> =
+    let query = Connection.readDatabase (ctx.GetService<AppDatabase>()).Connection
+
+    let overviewVersion () =
+        Overview.read query accountId
+        |> Option.map (function
+            | Account.Current current -> current.Version
+            | Account.Savings savings -> savings.Version)
+
+    task {
+        let! followed = OverviewWait.untilVersion overviewVersion savedVersion
+
+        match followed with
+        | Reached -> ()
+        | Behind version ->
+            (loggerOf ctx)
+                .LogError(
+                    "The overview of {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
+                    AccountId.value accountId,
+                    savedVersion,
+                    version |> Option.map string |> Option.defaultValue "none"
+                )
+
+        return followed
+    }
+
+/// Renders an account's page after a save, with the banner once the overview has followed the save, or
+/// else with the notice that it has not.
+let private renderSaved (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: AccountId) (savedVersion: int) (banner: XmlNode) : Task<XmlNode> =
+    task {
+        let! followed = followSave ctx accountId savedVersion
+
+        let shown =
+            match followed with
+            | Reached -> banner
+            | Behind _ -> Views.Banner.stillUpdating
+
+        return renderPage ctx accountId (Some shown) [] None
+    }
+
+/// The version a savings account has after a save.
+let private storedVersion (database: AppDatabase) (accountId: AccountId) : int =
+    Transactions.read (Connection.readDatabase database.Connection) accountId |> fst
 
 /// Imports the uploaded export for one account and renders its page with the outcome.
 let importHandler: string -> HttpHandler =
@@ -83,7 +129,14 @@ let importHandler: string -> HttpHandler =
                         | Error errors -> Some(Api.Import.failureOf errors), Error errors
 
                 failure |> Option.iter (fun failure -> ctx.Response.StatusCode <- FailureClass.status failure)
-                return! htmlView (renderPage ctx target (Some(Views.Banner.importOutcome true outcome)) [] None) next ctx
+                let banner = Views.Banner.importOutcome true outcome
+
+                match outcome with
+                | Ok inserted when inserted > 0 ->
+                    let! page = renderSaved ctx target (storedVersion database target) banner
+                    return! htmlView page next ctx
+                // Nothing was written, so there is no message the overview could still be waiting for.
+                | _ -> return! htmlView (renderPage ctx target (Some banner) [] None) next ctx
         }
 
 /// Shows one account's overview. A name that cannot be parsed is a missing page.
@@ -99,6 +152,15 @@ let accountPageHandler: string -> HttpHandler =
                 htmlView (renderPage ctx opened None [] None) next ctx
             else
                 notFound next ctx
+
+/// Renders the accounts list, with an optional banner above it.
+let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+    let database = ctx.GetService<AppDatabase>()
+    let query = Connection.readDatabase database.Connection
+    Views.Accounts.accountsPage (csrfToken ctx) (Overview.list query) (Allocations.read query) banner None
+
+/// The version every account has when it is created.
+let private createdVersion = 1
 
 /// The kind a creation form posts, chosen by the route it submits to.
 type private AccountKind =
@@ -145,22 +207,14 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
                     match outcome with
                     | Committed() ->
-                        let overview =
-                            Overview.read (Connection.readDatabase database.Connection) accountId
-                            |> Option.defaultWith (fun () -> invalidOp "A created account must be readable.")
-
-                        let entryForm = Api.ManualEntry.form accountId (csrfToken ctx) [] None
-                        return! htmlView (Views.Account.accountPage (csrfToken ctx) overview None entryForm) next ctx
+                        match! followSave ctx accountId createdVersion with
+                        | Reached -> return! htmlView (renderPage ctx accountId None [] None) next ctx
+                        // The account's own page cannot be rendered before the overview knows the account.
+                        | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating)) next ctx
                     | Refused Conflict -> return! listed Conflict "An account with that name already exists."
                     | Refused failure -> return! listed failure "The account could not be created."
                     | Threw -> return! listed Failed "The account could not be created."
         }
-
-/// Renders the accounts list, with an optional banner above it.
-let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
-    let database = ctx.GetService<AppDatabase>()
-    let query = Connection.readDatabase database.Connection
-    Views.Accounts.accountsPage (csrfToken ctx) (Overview.list query) (Allocations.read query) banner None
 
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =
@@ -337,7 +391,8 @@ let manualEntryHandler (rawName: string) : HttpHandler =
 
                         match Api.ManualEntry.store (loggerOf ctx) sources database target transaction with
                         | Ok _ ->
-                            return! htmlView (renderPage ctx target (Some(Views.Banner.success "Transaction added.")) [] None) next ctx
+                            let! page = renderSaved ctx target (storedVersion database target) (Views.Banner.success "Transaction added.")
+                            return! htmlView page next ctx
                         | Error(UnknownTarget, _) -> return! notFound next ctx
                         | Error(failure, message) ->
                             ctx.Response.StatusCode <- FailureClass.status failure
@@ -401,7 +456,9 @@ let cashHandler (rawName: string) : HttpHandler =
                             Current.updateCashAccount database.Bus.send work.Database target expectedVersion amount)
 
                     match outcome with
-                    | Committed() -> return! htmlView (renderPage ctx target (Some(Views.Banner.success "Cash updated.")) [] None) next ctx
+                    | Committed() ->
+                        let! page = renderSaved ctx target (expectedVersion + 1) (Views.Banner.success "Cash updated.")
+                        return! htmlView page next ctx
                     | Refused(CashError.UnknownAccount _) -> return! notFound next ctx
                     | Refused(CashError.VersionConflict _) -> return! failed Conflict "The account changed while saving; try again." []
                     | Refused(CashError.MessageNotStored _)
@@ -494,10 +551,21 @@ let private securitySources (configuration: Microsoft.Extensions.Configuration.I
         Timeout = securitiesRequestTimeout
     }
 
-/// Registers the services the request pipeline reads.
-let configureServices (services: IServiceCollection) (database: AppDatabase) (login: Api.LoginSettings) =
+/// Registers the services the request pipeline reads, and the delivery of the messages it sends.
+let configureServices (services: IServiceCollection) (connection: Connection) (bus: SqliteBus) (login: Api.LoginSettings) =
     Api.Login.configureServices services login
-    services.AddSingleton database |> ignore
+
+    services.AddSingleton<AppDatabase>(
+        Func<IServiceProvider, AppDatabase>(fun provider ->
+            let logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger "SavingsTracker.Web"
+            AppDatabase(connection, LoggedBus.create logger bus))
+    )
+    |> ignore
+
+    services.AddHostedService(fun provider ->
+        new MessageDeliveryService(bus, provider.GetRequiredService<ILogger<MessageDeliveryService>>()))
+    |> ignore
+
     services.AddSingleton<TimeProvider>(TimeProvider.System) |> ignore
 
     services.AddSingleton<SecuritySources>(
@@ -520,16 +588,15 @@ let configureApp (app: IApplicationBuilder) =
     Api.Login.warnWhenNoCodeIsNeeded app.ApplicationServices
     app.UseStaticFiles().UseRateLimiter().UseAuthentication().UseGiraffe webApp |> ignore
 
-/// Opens the database, applies every module's schema, and subscribes the read models so they
-/// change inside the unit of work that sent the message.
-let private openDatabase (path: string) =
+/// Opens the database, applies every module's schema, and subscribes the read models to a bus on it.
+let private openDatabase (path: string) : Connection * SqliteBus =
     let connection = Persistence.openConnection (ConnectionString path)
-    let bus = InMemoryBus.create ()
+    let bus = SqliteBus.create connection
 
     Subscriptions.register bus
     DatabaseSetup.applySchemas connection
 
-    AppDatabase(connection, bus)
+    connection, bus
 
 /// Refreshes the exchange rates once per day, logging any failure and
 /// waiting 24 hours before the next attempt. Registered only by main, so an in-process host used
@@ -595,9 +662,9 @@ type PricesRefreshService(database: AppDatabase, clock: TimeProvider, sources: S
 /// Opens the database and serves the app until it is stopped.
 let private run (builder: WebApplicationBuilder) (login: Api.LoginSettings) =
     Directory.CreateDirectory(DatabaseFile.folder builder.Configuration builder.Environment) |> ignore
-    let database = openDatabase (DatabaseFile.path builder.Configuration builder.Environment)
+    let connection, bus = openDatabase (DatabaseFile.path builder.Configuration builder.Environment)
 
-    configureServices builder.Services database login
+    configureServices builder.Services connection bus login
     builder.Services.AddAntiforgery() |> ignore
     builder.Services.AddHostedService<RatesRefreshService>() |> ignore
     builder.Services.AddHostedService<PricesRefreshService>() |> ignore

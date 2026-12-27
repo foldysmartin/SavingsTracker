@@ -179,8 +179,6 @@ type WebFixture
     ) =
     do IO.Directory.CreateDirectory dataFolder |> ignore
 
-    let database = AppDatabase(tracker.Connection, tracker.Bus)
-
     /// A stub the app fetches the ECB feed from. It answers GET any path with the canned feed, so
     /// no scenario reaches the real network.
     let stub = WireMockServer.Start()
@@ -230,7 +228,7 @@ type WebFixture
             Api.Login.loadSettings builder.Configuration builder.Environment
             |> Result.defaultWith (fun problems -> failwithf "The login settings are unusable: %A" problems)
 
-        Program.configureServices builder.Services database login
+        Program.configureServices builder.Services tracker.Connection tracker.Bus login
         builder.Services.AddSingleton<TimeProvider>(clock) |> ignore
 
         match session with
@@ -248,6 +246,12 @@ type WebFixture
         Program.configureApp app
         app.StartAsync().GetAwaiter().GetResult() |> ignore
         app
+
+    /// Stops the app, which delivers messages while it runs. Later calls do nothing.
+    let stopped =
+        lazy
+            (application.StopAsync().GetAwaiter().GetResult()
+             application.DisposeAsync().AsTask().GetAwaiter().GetResult())
 
     let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler(), startingCookies)
 
@@ -320,12 +324,13 @@ type WebFixture
         let dataFolder =
             IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s" (Guid.NewGuid().ToString "N"))
 
-        WebFixture(session, tracker, dataFolder, [], CookieContainer())
+        new WebFixture(session, tracker, dataFolder, [], CookieContainer())
 
-    /// The app started again over the same database and data folder, visited by the same browser. It keeps its
-    /// settings except the changed ones.
+    /// The app stopped and started again over the same database and data folder, visited by the same browser.
+    /// It keeps its settings except the changed ones.
     member _.Restarted(newlyChangedSettings: (string * string) list) =
-        WebFixture(SignedOut, tracker, dataFolder, changedSettings @ newlyChangedSettings, cookieHandler.Cookies)
+        stopped.Force()
+        new WebFixture(SignedOut, tracker, dataFolder, changedSettings @ newlyChangedSettings, cookieHandler.Cookies)
 
     /// The folder that holds the files the app keeps beside its database.
     member _.DataFolder = dataFolder
@@ -463,13 +468,16 @@ type WebFixture
     /// The antiforgery token the given page carries, or a failure when it has none.
     member _.TokenOf(html: string) = tokenOf html
 
+    interface IDisposable with
+        member _.Dispose() = stopped.Force()
+
 /// Steps for the web features. TickSpec builds this once per scenario, so each scenario gets a
 /// fresh application. It runs on the shared database unless the scenario starts by asking for its own.
 type TestHostSteps(scenario: ScenarioDatabase) =
     let names = AccountNames()
 
     /// The app, started by the first step that needs it, so an earlier step can choose the database.
-    let web = lazy (WebFixture(SignedIn, scenario.Tracker))
+    let web = lazy (scenario.StoppingAtEnd(new WebFixture(SignedIn, scenario.Tracker)))
 
     /// The app, for a step that would change the results of other tests on the shared database.
     let isolatedWeb () =
@@ -581,26 +589,108 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member this.WhenICreateACurrentAccountIn(currency: string, name: string) =
         this.CreateAccountAt("/current", name, currency)
 
-    [<Given("a subscriber of created savings accounts fails")>]
-    member _.GivenASubscriberOfSavingsAccountsFails() =
-        isolatedWeb().Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+    /// Adds a subscriber that fails after the ones the app has. Messages sent earlier are delivered first,
+    /// so that only later ones fail.
+    member private _.AddFailingSubscriber<'message>() =
+        MessageQueue.waitUntilHandled (isolatedWeb().Connection)
+        web.Value.Bus.subscribe<'message, string> (fun _ _ -> Error "The subscriber failed.")
 
-    [<Given("a subscriber of created savings accounts throws")>]
-    member _.GivenASubscriberOfSavingsAccountsThrows() =
-        isolatedWeb().Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+    [<Given("a subscriber of (.+) fails")>]
+    member this.GivenASubscriberFails(messages: string) =
+        match messages with
+        | "created savings accounts" -> this.AddFailingSubscriber<SavingsAccountCreated>()
+        | "created current accounts" -> this.AddFailingSubscriber<CurrentAccountCreated>()
+        | "written transactions" -> this.AddFailingSubscriber<TransactionsWritten>()
+        | "cash updates" -> this.AddFailingSubscriber<CashUpdate>()
+        | "price updates" -> this.AddFailingSubscriber<SavingsTracker.Securities.PriceUpdated>()
+        | "security categories" -> this.AddFailingSubscriber<SavingsTracker.Securities.SecurityCategorised>()
+        | "refreshed exchange rates" -> this.AddFailingSubscriber<SavingsTracker.Rates.ExchangeRatesRefreshed>()
+        | other -> failwithf "Unknown messages %s" other
 
-    [<Given("a subscriber of created current accounts fails")>]
-    member _.GivenASubscriberOfCurrentAccountsFails() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+    [<Then("only the (\\w+) message is set aside")>]
+    member _.ThenTheMessageIsSetAside(messageType: string) =
+        let connection = isolatedWeb().Connection
+        MessageQueue.waitUntilHandled connection
+        Assert.Equal<string list>([ messageType ], MessageQueue.typesSetAside connection)
+        Assert.Contains("The subscriber failed.", Assert.Single(MessageQueue.errors connection))
 
-    [<Given("a subscriber of created current accounts throws")>]
-    member _.GivenASubscriberOfCurrentAccountsThrows() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+    [<Given("no (\\w+) message can be stored")>]
+    member _.GivenNoMessageCanBeStored(messageType: string) =
+        StorageFault.refuseMessages (isolatedWeb().Connection) messageType
+
+    [<Given("the database cannot write (.+)")>]
+    member _.GivenTheDatabaseCannotWrite(records: string) =
+        let statement =
+            match records with
+            | "current accounts" -> "insert on ca_cash"
+            | "cash" -> "update on ca_cash"
+            | "savings accounts"
+            | "transactions" -> "insert on tx_transaction"
+            | "prices" -> "insert on se_price"
+            | "categories" -> "update on se_security"
+            | "exchange rates" -> "insert on er_snapshot"
+            | other -> failwithf "Unknown records %s" other
+
+        StorageFault.breakWrites (isolatedWeb().Connection) statement
+
+    [<Given("the database cannot commit")>]
+    member _.GivenTheDatabaseCannotCommit() = StorageFault.breakCommits (isolatedWeb().Connection)
+
+    [<When("the database works again")>]
+    member _.WhenTheDatabaseWorksAgain() = StorageFault.repair (isolatedWeb().Connection)
+
+    /// Commits a deposit together with the loss of the message table, so that the delivery stops with an
+    /// error before it can deliver the deposit. The table is restored once that error is logged.
+    [<When("the delivery of messages breaks down after a deposit of ([\\d.]+) and is repaired")>]
+    member _.WhenTheDeliveryBreaksDown(amount: string) =
+        let connection = isolatedWeb().Connection
+        let work = connection.beginTransaction ()
+
+        match Transactions.apply web.Value.Bus.send work.Database accountId [ Deposit(DateOnly(2025, 9, 1), money amount) ] with
+        | Ok _ -> work.Database.execute ("alter table mq_message rename to mq_lost", []) |> ignore
+        | Error error -> failwithf "The deposit could not be applied: %A" error
+
+        work.commit ()
+
+        Waiting.until "the failed delivery is logged" (fun () ->
+            web.Value.Logged
+            |> List.exists (fun entry -> entry.Level = LogLevel.Error && entry.Message.Contains "The delivery of messages stopped."))
+
+        let repair = connection.beginTransaction ()
+        repair.Database.execute ("alter table mq_lost rename to mq_message", []) |> ignore
+        repair.commit ()
+        // The delivery starts again after a second, which is longer than a step usually waits.
+        MessageQueue.waitUntilHandled connection
+
+    /// The overview kept no versions once, and still has none for accounts not changed since.
+    [<Given("the overview holds no version of \"([^\"]+)\"")>]
+    member _.GivenTheOverviewHoldsNoVersion(name: string) =
+        let account = names.AccountOf name
+        OverviewReading.waitFor web.Value.ReadDatabase account
+        let work = web.Value.Connection.beginTransaction ()
+        work.Database.execute ("delete from ov_version where account_id = @id", [ "@id", AccountId.value account :> obj ]) |> ignore
+        work.commit ()
 
     /// Reads without waiting: a refused creation commits nothing, so there is no version to wait for.
-    [<Then("the accounts list has no account named \"([^\"]+)\"")>]
-    member _.ThenTheAccountsListHasNoAccount(name: string) =
-        Assert.Equal(None, Overview.read web.Value.ReadDatabase (names.AccountOf name))
+    [<Then("the account \"([^\"]+)\" is not stored")>]
+    member _.ThenTheAccountIsNotStored(name: string) =
+        Assert.Equal(None, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
+
+    [<Then("the account \"([^\"]+)\" is stored")>]
+    member _.ThenTheAccountIsStored(name: string) =
+        Assert.Equal(Some 1, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
+
+    /// The cash as the current accounts store it, which the overview may not have followed.
+    [<Then("the stored cash of \"([^\"]+)\" is ([\\d.]+)")>]
+    member _.ThenTheStoredCashIs(name: string, amount: string) =
+        let stored =
+            web.Value.ReadDatabase.querySingle (
+                "select amount from ca_cash where account_id = @id",
+                [ "@id", AccountId.value (names.AccountOf name) :> obj ]
+            )
+            |> Option.map (fun row -> decimal (unbox<int64> row.["amount"]) / 100m)
+
+        Assert.Equal(Some(Decimal.Parse(amount, CultureInfo.InvariantCulture)), stored)
 
     [<Given("a current account named \"([^\"]+)\"")>]
     member this.GivenACurrentAccountNamed(name: string) =
@@ -645,14 +735,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member this.WhenISetTheCashWithTheVersion(name: string, amount: string, version: string) =
         this.PostCash(name, amount, [ "version", version ])
 
-    [<Given("a subscriber of cash updates fails")>]
-    member _.GivenASubscriberOfCashUpdatesFails() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> Error "The subscriber failed.")
-
-    [<Given("a subscriber of cash updates throws")>]
-    member _.GivenASubscriberOfCashUpdatesThrows() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> failwith "The subscriber threw.")
-
     [<Given("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
     member this.GivenISetTheCashOf(name: string, amount: string) = this.WhenISetTheCashOf(name, amount)
 
@@ -689,21 +771,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let status, html = (web.Value.PostForm(sprintf "/accounts/%s/import" slug, [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
-
-    [<Given("a subscriber of written transactions throws once")>]
-    member _.GivenASubscriberOfWrittenTransactionsThrowsOnce() =
-        let thrown = ref false
-
-        isolatedWeb().Bus.subscribe<TransactionsWritten, string> (fun _ _ ->
-            if thrown.Value then
-                Ok()
-            else
-                thrown.Value <- true
-                failwith "The subscriber threw.")
-
-    [<Given("a subscriber of written transactions fails")>]
-    member _.GivenASubscriberOfWrittenTransactionsFails() =
-        isolatedWeb().Bus.subscribe<TransactionsWritten, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<When("I add a transaction to the uncreated account \"([^\"]+)\"")>]
     member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
@@ -851,7 +918,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<Then("the page is titled \"([^\"]+)\"")>]
     member _.ThenThePageIsTitled(pageTitle: string) =
-        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.Value.LastPage)
+        Assert.Contains(sprintf "<title>%s</title>" (names.InText pageTitle), web.Value.LastPage)
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
@@ -1089,27 +1156,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<Given("the rate feed quotes (\\w+) at (\\S+)")>]
     member _.GivenTheRateFeedQuotes(currency: string, rate: string) = web.Value.StubRate(currency, rate)
 
-    [<Given("a subscriber of refreshed exchange rates fails")>]
-    member _.GivenASubscriberOfRatesFails() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ -> Error "The subscriber failed.")
-
-    [<Given("a subscriber of refreshed exchange rates throws once")>]
-    member _.GivenASubscriberOfRatesThrowsOnce() =
-        let thrown = ref false
-
-        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ ->
-            if thrown.Value then
-                Ok()
-            else
-                thrown.Value <- true
-                failwith "The subscriber threw.")
-
-    [<Given("a subscriber of refreshed exchange rates ends the unit of work early")>]
-    member _.GivenASubscriberOfRatesEndsTheUnitOfWorkEarly() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun database _ ->
-            database.execute ("ROLLBACK", []) |> ignore
-            Ok())
-
     [<Given("the security (\\S+) cannot be found")>]
     member _.GivenTheSecurityCannotBeFound(isin: string) = web.Value.Securities.CannotFind isin
 
@@ -1132,6 +1178,11 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.ThenTheWebAccountHasNoTransactions(name: string) =
         let _, transactions = Transactions.read web.Value.ReadDatabase (names.AccountOf name)
         Assert.Empty transactions
+
+    [<Then("the web account \"([^\"]+)\" has (\\d+) stored transactions?")>]
+    member _.ThenTheWebAccountHasStoredTransactions(name: string, count: int) =
+        let _, transactions = Transactions.read web.Value.ReadDatabase (names.AccountOf name)
+        Assert.Equal(count, transactions.Length)
 
     [<Then("the form keeps the (\\w+) \"([^\"]*)\"")>]
     member _.ThenTheFormKeeps(field: string, value: string) =
@@ -1174,17 +1225,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<Given("the clock fails")>]
     member _.GivenTheClockFails() = isolatedWeb().BreakClock()
 
-    [<Given("a subscriber of price updates throws once")>]
-    member _.GivenASubscriberOfPriceUpdatesThrowsOnce() =
-        let thrown = ref false
-
-        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ ->
-            if thrown.Value then
-                Ok()
-            else
-                thrown.Value <- true
-                failwith "The subscriber threw.")
-
     [<When("I refresh the prices")>]
     member _.WhenIRefreshThePrices() =
         let _, page = (isolatedWeb().Get "/").Result
@@ -1216,10 +1256,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = isolatedWeb().Securities.QuotesIn(isin, currency)
-
-    [<Given("a subscriber of price updates fails")>]
-    member _.GivenASubscriberOfPricesFails() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("the web quote service has no price for (\\S+)")>]
     member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = isolatedWeb().Securities.WithoutQuote isin
@@ -1298,24 +1334,10 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             work.rollback ()
             failwithf "The security could not be categorised: %A" error
 
-    [<Given("a subscriber of security categories fails")>]
-    member _.GivenASubscriberOfSecurityCategoriesFails() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ -> Error "The subscriber failed.")
-
-    [<Given("a subscriber of security categories throws")>]
-    member _.GivenASubscriberOfSecurityCategoriesThrows() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ ->
-            failwith "The subscriber threw.")
-
-    /// Ends the unit of work the handler holds, as a failing disk would, so its own commit throws.
-    [<Given("a subscriber of security categories ends the unit of work early")>]
-    member _.GivenASubscriberEndsTheUnitOfWorkEarly() =
-        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun database _ ->
-            database.execute ("ROLLBACK", []) |> ignore
-            Ok())
-
     [<Then("the application logged the error \"([^\"]+)\"")>]
     member _.ThenTheApplicationLoggedTheError(text: string) =
+        let text = names.InText text
+
         let found =
             web.Value.Logged
             |> List.exists (fun entry ->

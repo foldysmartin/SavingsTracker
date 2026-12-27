@@ -12,7 +12,7 @@ open SavingsTracker.Messaging
 type AppDatabase(connection: Connection, bus: MessageBus) =
     /// The handle units of work begin from.
     member _.Connection = connection
-    /// The bus that keeps the overview in step with written transactions.
+    /// The bus the modules send their messages through, inside the unit of work that saves the change.
     member _.Bus = bus
 
 /// Where the SQLite file and the files kept beside it live.
@@ -86,7 +86,7 @@ type FailureClass =
     | UnknownTarget
     /// The input is valid but conflicts with what is stored: 409.
     | Conflict
-    /// A save failed, a subscriber failed, or something threw: 500.
+    /// A save failed, its message could not be stored, or something threw: 500.
     | Failed
 
 module FailureClass =

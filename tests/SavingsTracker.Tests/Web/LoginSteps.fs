@@ -38,7 +38,7 @@ type private AppExit =
 /// Steps for the login. The visitor starts signed out, and the login follows the scenario's clock.
 type LoginSteps(scenario: ScenarioDatabase) =
     /// The app, started by the first step that needs it, so an earlier step can choose the database.
-    let mutable host = lazy (WebFixture(SignedOut, scenario.Tracker))
+    let mutable host = lazy (scenario.StoppingAtEnd(new WebFixture(SignedOut, scenario.Tracker)))
 
     let savingsAccount = "/accounts/Nest%20Egg"
     let currentAccount = "/accounts/Wallet"
@@ -106,7 +106,7 @@ type LoginSteps(scenario: ScenarioDatabase) =
         submitSignIn "/login" [ "username", username; "password", password ]
 
     let restart (changedSettings: (string * string) list) =
-        let restarted = host.Value.Restarted changedSettings
+        let restarted = scenario.StoppingAtEnd(host.Value.Restarted changedSettings)
         host <- lazy restarted
 
     let lastUsedStepFile () =
@@ -331,6 +331,8 @@ type LoginSteps(scenario: ScenarioDatabase) =
         else
             host.Value.ForgetCookies()
 
+        // The snapshot covers every table, which delivering a message changes.
+        MessageQueue.waitUntilHandled host.Value.Connection
         storedBefore <- readStored ()
         outsideRequestsBefore <- outsideRequests ()
 

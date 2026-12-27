@@ -94,41 +94,46 @@ Feature: Securities page
     Then the page reports "NOTANISIN is not a valid ISIN."
     And the response status is 400
 
-  Scenario: A failing subscriber shows a failure banner and keeps the old category
+  Scenario: A category a subscriber refuses is saved and its message set aside
     Given the web security US0378331005 is stored
     And the web security US0378331005 is categorised as Bonds
     And a subscriber of security categories fails
     When I save the category Gold for the security US0378331005
-    Then the page reports "The category of US0378331005 could not be saved."
-    And the response status is 500
-    And the web security US0378331005 has the category Bonds
+    Then the response status is 200
+    And the page reports "Saved US0378331005 NAME: Gold"
+    And the web security US0378331005 has the category Gold
+    And only the SecurityCategorised message is set aside
 
-  Scenario: A throwing subscriber shows a failure banner, keeps the old category and leaves the app usable
+  Scenario: A category whose message cannot be stored shows a failure banner and keeps the old category
     Given the web security US0378331005 is stored
     And the web security US0378331005 is categorised as Bonds
-    And a subscriber of security categories throws
+    And no SecurityCategorised message can be stored
     When I save the category Gold for the security US0378331005
     Then the page reports "The category of US0378331005 could not be saved."
     And the response status is 500
+    And the application logged the error "The message SecurityCategorised could not be stored:"
+    And the web security US0378331005 has the category Bonds
+
+  Scenario: A category the database cannot write shows a failure banner and leaves the app usable
+    Given the web security US0378331005 is stored
+    And the web security US0378331005 is categorised as Bonds
+    And the database cannot write categories
+    When I save the category Gold for the security US0378331005
+    Then the page reports "The category of US0378331005 could not be saved."
+    And the response status is 500
+    And the application logged the error "broken_disk"
     And the web security US0378331005 has the category Bonds
     When I open the securities page
     Then the category form of US0378331005 has Bonds selected
 
-  Scenario: A throwing subscriber is logged with its exception
-    Given the web security US0378331005 is stored
-    And a subscriber of security categories throws
-    When I save the category Gold for the security US0378331005
-    Then the response status is 500
-    And the application logged the error "The subscriber threw."
-
   Scenario: A save that cannot be committed shows a failure banner and leaves the app usable
     Given the web security US0378331005 is stored
     And the web security US0378331005 is categorised as Bonds
-    And a subscriber of security categories ends the unit of work early
+    And the database cannot commit
     When I save the category Gold for the security US0378331005
     Then the page reports "The category of US0378331005 could not be saved."
     And the response status is 500
-    And the application logged the error "This SqliteTransaction has completed"
+    And the application logged the error "FOREIGN KEY constraint failed"
     And the web security US0378331005 has the category Bonds
     When I open the securities page
     Then the category form of US0378331005 has Bonds selected
