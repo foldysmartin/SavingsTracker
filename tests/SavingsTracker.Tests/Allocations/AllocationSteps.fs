@@ -155,7 +155,7 @@ type AllocationSteps() =
         let mutable sent: ExchangeRatesRefreshed option = None
         let fetching = snapshots.beginTransaction ()
 
-        let keep (rates: ExchangeRatesRefreshed) =
+        let keep (_: Database) (rates: ExchangeRatesRefreshed) =
             sent <- Some rates
             Ok()
 
@@ -174,7 +174,7 @@ type AllocationSteps() =
         let target = accountOf name
 
         inWork (fun database ->
-            Transactions.apply (fun message -> bus.send database message) database target transactions)
+            Transactions.apply bus.send database target transactions)
         |> succeeded "Writing the transactions"
 
     let day = DateOnly(2025, 9, 1)
@@ -206,7 +206,7 @@ type AllocationSteps() =
         accountCurrencies.[name] <- currencyOf currency
 
         inWork (fun database ->
-            Transactions.create (fun message -> bus.send database message) database (accountOf name) (currencyOf currency))
+            Transactions.create bus.send database (accountOf name) (currencyOf currency))
         |> succeeded "Creating the savings account"
 
     [<Given("an allocation current account \"([^\"]+)\" in (SEK|USD|EUR|GBP)")>]
@@ -215,7 +215,7 @@ type AllocationSteps() =
 
         inWork (fun database ->
             CurrentModule.create
-                (fun message -> bus.send database message)
+                bus.send
                 database
                 (accountOf name)
                 (currencyOf currency))
@@ -260,7 +260,7 @@ type AllocationSteps() =
     [<Given("the allocation security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
     member _.WhenTheSecurityIsCategorised(isin: string, category: string) =
         inWork (fun database ->
-            Securities.categorise (fun message -> bus.send database message) database (isinOf isin) (categoryOf category))
+            Securities.categorise bus.send database (isinOf isin) (categoryOf category))
         |> succeeded "Categorising the security"
 
     [<When("the allocation security (\\S+) is announced at ([\\d.]+) SEK in the category (Cash|Bonds|Stocks|Gold|Cta)")>]
@@ -387,7 +387,7 @@ type AllocationSteps() =
     member _.WhenTheCashIsSet(name: string, amount: string) =
         inWork (fun database ->
             CurrentModule.updateCashAccount
-                (fun message -> bus.send database message)
+                bus.send
                 database
                 (accountOf name)
                 (decimalOf amount))

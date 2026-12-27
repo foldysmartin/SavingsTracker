@@ -5,35 +5,27 @@ open System.Collections.Generic
 open SavingsTracker.Messaging
 open SavingsTracker.Persistence
 
-/// The handlers registered for one message type, already adapted to the bus's own error type.
+/// The handlers registered for one message type, already adapted to report a DatabaseError.
 /// Immutable: appending returns a new list, so a send that has taken a reference dispatches
 /// against a stable snapshot.
-type private HandlerList<'a>(handlers: (Database -> 'a -> Result<unit, HandlerError>) list) =
-    member _.Append(handler: Database -> 'a -> Result<unit, HandlerError>) : HandlerList<'a> =
+type private HandlerList<'a>(handlers: (Database -> 'a -> Result<unit, DatabaseError>) list) =
+    member _.Append(handler: Database -> 'a -> Result<unit, DatabaseError>) : HandlerList<'a> =
         HandlerList<'a>(handlers @ [ handler ])
 
-    member _.Send(database: Database, message: 'a) : Result<unit, SendError> =
+    member _.Send(database: Database, message: 'a) : Result<unit, DatabaseError> =
         let rec deliver remaining =
             match remaining with
             | [] -> Ok()
-            | handler :: rest ->
-                match handler database message with
-                | Ok() -> deliver rest
-                | Error error -> Error(HandlerFailed(typeof<'a>, error))
+            | handler :: rest -> handler database message |> Result.bind (fun () -> deliver rest)
 
         deliver handlers
 
-/// Adapts a handler's own error type to the bus's boxed HandlerError.
 module private Handler =
-    /// Boxes an error for HandlerError. A null error value becomes a NullReferenceException-free
-    /// stand-in, because HandlerError carries a non-null object.
-    let private errorValue (error: 'error) : obj =
-        match box error with
-        | null -> obj ()
-        | boxed -> boxed
-
-    let boxed (handler: Database -> 'a -> Result<unit, 'error>) : Database -> 'a -> Result<unit, HandlerError> =
-        fun database message -> handler database message |> Result.mapError (errorValue >> HandlerError)
+    /// Handlers run inside send, so an error a handler reports becomes the error of the send.
+    let reportingDatabaseError (handler: Database -> 'a -> Result<unit, 'error>) : Database -> 'a -> Result<unit, DatabaseError> =
+        fun database message ->
+            handler database message
+            |> Result.mapError (fun error -> DatabaseError(sprintf "a handler of %s failed: %A" typeof<'a>.Name error))
 
 module InMemoryBus =
     let create () : MessageBus =
@@ -43,7 +35,7 @@ module InMemoryBus =
         { new MessageBus with
             member _.subscribe<'a, 'error>(handler: Database -> 'a -> Result<unit, 'error>) =
                 lock gate (fun () ->
-                    let adapted = Handler.boxed handler
+                    let adapted = Handler.reportingDatabaseError handler
 
                     let updated =
                         match table.TryGetValue typeof<'a> with
@@ -53,7 +45,7 @@ module InMemoryBus =
 
                     table.[typeof<'a>] <- box updated)
 
-            member _.send<'a>(database: Database) (message: 'a) : Result<unit, SendError> =
+            member _.send<'a>(database: Database) (message: 'a) : Result<unit, DatabaseError> =
                 // Take the current list under the lock; dispatch outside it, against the snapshot.
                 let snapshot =
                     lock gate (fun () ->

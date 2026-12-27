@@ -16,7 +16,7 @@ tx -> InMemoryBus : Announce the new account (SavingsAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
   The account list is shown with a banner and a status: invalid name or currency (400) ·
-  AlreadyExists (409) · BusFailed or a subscriber that threw, rolled back (500).
+  AlreadyExists (409) · MessageNotStored or a subscriber that threw, rolled back (500).
 end note
 
 == Write a manual transaction ==

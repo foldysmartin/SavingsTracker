@@ -113,8 +113,8 @@ module UnitOfWorkTests =
         let accountId = AccountId.parse "Cash" |> Result.defaultWith (fun reason -> failwith reason)
         let work = file.Connection.beginTransaction ()
 
-        Current.create (fun _ -> Ok()) work.Database accountId SEK |> Result.isOk |> Assert.True
-        Current.updateCashAccount (fun _ -> Ok()) work.Database accountId 750.75m |> Result.isOk |> Assert.True
+        Current.create (fun _ _ -> Ok()) work.Database accountId SEK |> Result.isOk |> Assert.True
+        Current.updateCashAccount (fun _ _ -> Ok()) work.Database accountId 750.75m |> Result.isOk |> Assert.True
         work.commit ()
 
         let stored = Connection.readDatabase file.Connection

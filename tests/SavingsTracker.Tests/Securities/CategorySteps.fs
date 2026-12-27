@@ -103,11 +103,13 @@ type CategorySteps() =
     member _.GivenASubscriberRefuses() =
         bus.subscribe<SecurityCategorised, string> (fun _ _ -> Error "refused")
 
-    [<When("the category security (\\S+) is resolved and the bus fails")>]
-    member _.WhenTheSecurityIsResolvedAndTheBusFails(isin: string) =
+    [<When("the category security (\\S+) fails to resolve because its category cannot be sent")>]
+    member _.WhenTheSecurityFailsToResolve(isin: string) =
         match Securities.resolve sources bus connection (isinOf isin) with
-        | Error(BusFailed(messageType, _)) -> Assert.Equal(typeof<SecurityCategorised>, messageType)
-        | other -> failwithf "Expected BusFailed but got %A" other
+        | Error(StorageFailed(failed, reason)) ->
+            Assert.Equal(isinOf isin, failed)
+            Assert.Contains("SecurityCategorised", reason)
+        | other -> failwithf "Expected StorageFailed but got %A" other
 
     [<Then("the category security (\\S+) is not stored")>]
     member _.ThenTheSecurityIsNotStored(isin: string) =
@@ -132,7 +134,7 @@ type CategorySteps() =
         let work = connection.beginTransaction ()
 
         let outcome =
-            Securities.categorise (fun message -> bus.send work.Database message) work.Database (isinOf isin) chosen
+            Securities.categorise bus.send work.Database (isinOf isin) chosen
 
         match outcome with
         | Ok() -> work.commit ()
@@ -147,11 +149,11 @@ type CategorySteps() =
     member _.ThenTheChangeFailsUnknown(isin: string) =
         Assert.Equal(Some(Error(UnknownSecurity(isinOf isin))), change)
 
-    [<Then("the category change fails on the bus")>]
-    member _.ThenTheChangeFailsOnTheBus() =
+    [<Then("the category change fails because its message is not stored")>]
+    member _.ThenTheChangeFailsUnsent() =
         match change with
-        | Some(Error(CategoryError.BusFailed(messageType, _))) -> Assert.Equal(typeof<SecurityCategorised>, messageType)
-        | other -> failwithf "Expected BusFailed but got %A" other
+        | Some(Error(CategoryError.MessageNotStored _)) -> ()
+        | other -> failwithf "Expected MessageNotStored but got %A" other
 
     [<Then("the category list is (\".+)")>]
     member _.ThenTheListIs(listed: string) =
