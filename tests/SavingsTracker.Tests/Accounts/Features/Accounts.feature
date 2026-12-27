@@ -2,6 +2,8 @@ Feature: Accounts list
   The home page lists every account that has activity.
 
   Scenario: No account has activity
+    # Own database: the shared one holds the accounts of other tests.
+    Given a database of its own
     When I open the accounts list
     Then the page reports "No accounts yet."
     And the page reports "Create one to get started."
@@ -11,12 +13,13 @@ Feature: Accounts list
     And the web account has a deposit of 1000.00 on 2025-09-01
     And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 100.00
     When I open the accounts list
-    Then the page reports "Northwind Trading"
-    And the page reports "900.00 SEK"
+    Then the row "Northwind Trading" shows "900.00 SEK" under "Cash"
     And the row for "Northwind Trading" shows 1 securities
 
   Scenario: A savings account is listed with its total value
-    Given the web rates have been refreshed
+    # Own database: exchange rates revalue the accounts of every test.
+    Given a database of its own
+    And the web rates have been refreshed
     And the security US0378331005 is quoted in USD
     And a web account named "Total Holder"
     And the web account has a deposit of 1000.00 on 2025-09-01

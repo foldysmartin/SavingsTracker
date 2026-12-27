@@ -2,6 +2,11 @@ Feature: Price refresh
   The accounts list refreshes the prices of the held securities on demand. A security is fetched at
   most once a day.
 
+  # Own database: a price refresh fetches and changes the prices of every test's securities,
+  # and some scenarios move the clock.
+  Background:
+    Given a database of its own
+
   Scenario: The accounts list offers a price refresh
     When I open the accounts list
     Then the page reports "Refresh prices"

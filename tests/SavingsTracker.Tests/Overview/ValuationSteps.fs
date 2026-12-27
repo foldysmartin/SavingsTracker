@@ -141,7 +141,9 @@ type ValuationSteps() =
         let work = connection.beginTransaction ()
 
         match Transactions.create bus.send work.Database target currency with
-        | Ok() -> work.commit ()
+        | Ok() ->
+            work.commit ()
+            OverviewReading.waitFor query target
         | Error error ->
             work.rollback ()
             failwithf "The account could not be created: %A" error
@@ -223,10 +225,10 @@ type ValuationSteps() =
 
     [<Then("the account value of (\\S+) is the stored SEK rates' conversion of its local value")>]
     member _.ThenTheAccountValueIsTheConversion(isin: string) =
-        let value = (positionOf accountId isin).CurrentValue
-
-        let converted = (Rates.exchangeRates query SEK).Convert value.InSecurityCurrency
-        Assert.Equal(value.InAccountCurrency, converted)
+        Waiting.eventually (fun () ->
+            let value = (positionOf accountId isin).CurrentValue
+            let converted = (Rates.exchangeRates query SEK).Convert value.InSecurityCurrency
+            Assert.Equal(value.InAccountCurrency, converted))
 
     [<Given("a second valuation account in (SEK|USD|EUR|GBP)")>]
     member _.GivenASecondValuationAccount(currency: string) =
@@ -268,13 +270,15 @@ type ValuationSteps() =
 
     [<Then("the second account's position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP)")>]
     member _.ThenTheSecondPositionIsWorth(isin: string, amount: string, currency: string) =
-        assertMoney amount currency (positionOf secondAccountId isin).CurrentValue.InAccountCurrency
+        Waiting.eventually (fun () ->
+            assertMoney amount currency (positionOf secondAccountId isin).CurrentValue.InAccountCurrency)
 
     [<Then("the valuation account holds (\\d+) position")>]
     member _.ThenTheAccountHoldsPositions(count: int) =
-        match Overview.read query accountId with
-        | Some(Account.Savings savings) -> Assert.Equal(count, savings.Securities.Length)
-        | other -> failwithf "Expected a savings account but the overview reports %A" other
+        Waiting.eventually (fun () ->
+            match Overview.read query accountId with
+            | Some(Account.Savings savings) -> Assert.Equal(count, savings.Securities.Length)
+            | other -> failwithf "Expected a savings account but the overview reports %A" other)
 
     [<When("the valuation account buys (\\d+) of (\\S+)")>]
     member _.WhenTheAccountBuys(quantity: int, isin: string) = trade "Köp" quantity isin
@@ -311,11 +315,12 @@ type ValuationSteps() =
 
     [<Then("the valuation account is stored with the kind \"([^\"]+)\"")>]
     member _.ThenTheAccountIsStoredWithTheKind(kind: string) =
-        let stored =
-            query.query ("select kind from ov_cash where account_id = @id", [ "@id", AccountId.value accountId :> obj ])
-            |> List.map (fun row -> string row.["kind"])
+        Waiting.eventually (fun () ->
+            let stored =
+                query.query ("select kind from ov_cash where account_id = @id", [ "@id", AccountId.value accountId :> obj ])
+                |> List.map (fun row -> string row.["kind"])
 
-        Assert.Equal<string list>([ kind ], stored)
+            Assert.Equal<string list>([ kind ], stored))
 
     /// The overview schema had this column until nothing read it any more.
     [<Given("a valuation database whose positions have a price date column")>]
@@ -330,10 +335,11 @@ type ValuationSteps() =
 
     [<Then("the position (\\S+) is named \"([^\"]+)\"")>]
     member _.ThenThePositionIsNamed(isin: string, name: string) =
-        Assert.Equal(name, (positionOf accountId isin).Name)
+        Waiting.eventually (fun () -> Assert.Equal(name, (positionOf accountId isin).Name))
 
     [<Then("the position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP) locally and ([\\d.]+) (SEK|USD|EUR|GBP) to the account")>]
     member _.ThenThePositionIsWorth(isin: string, local: string, localCurrency: string, held: string, heldCurrency: string) =
-        let value = (positionOf accountId isin).CurrentValue
-        assertMoney local localCurrency value.InSecurityCurrency
-        assertMoney held heldCurrency value.InAccountCurrency
+        Waiting.eventually (fun () ->
+            let value = (positionOf accountId isin).CurrentValue
+            assertMoney local localCurrency value.InSecurityCurrency
+            assertMoney held heldCurrency value.InAccountCurrency)

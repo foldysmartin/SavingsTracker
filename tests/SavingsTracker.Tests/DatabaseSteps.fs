@@ -1,84 +1,119 @@
 namespace SavingsTracker.Tests
 
 open System
-open System.IO
+open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Savings
 module SecuritiesModule = SavingsTracker.Securities.Securities
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Web
+open SavingsTracker.Tests.Property
 
-/// The database and bus every scenario shares. One temporary file per test process; the schema is
-/// committed once at startup and the bus is subscribed once. Scenarios isolate themselves by
-/// using an account id of their own rather than a database of their own.
-module private Shared =
-    let path =
-        Path.Combine(Path.GetTempPath(), sprintf "savingstracker-shared-%s.db" (Guid.NewGuid().ToString("N")))
-
-    let connection = Persistence.openConnection (ConnectionString path)
+/// A database file with the tables of every module, and the bus that keeps the overview and the
+/// allocations in step with them. The file is deleted when disposed.
+type TrackerDatabase() =
+    let file = new TemporaryDatabase([])
     let bus = InMemoryBus.create ()
+    let resolving = obj ()
+
+    do
+        Subscriptions.register bus
+        DatabaseSetup.applySchemas file.Connection
+
+    member _.Connection = file.Connection
+
+    member _.Bus = bus
+
+    /// Runs an action that resolves securities, such as an import. Two resolving one new ISIN at once
+    /// would have the second fail to store it, so one resolves at a time.
+    member _.WhileResolving(action: unit -> 'a) : 'a = lock resolving action
+
+    interface IDisposable with
+        member _.Dispose() = (file :> IDisposable).Dispose()
+
+/// What every scenario shares. There is one temporary database per test process, deleted when it exits.
+/// Scenarios isolate themselves by using accounts of their own rather than a database of their own.
+module Shared =
+    let database = new TrackerDatabase()
 
     let private securities = SecuritiesStub()
 
     let sources = SecurityServices.sourcesAt securities.Url
 
-    /// Scenarios share securities, and two resolving one new ISIN at once would have the second
-    /// fail to store it, so one scenario resolves at a time.
-    let resolving = obj ()
+    do AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> (database :> IDisposable).Dispose())
 
-    let deleteFiles () =
-        for suffix in [ ""; "-wal"; "-shm" ] do
-            let candidate = path + suffix
-            if File.Exists candidate then File.Delete candidate
+/// The database one scenario runs on: the shared one, unless its first step asks for its own. TickSpec
+/// gives every step class of a scenario the same instance.
+type ScenarioDatabase() =
+    let mutable own: TrackerDatabase option = None
+    let mutable isInUse = false
 
-    do
-        Subscriptions.register bus
-        DatabaseSetup.applySchemas connection
-        AppDomain.CurrentDomain.ProcessExit.Add(fun _ -> deleteFiles ())
+    /// The scenario's database. From the first use on, the scenario can no longer choose another.
+    member _.Tracker: TrackerDatabase =
+        isInUse <- true
+        own |> Option.defaultValue Shared.database
 
-/// One scenario's handle on the shared database. TickSpec instantiates a step class per scenario;
-/// each gets this view, which owns the unit of work the scenario is driving.
-type DatabaseFixture() =
+    member _.ChooseOwn() =
+        if isInUse then
+            failwith "The scenario already uses the shared database. Ask for its own in the first step."
+
+        own <- Some(new TrackerDatabase())
+
+    /// Fails on the shared database. Steps that could change the result of another test call this first.
+    member _.RequireOwn() =
+        if own.IsNone then
+            failwith "This step could change the result of another test. Start the scenario with 'Given a database of its own'."
+
+type DatabaseSteps(scenario: ScenarioDatabase) =
+    /// The scenario or its feature says why in a comment.
+    [<Given("a database of its own")>]
+    member _.GivenADatabaseOfItsOwn() = scenario.ChooseOwn()
+
+/// One scenario's handle on a database, which is the shared one by default. TickSpec instantiates a step
+/// class per scenario; each gets this view, which owns the unit of work the scenario is driving.
+type DatabaseFixture(chosen: Lazy<TrackerDatabase>) =
     let mutable current: UnitOfWork option = None
 
-    member _.Connection = Shared.connection
+    new() = DatabaseFixture(lazy Shared.database)
 
-    member _.Bus = Shared.bus
+    member _.Connection = chosen.Value.Connection
+
+    member _.Bus = chosen.Value.Bus
 
     /// Creates the account through the module that owns it, in its own committed unit of work.
     member this.CreateAccount(accountId: AccountId, currency: Currency) =
-        let work = Shared.connection.beginTransaction ()
-        match Transactions.create Shared.bus.send work.Database accountId currency with
+        let work = chosen.Value.Connection.beginTransaction ()
+        match Transactions.create chosen.Value.Bus.send work.Database accountId currency with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The account could not be created: %A" error
 
     /// Runs an action that resolves securities itself, such as an import.
-    member _.WhileResolving(action: unit -> 'a) : 'a = lock Shared.resolving action
+    member _.WhileResolving(action: unit -> 'a) : 'a = chosen.Value.WhileResolving action
 
     /// Stores the securities, which a transaction naming one depends on.
     member _.Resolve(isins: Isin list) =
-        lock Shared.resolving (fun () ->
+        chosen.Value.WhileResolving(fun () ->
             for isin in isins do
-                match SecuritiesModule.resolve Shared.sources Shared.bus Shared.connection isin with
+                match SecuritiesModule.resolve Shared.sources chosen.Value.Bus chosen.Value.Connection isin with
                 | Ok _ -> ()
                 | Error error -> failwithf "The security could not be resolved: %A" error)
 
     /// The read surface every scenario reads the overview through.
-    member _.ReadDatabase: Query = Connection.readDatabase Shared.connection
+    member _.ReadDatabase: Query = Connection.readDatabase chosen.Value.Connection
 
     /// Reads the account's stored transactions through a unit that is rolled back afterwards, so
     /// the read leaves nothing open and sees the committed state.
     member _.ReadTransactions(accountId: AccountId) : int * Transaction list =
-        let work = Shared.connection.beginTransaction ()
+        let work = chosen.Value.Connection.beginTransaction ()
         try Transactions.read work.Database accountId
         finally work.rollback ()
 
     /// Begins a unit of work and keeps it for Commit or Rollback.
     member _.BeginWork() =
-        let opened = Shared.connection.beginTransaction ()
+        let opened = chosen.Value.Connection.beginTransaction ()
         current <- Some opened
         opened
 

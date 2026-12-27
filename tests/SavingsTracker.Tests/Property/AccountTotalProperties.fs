@@ -16,7 +16,7 @@ open SavingsTracker.Tests
 /// Properties of the totals the account overview and the allocation derive from transactions.
 [<Properties(Arbitrary = [| typeof<HistoryGenerators> |])>]
 module AccountTotalProperties =
-    let private fixture = DatabaseFixture()
+    let private shared = DatabaseFixture()
 
     let private required (outcome: Result<'a, 'e>) : 'a =
         outcome |> Result.defaultWith (fun error -> failwithf "%A" error)
@@ -39,30 +39,24 @@ module AccountTotalProperties =
 
         outcome
 
-    let private applyIn (database: Database) (accountId: AccountId) (transactions: Transaction list) =
-        Transactions.apply fixture.Bus.send database accountId transactions
+    let private apply (fixture: DatabaseFixture) (accountId: AccountId) (transactions: Transaction list) =
+        inWork fixture.Connection (fun database ->
+            Transactions.apply fixture.Bus.send database accountId transactions)
 
-    let private apply (connection: Connection) (accountId: AccountId) (transactions: Transaction list) =
-        inWork connection (fun database -> applyIn database accountId transactions)
-
-    let private newAccount (connection: Connection) : AccountId =
+    let private newAccount (fixture: DatabaseFixture) : AccountId =
         let accountId = Valid.accountId (Guid.NewGuid().ToString "N")
-
-        inWork connection (fun database ->
-            Transactions.create fixture.Bus.send database accountId SEK)
-        |> required
-
+        fixture.CreateAccount(accountId, SEK)
         accountId
 
     let private newSharedAccount () =
-        fixture.Resolve History.tradedIsins
-        newAccount fixture.Connection
+        shared.Resolve History.tradedIsins
+        newAccount shared
 
-    /// The account's totals as the overview reports them.
-    let private totalsOf (database: Query) (accountId: AccountId) : SavingsAccount =
-        match Overview.read database accountId with
-        | Some(Account.Savings savings) -> savings
-        | other -> failwithf "Expected a savings account but the overview reports %A" other
+    /// The account's totals as the overview reports them once it has followed every save.
+    let private totalsOf (fixture: DatabaseFixture) (accountId: AccountId) : SavingsAccount =
+        match OverviewReading.caughtUp fixture.ReadDatabase accountId with
+        | Account.Savings savings -> savings
+        | Account.Current _ -> failwith "Expected a savings account but the overview reports a current one."
 
     [<Property(MaxTest = 40)>]
     let ``one batch and two give the same totals`` (ValidHistory transactions) (NonNegativeInt splitAt) =
@@ -72,9 +66,9 @@ module AccountTotalProperties =
             let accountId = newSharedAccount ()
 
             for batch in batches do
-                apply fixture.Connection accountId batch |> required |> ignore
+                apply shared accountId batch |> required |> ignore
 
-            let totals = totalsOf fixture.ReadDatabase accountId
+            let totals = totalsOf shared accountId
             totals.Cash, totals.Securities
 
         Assert.Equal(totalsAfter [ transactions ], totalsAfter [ first; second ])
@@ -85,14 +79,14 @@ module AccountTotalProperties =
 
         // One batch each, so a refused sell leaves the transactions around it in place.
         for transaction in transactions do
-            match apply fixture.Connection accountId [ transaction ] with
+            match apply shared accountId [ transaction ] with
             | Ok _
             | Error(Oversell _) -> ()
             | Error other -> failwithf "Expected the transaction to be written or oversold but got %A" other
 
         let accepted = History.withoutOverselling transactions
 
-        for security in (totalsOf fixture.ReadDatabase accountId).Securities do
+        for security in (totalsOf shared accountId).Securities do
             let owned = Quantity.value security.Owned
             Assert.True(owned >= 0)
             Assert.Equal(History.held security.Isin accepted, owned)
@@ -103,7 +97,7 @@ module AccountTotalProperties =
         (PositiveInt excess)
         =
         let accountId = newSharedAccount ()
-        apply fixture.Connection accountId transactions |> required |> ignore
+        apply shared accountId transactions |> required |> ignore
 
         for isin in History.tradedIsins do
             let held = History.held isin transactions
@@ -118,36 +112,35 @@ module AccountTotalProperties =
                     Valid.quantity (held + excess)
                 )
 
-            // Compared before the rollback, which would hide anything the refused sell wrote.
-            let work = fixture.Connection.beginTransaction ()
+            let stored () = shared.ReadTransactions accountId, totalsOf shared accountId
+            let before = stored ()
 
-            try
-                let stored () = Transactions.read work.Database accountId, totalsOf work.Database accountId
-                let before = stored ()
+            // Committed although it is refused, so that anything the refused sell wrote is found.
+            let work = shared.Connection.beginTransaction ()
 
-                Assert.Equal(
-                    Error(Oversell(isin, Valid.quantity held, excess)),
-                    applyIn work.Database accountId [ oversell ]
-                )
+            let outcome =
+                try
+                    Transactions.apply shared.Bus.send work.Database accountId [ oversell ]
+                finally
+                    work.commit ()
 
-                Assert.Equal(before, stored ())
-            finally
-                work.rollback ()
+            Assert.Equal(Error(Oversell(isin, Valid.quantity held, excess)), outcome)
+            Assert.Equal(before, stored ())
 
     let private listingService = SecuritiesStub()
 
     /// Stores each security with its price and category, as resolving and then categorising it does.
-    let private store (connection: Connection) (Listings listings) =
+    let private store (fixture: DatabaseFixture) (Listings listings) =
         let sources = SecurityServices.sourcesAt listingService.Url
 
         for isin, price, category in listings do
             listingService.Quotes(Isin.value isin, Text.ofPrice price)
-            Securities.resolve sources fixture.Bus connection isin |> required |> ignore
+            Securities.resolve sources fixture.Bus fixture.Connection isin |> required |> ignore
 
             match category with
             | None -> ()
             | Some chosen ->
-                inWork connection (fun database ->
+                inWork fixture.Connection (fun database ->
                     Securities.categorise fixture.Bus.send database isin chosen)
                 |> required
 
@@ -159,20 +152,16 @@ module AccountTotalProperties =
         (ValidHistory first)
         (ValidHistory second)
         =
-        use database =
-            new TemporaryDatabase(
-                [ Transactions.schemaScript; Overview.schemaScript; Securities.schemaScript; Allocations.schemaScript ]
-            )
-
-        store database.Connection listings
-        let query = Connection.readDatabase database.Connection
+        use database = new TrackerDatabase()
+        let fixture = DatabaseFixture(lazy database)
+        store fixture listings
 
         let accounts =
             [ first; second ]
             |> List.map (fun transactions ->
-                let accountId = newAccount database.Connection
-                apply database.Connection accountId transactions |> required |> ignore
-                totalsOf query accountId)
+                let accountId = newAccount fixture
+                apply fixture accountId transactions |> required |> ignore
+                totalsOf fixture accountId)
 
         let cash = accounts |> List.sumBy (fun account -> Money.value account.Cash)
         let (Listings listed) = listings
@@ -190,7 +179,8 @@ module AccountTotalProperties =
                 | Category.Cash -> cash + worthOf (Some category)
                 | _ -> worthOf (Some category))
 
-        let allocation = Allocations.read query
+        // The allocation follows a message together with the overview, which has caught up by now.
+        let allocation = Allocations.read fixture.ReadDatabase
         let valueOf (holding: Holding) = Money.value holding.Value
         let actual = CategoryTable.init (fun category -> CategoryTable.get category allocation.Categories |> valueOf)
 

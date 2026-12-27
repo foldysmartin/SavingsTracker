@@ -57,14 +57,18 @@ Feature: Current accounts
     And the page reports "An account with that name already exists."
 
   Scenario: A failing subscriber is a failed save
-    Given a subscriber of created current accounts fails
+    # Own database: its failing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a subscriber of created current accounts fails
     When I create a current account named "Current Subscriber Fails"
     Then the response status is 500
     And the page reports "The account could not be created."
     And the accounts list has no account named "Current Subscriber Fails"
 
   Scenario: A throwing subscriber is a failed save and the app stays usable
-    Given a subscriber of created current accounts throws
+    # Own database: its throwing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a subscriber of created current accounts throws
     When I create a current account named "Current Subscriber Throws"
     Then the response status is 500
     And the page reports "The account could not be created."
@@ -124,7 +128,9 @@ Feature: Current accounts
     Then the response status is 404
 
   Scenario: A failing subscriber is a failed save and keeps the old cash
-    Given a current account named "Current Cash Fails"
+    # Own database: its failing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a current account named "Current Cash Fails"
     And I set the cash of "Current Cash Fails" to 5.00
     And a subscriber of cash updates fails
     When I set the cash of "Current Cash Fails" to 9.00
@@ -133,7 +139,9 @@ Feature: Current accounts
     And the web account "Current Cash Fails" has cash 5.00
 
   Scenario: A throwing subscriber is a failed save and the app stays usable
-    Given a current account named "Current Cash Throws"
+    # Own database: its throwing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a current account named "Current Cash Throws"
     And I set the cash of "Current Cash Throws" to 5.00
     And a subscriber of cash updates throws
     When I set the cash of "Current Cash Throws" to 9.00
@@ -145,6 +153,8 @@ Feature: Current accounts
     Then the page reports "5.00 SEK"
 
   Scenario: Setting the cash of a foreign currency account works before any rate refresh
+    # Own database: the default rates apply only while no test has refreshed them.
+    Given a database of its own
     When I create a current account in the currency "USD" named "Dollar Default Rates"
     And I set the cash of "Dollar Default Rates" to 10.00
     Then the response status is 200

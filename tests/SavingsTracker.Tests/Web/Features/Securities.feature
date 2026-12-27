@@ -2,6 +2,10 @@ Feature: Securities page
   The securities page lists every stored security with its category and lets the category be
   changed.
 
+  # Own database: the page lists and changes the securities of every test.
+  Background:
+    Given a database of its own
+
   Scenario: The page lists the securities by name with their ISINs
     Given the web security US0378331005 is stored
     And the web security SE0000108656 is stored

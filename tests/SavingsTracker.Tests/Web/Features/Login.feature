@@ -16,7 +16,9 @@ Feature: Login
       | /no-such-page                     |
 
   Scenario Outline: A form posted while signed out changes nothing
-    Given stored accounts and a visitor who is signed out
+    # Own database: it checks everything that is stored, and it moves the clock.
+    Given a database of its own
+    And stored accounts and a visitor who is signed out
     When the visitor submits the <form> form with a valid token
     Then the visitor is asked to sign in to reach "<page>"
     And nothing that is stored has changed
@@ -34,7 +36,9 @@ Feature: Login
       | rates refresh     | /rates               |
 
   Scenario Outline: The same form posted while signed in is stored
-    Given stored accounts and a visitor who is signed in
+    # Own database: it checks everything that is stored, and it moves the clock.
+    Given a database of its own
+    And stored accounts and a visitor who is signed in
     When the visitor submits the <form> form with a valid token
     Then the login host answers 200
     And something that is stored has changed
@@ -225,7 +229,9 @@ Feature: Login
     Then the visitor is redirected to "/"
 
   Scenario: The attempts are counted anew once the clock has moved on
-    Given the visitor has failed to sign in 6 times as "test-saver"
+    # Own database: it moves the clock.
+    Given a database of its own
+    And the visitor has failed to sign in 6 times as "test-saver"
     And 1 days have passed for the login
     When the visitor signs in correctly
     Then the visitor is redirected to "/"
@@ -246,13 +252,17 @@ Feature: Login
     And the log never mentions "correct horse battery"
 
   Scenario: The login ends after 14 days without a visit
-    Given the visitor is signed in
+    # Own database: it moves the clock.
+    Given a database of its own
+    And the visitor is signed in
     And 14 days have passed for the login
     When the visitor opens "/"
     Then the visitor is asked to sign in to reach "/"
 
   Scenario: A visit renews the login
-    Given the visitor is signed in
+    # Own database: it moves the clock.
+    Given a database of its own
+    And the visitor is signed in
     And 13 days have passed for the login
     When the visitor opens "/"
     Then the login host answers 200

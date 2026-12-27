@@ -21,7 +21,6 @@ open WireMock.Server
 open WireMock.RequestBuilders
 open WireMock.ResponseBuilders
 open SavingsTracker.Persistence
-open SavingsTracker.InMemoryBus
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
 open SavingsTracker.Shared
@@ -166,22 +165,21 @@ type StartingSession =
     /// Without a login. The login reads the scenario's clock, as every other part of the app does.
     | SignedOut
 
-/// Builds the web application in process over the given data folder. ``changedSettings`` replace or
-/// add to the fixture's own settings, and ``startingCookies`` are what the visitor's browser holds.
-type WebFixture private (session: StartingSession, dataFolder: string, changedSettings: (string * string) list, startingCookies: CookieContainer) =
-    let databasePath = IO.Path.Combine(dataFolder, "savingstracker.db")
+/// Builds the web application in process over the given database. ``dataFolder`` is where the app keeps the
+/// files it stores beside its database. ``changedSettings`` replace or add to the fixture's own settings,
+/// and ``startingCookies`` are what the visitor's browser holds.
+type WebFixture
+    private
+    (
+        session: StartingSession,
+        tracker: TrackerDatabase,
+        dataFolder: string,
+        changedSettings: (string * string) list,
+        startingCookies: CookieContainer
+    ) =
+    do IO.Directory.CreateDirectory dataFolder |> ignore
 
-    let connection, bus =
-        IO.Directory.CreateDirectory dataFolder |> ignore
-        let opened = Persistence.openConnection (ConnectionString databasePath)
-        let bus = InMemoryBus.create ()
-
-        Subscriptions.register bus
-        DatabaseSetup.applySchemas opened
-
-        opened, bus
-
-    let database = AppDatabase(connection, bus)
+    let database = AppDatabase(tracker.Connection, tracker.Bus)
 
     /// A stub the app fetches the ECB feed from. It answers GET any path with the canned feed, so
     /// no scenario reaches the real network.
@@ -216,7 +214,8 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
 
         settings.["Securities:OpenFigiUrl"] <- securities.Url
         settings.["Securities:YahooUrl"] <- securities.Url
-        settings.["Storage:DatabasePath"] <- databasePath
+        // The database is already open, so this only sets the folder of the files beside it.
+        settings.["Storage:DatabasePath"] <- IO.Path.Combine(dataFolder, "savingstracker.db")
         settings.["Authentication:Username"] <- TestCredentials.username
         settings.["Authentication:PasswordHash"] <- TestCredentials.passwordHash
 
@@ -307,20 +306,28 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
     let mutable lastPage = ""
     let mutable lastStatus = 0
 
-    /// Uses a data folder of its own, so a scenario's writes and its rate limiter state are both
-    /// isolated.
-    new(session: StartingSession) =
+    /// The path of the last page when it was opened, or None when it came back from a form.
+    let mutable openedPath: string option = None
+
+    let openPage (path: string) =
+        let response = client.GetAsync(path).Result
+        lastStatus <- int response.StatusCode
+        lastPage <- response.Content.ReadAsStringAsync().Result
+        openedPath <- Some path
+
+    /// Uses a data folder of its own, so the login's files are not shared with other scenarios.
+    new(session: StartingSession, tracker: TrackerDatabase) =
         let dataFolder =
             IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s" (Guid.NewGuid().ToString "N"))
 
-        WebFixture(session, dataFolder, [], CookieContainer())
+        WebFixture(session, tracker, dataFolder, [], CookieContainer())
 
-    /// The app started again over the same data folder, visited by the same browser. It keeps its
+    /// The app started again over the same database and data folder, visited by the same browser. It keeps its
     /// settings except the changed ones.
     member _.Restarted(newlyChangedSettings: (string * string) list) =
-        WebFixture(SignedOut, dataFolder, changedSettings @ newlyChangedSettings, cookieHandler.Cookies)
+        WebFixture(SignedOut, tracker, dataFolder, changedSettings @ newlyChangedSettings, cookieHandler.Cookies)
 
-    /// The folder that holds the database and the files kept beside it.
+    /// The folder that holds the files the app keeps beside its database.
     member _.DataFolder = dataFolder
 
     /// Signs in through the login form with the configured credentials.
@@ -329,11 +336,12 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
     /// Drops the visitor's cookies, which ends the login in that browser.
     member _.ForgetCookies() = cookieHandler.Forget()
 
-    member _.Database = database
+    member _.Connection = tracker.Connection
 
-    member _.Connection = connection
+    member _.Bus = tracker.Bus
 
-    member _.Bus = bus
+    /// The read surface scenarios read the stored state through.
+    member _.ReadDatabase: Query = Connection.readDatabase tracker.Connection
 
     /// What the application has logged so far.
     member _.Logged = logs.Entries
@@ -379,17 +387,37 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
     member _.Resolve(isin: Isin) =
         let sources = SecurityServices.sourcesAt securities.Url
 
-        match SavingsTracker.Securities.Securities.resolve sources bus connection isin with
+        match tracker.WhileResolving(fun () -> SavingsTracker.Securities.Securities.resolve sources tracker.Bus tracker.Connection isin) with
         | Ok _ -> ()
         | Error error -> failwithf "The security could not be resolved: %A" error
 
+    /// The page the visitor sees. A page set here came back from a form.
     member _.LastPage
         with get () = lastPage
-        and set value = lastPage <- value
+        and set value =
+            lastPage <- value
+            openedPath <- None
 
     member _.LastStatus
         with get () = lastStatus
         and set value = lastStatus <- value
+
+    /// Opens a page as the visitor does, so it becomes the last page.
+    member _.Open(path: string) = openPage path
+
+    /// Checks the last page. The overview and the allocations may follow a save later than the page was
+    /// rendered, so a page the visitor opened is reloaded until the check passes. A form's response is
+    /// checked as it came back.
+    member _.CheckPage(check: string -> unit) =
+        match openedPath with
+        | None -> check lastPage
+        | Some path ->
+            Waiting.eventually (fun () ->
+                try
+                    check lastPage
+                with _ ->
+                    openPage path
+                    reraise ())
 
     /// Fetches a path without following redirects and returns the whole response.
     member _.GetForResponse(path: string) : Task<HttpResponseMessage> = client.GetAsync path
@@ -436,15 +464,26 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
     member _.TokenOf(html: string) = tokenOf html
 
 /// Steps for the web features. TickSpec builds this once per scenario, so each scenario gets a
-/// fresh application.
-type TestHostSteps() =
-    let web = WebFixture SignedIn
+/// fresh application. It runs on the shared database unless the scenario starts by asking for its own.
+type TestHostSteps(scenario: ScenarioDatabase) =
+    let names = AccountNames()
 
-    let mutable accountId =
-        AccountId.parse "Account Steps" |> Result.defaultWith (fun reason -> failwith reason)
+    /// The app, started by the first step that needs it, so an earlier step can choose the database.
+    let web = lazy (WebFixture(SignedIn, scenario.Tracker))
 
-    let accountOf (name: string) =
-        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+    /// The app, for a step that would change the results of other tests on the shared database.
+    let isolatedWeb () =
+        scenario.RequireOwn()
+        web.Value
+
+    let mutable accountId = names.AccountOf "Account Steps"
+
+    /// The path of an account's page, or of a page below it. A blank name gives a path without a name.
+    let accountPath (name: string) = "/accounts/" + Uri.EscapeDataString(names.Stored name)
+
+    let openPage (path: string) =
+        web.Value.Open path
+        Assert.Equal(200, web.Value.LastStatus)
 
     let money (text: string) =
         Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
@@ -463,16 +502,38 @@ type TestHostSteps() =
 
     let mutable accountCreated = false
 
+    /// The text of every part of the HTML the pattern's first group captures.
+    let textsOf (pattern: string) (html: string) : string list =
+        [
+            for matched in Regex.Matches(html, pattern, RegexOptions.Singleline) ->
+                WebUtility.HtmlDecode(Regex.Replace(matched.Groups.[1].Value, "<[^>]+>", ""))
+        ]
+
+    /// The text of each cell in each row of the table.
+    let rowsOf (table: string) : string list list =
+        [ for matched in Regex.Matches(table, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Groups.[1].Value ]
+        |> List.map (textsOf "<td[^>]*>(.*?)</td>")
+
+    /// Posts an export to an account, which stores the securities it names.
+    let importFile (slug: string) (export: string) (token: string) : int * string =
+        scenario.Tracker.WhileResolving(fun () ->
+            (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result)
+
+    /// Compares on the text the browser shows, so HTML-encoded characters still match.
+    let assertPageContains (text: string) =
+        web.Value.CheckPage(fun page -> Assert.Contains(names.InText text, WebUtility.HtmlDecode page))
+
     /// An account page opened earlier in the scenario, which later changes do not reach.
     let mutable pageLeftOpen = ""
 
     let ensureAccount () =
         if not accountCreated then
-            let work = web.Connection.beginTransaction ()
-            match Transactions.create web.Bus.send work.Database accountId SEK with
+            let work = web.Value.Connection.beginTransaction ()
+            match Transactions.create web.Value.Bus.send work.Database accountId SEK with
             | Ok() ->
                 work.commit ()
                 accountCreated <- true
+                OverviewReading.waitFor web.Value.ReadDatabase accountId
             | Error error ->
                 work.rollback ()
                 failwithf "The account could not be created: %A" error
@@ -484,13 +545,15 @@ type TestHostSteps() =
             match transaction with
             | Buy(isin, _, _, _, _, _)
             | Sell(isin, _, _, _, _, _)
-            | Dividend(isin, _, _, _, _, _) -> web.Resolve isin
+            | Dividend(isin, _, _, _, _, _) -> web.Value.Resolve isin
             | _ -> ()
 
-        let work = web.Connection.beginTransaction ()
+        let work = web.Value.Connection.beginTransaction ()
 
-        match Transactions.apply web.Bus.send work.Database accountId transactions with
-        | Ok _ -> work.commit ()
+        match Transactions.apply web.Value.Bus.send work.Database accountId transactions with
+        | Ok _ ->
+            work.commit ()
+            OverviewReading.waitFor web.Value.ReadDatabase accountId
         | Error error ->
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
@@ -500,12 +563,12 @@ type TestHostSteps() =
     member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
 
     member private this.CreateAccountAt(path: string, name: string, currency: string) =
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
-        let fields = [ "__RequestVerificationToken", token; "name", name; "currency", currency ]
-        let status, html = (web.PostForm(path, fields)).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (web.Value.Get "/").Result
+        let token = web.Value.TokenOf page
+        let fields = [ "__RequestVerificationToken", token; "name", names.Stored name; "currency", currency ]
+        let status, html = (web.Value.PostForm(path, fields)).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<When("I create a current account named \"([^\"]+)\"")>]
     member this.WhenICreateACurrentAccount(name: string) = this.CreateAccountAt("/current", name, "SEK")
@@ -520,66 +583,60 @@ type TestHostSteps() =
 
     [<Given("a subscriber of created savings accounts fails")>]
     member _.GivenASubscriberOfSavingsAccountsFails() =
-        web.Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("a subscriber of created savings accounts throws")>]
     member _.GivenASubscriberOfSavingsAccountsThrows() =
-        web.Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+        isolatedWeb().Bus.subscribe<SavingsAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
 
     [<Given("a subscriber of created current accounts fails")>]
     member _.GivenASubscriberOfCurrentAccountsFails() =
-        web.Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("a subscriber of created current accounts throws")>]
     member _.GivenASubscriberOfCurrentAccountsThrows() =
-        web.Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, string> (fun _ _ -> failwith "The subscriber threw.")
 
+    /// Reads without waiting: a refused creation commits nothing, so there is no version to wait for.
     [<Then("the accounts list has no account named \"([^\"]+)\"")>]
     member _.ThenTheAccountsListHasNoAccount(name: string) =
-        let accounts = Overview.list (Connection.readDatabase web.Connection)
-
-        let named =
-            accounts
-            |> List.exists (function
-                | Account.Current current -> current.AccountId = accountOf name
-                | Account.Savings savings -> savings.AccountId = accountOf name)
-
-        Assert.False(named, sprintf "The account %s exists." name)
+        Assert.Equal(None, Overview.read web.Value.ReadDatabase (names.AccountOf name))
 
     [<Given("a current account named \"([^\"]+)\"")>]
     member this.GivenACurrentAccountNamed(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         this.CreateAccountAt("/current", name, "SEK")
 
     /// The account's page as it is now; empty for an account that was never created.
     member private _.AccountPage(name: string) : string =
-        web.Get(sprintf "/accounts/%s" (Uri.EscapeDataString name)).Result |> snd
+        OverviewReading.waitFor web.Value.ReadDatabase (names.AccountOf name)
+        web.Value.Get(accountPath name).Result |> snd
 
     member private _.PostCash(name: string, amount: string, version: (string * string) list) =
-        let _, page = (web.Get "/").Result
-        let fields = [ "__RequestVerificationToken", web.TokenOf page; "amount", amount ] @ version
-        let status, html = (web.PostForm(sprintf "/accounts/%s/cash" (Uri.EscapeDataString name), fields)).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (web.Value.Get "/").Result
+        let fields = [ "__RequestVerificationToken", web.Value.TokenOf page; "amount", amount ] @ version
+        let status, html = (web.Value.PostForm(accountPath name + "/cash", fields)).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
     member this.WhenISetTheCashOf(name: string, amount: string) =
-        this.PostCash(name, amount, web.VersionField(this.AccountPage name))
+        this.PostCash(name, amount, web.Value.VersionField(this.AccountPage name))
 
     [<When("I set the cash of \"([^\"]+)\" to the text \"([^\"]*)\"")>]
     member this.WhenISetTheCashToText(name: string, amount: string) =
-        this.PostCash(name, amount, web.VersionField(this.AccountPage name))
+        this.PostCash(name, amount, web.Value.VersionField(this.AccountPage name))
 
     [<Given("the page of \"([^\"]+)\" is left open")>]
     member this.GivenThePageIsLeftOpen(name: string) = pageLeftOpen <- this.AccountPage name
 
     [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) on the page left open")>]
     member this.WhenISetTheCashOnThePageLeftOpen(name: string, amount: string) =
-        this.PostCash(name, amount, web.VersionField pageLeftOpen)
+        this.PostCash(name, amount, web.Value.VersionField pageLeftOpen)
 
     [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) on the page that came back")>]
     member this.WhenISetTheCashOnThePageThatCameBack(name: string, amount: string) =
-        this.PostCash(name, amount, web.VersionField web.LastPage)
+        this.PostCash(name, amount, web.Value.VersionField web.Value.LastPage)
 
     [<When("I set the cash of \"([^\"]+)\" to ([\\d.]+) without a version")>]
     member this.WhenISetTheCashWithoutAVersion(name: string, amount: string) = this.PostCash(name, amount, [])
@@ -590,54 +647,54 @@ type TestHostSteps() =
 
     [<Given("a subscriber of cash updates fails")>]
     member _.GivenASubscriberOfCashUpdatesFails() =
-        web.Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("a subscriber of cash updates throws")>]
     member _.GivenASubscriberOfCashUpdatesThrows() =
-        web.Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> failwith "The subscriber threw.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Accounts.CashUpdate, string> (fun _ _ -> failwith "The subscriber threw.")
 
     [<Given("I set the cash of \"([^\"]+)\" to ([\\d.]+)")>]
     member this.GivenISetTheCashOf(name: string, amount: string) = this.WhenISetTheCashOf(name, amount)
 
     [<Given("a savings account named \"([^\"]+)\"")>]
     member _.GivenASavingsAccountNamed(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         accountCreated <- false
         ensureAccount ()
 
     [<When("I post the CSV file to \"([^\"]+)\"")>]
     member this.WhenIPostTheCsvFileTo(name: string, text: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
-        let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- postStatus
+        let _, page = (web.Value.Get "/").Result
+        let token = web.Value.TokenOf page
+        let postStatus, _ = importFile slug text token
+        web.Value.LastStatus <- postStatus
 
     [<When("I post an empty file to \"([^\"]+)\"")>]
     member this.WhenIPostAnEmptyFileTo(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
+        let _, page = (web.Value.Get "/").Result
+        let token = web.Value.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
-        let postStatus, _ = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- postStatus
+        let postStatus, _ = (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+        web.Value.LastStatus <- postStatus
 
     [<When("I post no file to \"([^\"]+)\"")>]
     member this.WhenIPostNoFileTo(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get "/").Result
-        let status, html = (web.PostForm(sprintf "/accounts/%s/import" slug, [ "__RequestVerificationToken", web.TokenOf page ])).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (web.Value.Get "/").Result
+        let status, html = (web.Value.PostForm(sprintf "/accounts/%s/import" slug, [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<Given("a subscriber of written transactions throws once")>]
     member _.GivenASubscriberOfWrittenTransactionsThrowsOnce() =
         let thrown = ref false
 
-        web.Bus.subscribe<TransactionsWritten, string> (fun _ _ ->
+        isolatedWeb().Bus.subscribe<TransactionsWritten, string> (fun _ _ ->
             if thrown.Value then
                 Ok()
             else
@@ -646,14 +703,14 @@ type TestHostSteps() =
 
     [<Given("a subscriber of written transactions fails")>]
     member _.GivenASubscriberOfWrittenTransactionsFails() =
-        web.Bus.subscribe<TransactionsWritten, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<TransactionsWritten, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<When("I add a transaction to the uncreated account \"([^\"]+)\"")>]
     member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
+        let _, page = (web.Value.Get "/").Result
+        let token = web.Value.TokenOf page
 
         let supplied =
             match table.Rows with
@@ -672,12 +729,12 @@ type TestHostSteps() =
                 |> Option.defaultValue ""
 
         let fields = known |> List.map (fun key -> key, valueOf key)
-        let postStatus, _ = (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
-        web.LastStatus <- postStatus
+        let postStatus, _ = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
+        web.Value.LastStatus <- postStatus
 
     [<Given("a web account named \"([^\"]+)\"")>]
     member _.GivenAWebAccount(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         accountCreated <- false
         ensureAccount ()
 
@@ -702,19 +759,18 @@ type TestHostSteps() =
 
     [<When("I open the accounts list")>]
     member _.WhenIOpenTheAccountsList() =
-        let status, html = (web.Get "/").Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage "/"
 
     [<Then("the row for \"([^\"]+)\" shows (\\d+) securities")>]
     member _.ThenTheRowShows(name: string, count: int) =
         // The row is the one carrying the account's link; its last cell holds the security count.
-        let pattern = sprintf "<a[^>]*href=\"/accounts/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape name)
-        let matched = Text.RegularExpressions.Regex.Match(web.LastPage, pattern, Text.RegularExpressions.RegexOptions.Singleline)
+        let pattern =
+            sprintf "<a[^>]*href=\"/accounts/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape(names.Stored name))
 
-        Assert.True(matched.Success, sprintf "No row for %s in the accounts list: %s" name web.LastPage)
-        Assert.Equal(count, Int32.Parse(matched.Groups.[1].Value, CultureInfo.InvariantCulture))
-
+        web.Value.CheckPage(fun page ->
+            let matched = Regex.Match(page, pattern, RegexOptions.Singleline)
+            Assert.True(matched.Success, sprintf "No row for %s in the accounts list: %s" name page)
+            Assert.Equal(count, Int32.Parse(matched.Groups.[1].Value, CultureInfo.InvariantCulture)))
 
     [<Given("the account has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
     member _.GivenTheAccountHasADeposit(amount: string, date: string) =
@@ -744,93 +800,74 @@ type TestHostSteps() =
 
     [<Then("the page shows cash \"([^\"]+)\"")>]
     member _.ThenThePageShowsCash(amount: string) =
-        // Compare on the text the browser shows, so HTML-encoded characters still match.
-        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
-        Assert.Contains(amount, rendered)
+        assertPageContains amount
 
     [<Then("the page shows a security row for \"([^\"]+)\"")>]
     member _.ThenThePageShowsASecurityRow(isin: string) =
-        Assert.Contains(sprintf ">%s<" isin, web.LastPage)
+        web.Value.CheckPage(fun page -> Assert.Contains(sprintf ">%s<" isin, page))
 
     [<Given("the home page has been opened")>]
     member _.GivenTheHomePageHasBeenOpened() =
-        let status, html = (web.Get "/").Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage "/"
 
     [<Given("a web account named \"([^\"]+)\" exists and its page has been opened")>]
     member _.GivenAnAccountPageHasBeenOpened(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         accountCreated <- false
         ensureAccount ()
-        let status, html = (web.Get(sprintf "/accounts/%s" (Uri.EscapeDataString name))).Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage (accountPath name)
 
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
-        let token = web.TokenOf web.LastPage
-        let path = sprintf "/accounts/%s/import" (Uri.EscapeDataString(AccountId.value accountId))
-        let status, html = (web.PostFile(path, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let token = web.Value.TokenOf web.Value.LastPage
+        let status, html = importFile (Uri.EscapeDataString(AccountId.value accountId)) text token
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<Then("the page reports \"([^\"]+)\"")>]
     member _.ThenThePageReports(text: string) =
-        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
-        Assert.Contains(text, rendered)
+        assertPageContains text
 
     [<Then("the page does not report \"([^\"]+)\"")>]
     member _.ThenThePageDoesNotReport(text: string) =
-        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
-        Assert.DoesNotContain(text, rendered)
+        Assert.DoesNotContain(names.InText text, WebUtility.HtmlDecode web.Value.LastPage)
 
     [<When("I open the account page for \"([^\"]*)\"")>]
     member _.WhenIOpenTheAccountPage(name: string) =
-        let path =
-            if System.String.IsNullOrEmpty name then "/accounts/"
-            else sprintf "/accounts/%s" (Uri.EscapeDataString name)
-
-        let status, html = (web.Get path).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        web.Value.Open(accountPath name)
 
     [<Then("the response status is (\\d+)")>]
-    member _.ThenTheResponseStatusIs(status: int) = Assert.Equal(status, web.LastStatus)
+    member _.ThenTheResponseStatusIs(status: int) = Assert.Equal(status, web.Value.LastStatus)
 
     [<Then("the response is 404")>]
-    member _.ThenTheResponseIs404() = Assert.Equal(404, web.LastStatus)
+    member _.ThenTheResponseIs404() = Assert.Equal(404, web.Value.LastStatus)
 
     [<Then("the response is 403")>]
-    member _.ThenTheResponseIs403() = Assert.Equal(403, web.LastStatus)
+    member _.ThenTheResponseIs403() = Assert.Equal(403, web.Value.LastStatus)
 
     [<When("I open the home page")>]
     member _.WhenIOpenTheHomePage() =
-        let status, html = (web.Get "/").Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage "/"
 
     [<Then("the page is titled \"([^\"]+)\"")>]
     member _.ThenThePageIsTitled(pageTitle: string) =
-        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.LastPage)
+        Assert.Contains(sprintf "<title>%s</title>" pageTitle, web.Value.LastPage)
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
-        let status, html = (web.Get(sprintf "/accounts/%s/transactions" (Uri.EscapeDataString name))).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        web.Value.Open(accountPath name + "/transactions")
 
     /// Opens the account's page, so the scenario has a token, then posts the CSV to that account.
     member private _.ImportInto(name: string, text: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let status, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
         Assert.Equal(200, status)
-        web.LastPage <- page
-        let token = web.TokenOf page
-        let postStatus, html = (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", text, [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- postStatus
-        web.LastPage <- html
+        web.Value.LastPage <- page
+        let token = web.Value.TokenOf page
+        let postStatus, html = importFile slug text token
+        web.Value.LastStatus <- postStatus
+        web.Value.LastPage <- html
 
     [<When("I import the CSV into \"([^\"]+)\"")>]
     member this.WhenIImportTheCsvInto(name: string, text: string) = this.ImportInto(name, text)
@@ -845,12 +882,9 @@ type TestHostSteps() =
     [<Then("the web account \"([^\"]+)\" has cash ([-\\d.]+)")>]
     member _.ThenTheWebAccountHasCash(name: string, cash: string) =
         let expected = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
-        let opened =
-            Overview.read (Connection.readDatabase web.Connection) (accountOf name)
-            |> Option.defaultWith (fun () -> failwithf "The account %s was never created." name)
 
         let cash =
-            match opened with
+            match OverviewReading.caughtUp web.Value.ReadDatabase (names.AccountOf name) with
             | Account.Current current -> current.Cash
             | Account.Savings savings -> savings.Cash
 
@@ -860,13 +894,13 @@ type TestHostSteps() =
     /// an empty string. Binding is strict about missing fields, and the form always sends them all.
     /// Returns the posted form's response, so a caller can inspect the page it rendered.
     member private _.PostTransactionInto(name: string, table: TickSpec.Table) : string =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         ensureAccount ()
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Get(sprintf "/accounts/%s" slug)).Result
+        let status, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
         Assert.Equal(200, status)
-        web.LastPage <- page
-        let token = web.TokenOf page
+        web.Value.LastPage <- page
+        let token = web.Value.TokenOf page
         let known = [ "__RequestVerificationToken"; "kind"; "isin"; "date"; "quantity"; "price"; "amount"; "fee"; "tax"; "adrFee"; "currency" ]
 
         // The table names its fields across the header and gives their values in the first row.
@@ -892,9 +926,10 @@ type TestHostSteps() =
 
         let complete = known |> List.map (fun key -> key, valueOf key)
 
-        let postStatus, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
-        web.LastStatus <- postStatus
-        web.LastPage <- html
+        let postStatus, html =
+            scenario.Tracker.WhileResolving(fun () -> (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result)
+        web.Value.LastStatus <- postStatus
+        web.Value.LastPage <- html
         html
 
     [<When("I add a transaction to \"([^\"]+)\"")>]
@@ -903,13 +938,13 @@ type TestHostSteps() =
 
     [<When("I post a manual transaction without its fields to \"([^\"]+)\"")>]
     member this.WhenIPostWithoutFields(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         ensureAccount ()
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
-        let status, html = (web.PostForm(sprintf "/accounts/%s/transactions" slug, [ "__RequestVerificationToken", web.TokenOf page ])).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
+        let status, html = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<When("I post an invalid manual transaction to \"([^\"]+)\"")>]
     member this.WhenIPostAnInvalidManualTransactionTo(name: string, table: TickSpec.Table) =
@@ -922,16 +957,16 @@ type TestHostSteps() =
     member private _.FormFields() : Set<string> * Set<string> =
         // The page also renders the import form, whose file input is not a transaction field, so
         // inspection stays inside the form that posts to the account's transaction route.
-        let opened = Regex.Match(web.LastPage, "<form\\b[^>]*/transactions\"[^>]*>")
+        let opened = Regex.Match(web.Value.LastPage, "<form\\b[^>]*/transactions\"[^>]*>")
 
         Assert.True(opened.Success, "The page rendered no manual-entry form.")
 
         let start = opened.Index + opened.Length
-        let closing = web.LastPage.IndexOf("</form>", start)
+        let closing = web.Value.LastPage.IndexOf("</form>", start)
 
         Assert.True(closing > start, "The manual-entry form is not closed.")
 
-        let page = web.LastPage.Substring(start, closing - start)
+        let page = web.Value.LastPage.Substring(start, closing - start)
 
         // The containers still open before an input determine its visibility: `hidden` on any
         // one of them hides the input too, as a browser does.
@@ -985,9 +1020,9 @@ type TestHostSteps() =
 
     [<Then("the form selects the kind \"([^\"]+)\"")>]
     member _.ThenTheFormSelectsTheKind(kind: string) =
-        let selected = Regex.Match(web.LastPage, "<option value=\"([^\"]+)\" selected>")
+        let selected = Regex.Match(web.Value.LastPage, "<option value=\"([^\"]+)\" selected>")
 
-        Assert.True(selected.Success, sprintf "The form selected no kind. It rendered: %s" web.LastPage)
+        Assert.True(selected.Success, sprintf "The form selected no kind. It rendered: %s" web.Value.LastPage)
         Assert.Equal(kind, selected.Groups.[1].Value)
 
     [<Then("the visible form fields are \"([^\"]*)\"")>]
@@ -1002,67 +1037,67 @@ type TestHostSteps() =
 
     [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
     member this.WhenIPostWithoutAToken(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        (web.Get(sprintf "/accounts/%s" slug)).Result |> ignore
+        (web.Value.Get(sprintf "/accounts/%s" slug)).Result |> ignore
         let fields = [ "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
-        let status, _ = (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
-        web.LastStatus <- status
+        let status, _ = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
+        web.Value.LastStatus <- status
 
     [<When("I post six manual transactions to \"([^\"]+)\"")>]
     member this.WhenIPostSixManualTransactions(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get(sprintf "/accounts/%s" slug)).Result
-        let token = web.TokenOf page
+        let _, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
+        let token = web.Value.TokenOf page
         let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
 
         let statuses =
-            [ for _ in 1 .. 6 -> (web.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst ]
+            [ for _ in 1 .. 6 -> (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst ]
 
-        web.LastStatus <- List.last statuses
+        web.Value.LastStatus <- List.last statuses
 
     [<When("I post two imports to \"([^\"]+)\"")>]
     member this.WhenIPostTwoImports(name: string) =
-        accountId <- accountOf name
+        accountId <- names.AccountOf name
         let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
+        let _, page = (web.Value.Get "/").Result
+        let token = web.Value.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
 
         let statuses =
             [
                 for _ in 1 .. 2 ->
-                    (web.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+                    (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
                     |> fst
             ]
 
-        web.LastStatus <- List.last statuses
+        web.Value.LastStatus <- List.last statuses
 
     [<Then("the last manual response is 429")>]
-    member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.LastStatus)
+    member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.Value.LastStatus)
 
     [<Then("the last import response is 429")>]
-    member _.ThenTheLastImportResponseIs429() = Assert.Equal(429, web.LastStatus)
+    member _.ThenTheLastImportResponseIs429() = Assert.Equal(429, web.Value.LastStatus)
 
     [<Given("the rate feed fails")>]
-    member _.GivenTheRateFeedFails() = web.StubFailure()
+    member _.GivenTheRateFeedFails() = web.Value.StubFailure()
 
     [<Given("the rate feed answers with something that is not a feed")>]
-    member _.GivenTheRateFeedAnswersGarbage() = web.StubGarbage()
+    member _.GivenTheRateFeedAnswersGarbage() = web.Value.StubGarbage()
 
     [<Given("the rate feed quotes (\\w+) at (\\S+)")>]
-    member _.GivenTheRateFeedQuotes(currency: string, rate: string) = web.StubRate(currency, rate)
+    member _.GivenTheRateFeedQuotes(currency: string, rate: string) = web.Value.StubRate(currency, rate)
 
     [<Given("a subscriber of refreshed exchange rates fails")>]
     member _.GivenASubscriberOfRatesFails() =
-        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("a subscriber of refreshed exchange rates throws once")>]
     member _.GivenASubscriberOfRatesThrowsOnce() =
         let thrown = ref false
 
-        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ ->
+        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun _ _ ->
             if thrown.Value then
                 Ok()
             else
@@ -1071,19 +1106,19 @@ type TestHostSteps() =
 
     [<Given("a subscriber of refreshed exchange rates ends the unit of work early")>]
     member _.GivenASubscriberOfRatesEndsTheUnitOfWorkEarly() =
-        web.Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun database _ ->
+        isolatedWeb().Bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, string> (fun database _ ->
             database.execute ("ROLLBACK", []) |> ignore
             Ok())
 
     [<Given("the security (\\S+) cannot be found")>]
-    member _.GivenTheSecurityCannotBeFound(isin: string) = web.Securities.CannotFind isin
+    member _.GivenTheSecurityCannotBeFound(isin: string) = web.Value.Securities.CannotFind isin
 
     [<Given("the securities services answer (\\d+)")>]
-    member _.GivenTheSecuritiesServicesAnswer(status: int) = web.Securities.Fail status
+    member _.GivenTheSecuritiesServicesAnswer(status: int) = web.Value.Securities.Fail status
 
     member private _.StoredSecurity(isin: string) =
         let parsed = Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason)
-        SavingsTracker.Securities.Securities.read (Connection.readDatabase web.Connection) parsed
+        SavingsTracker.Securities.Securities.read web.Value.ReadDatabase parsed
 
     [<Then("the web application has stored the security (\\S+)")>]
     member this.ThenTheSecurityHasBeenStored(isin: string) =
@@ -1095,29 +1130,27 @@ type TestHostSteps() =
 
     [<Then("the web account \"([^\"]+)\" has no transactions")>]
     member _.ThenTheWebAccountHasNoTransactions(name: string) =
-        let _, transactions = Transactions.read (Connection.readDatabase web.Connection) (accountOf name)
+        let _, transactions = Transactions.read web.Value.ReadDatabase (names.AccountOf name)
         Assert.Empty transactions
 
     [<Then("the form keeps the (\\w+) \"([^\"]*)\"")>]
     member _.ThenTheFormKeeps(field: string, value: string) =
-        let input = Regex.Match(web.LastPage, sprintf "<input\\b[^>]*name=\"%s\"[^>]*>" field)
+        let input = Regex.Match(web.Value.LastPage, sprintf "<input\\b[^>]*name=\"%s\"[^>]*>" field)
 
         Assert.True(input.Success, sprintf "The form has no %s input." field)
         Assert.Contains(sprintf "value=\"%s\"" value, input.Value)
 
     [<When("I open the rates page")>]
     member _.WhenIOpenTheRatesPage() =
-        let status, html = (web.Get "/rates").Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage "/rates"
 
     /// Opens the rates page to obtain a token, then posts the refresh and keeps the response.
     member private _.RefreshRates() =
-        let _, page = (web.Get "/rates").Result
-        let token = web.TokenOf page
-        let status, html = (web.PostForm("/rates/refresh", [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (isolatedWeb().Get "/rates").Result
+        let token = web.Value.TokenOf page
+        let status, html = (web.Value.PostForm("/rates/refresh", [ "__RequestVerificationToken", token ])).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<When("I refresh the rates")>]
     member this.WhenIRefreshTheRates() = this.RefreshRates()
@@ -1125,27 +1158,27 @@ type TestHostSteps() =
     [<Then("the page shows today's refresh date")>]
     member _.ThenThePageReportsTodayRefresh() =
         let today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        let rendered = System.Net.WebUtility.HtmlDecode web.LastPage
+        let rendered = System.Net.WebUtility.HtmlDecode web.Value.LastPage
         Assert.Contains(sprintf "Last refreshed: %s" today, rendered)
 
     [<Then("the rate feed was fetched once")>]
-    member _.ThenTheRateFeedWasFetchedOnce() = Assert.Equal(1, web.StubRequestCount)
+    member _.ThenTheRateFeedWasFetchedOnce() = Assert.Equal(1, web.Value.StubRequestCount)
 
     [<Given("the quote for (\\S+) changes to ([\\d.]+)")>]
-    member _.GivenTheQuoteChanges(isin: string, price: string) = web.Securities.Quotes(isin, price)
+    member _.GivenTheQuoteChanges(isin: string, price: string) = isolatedWeb().Securities.Quotes(isin, price)
 
     /// A security is fetched at most once a day, and resolving it counted as that day's fetch.
     [<Given("a day has passed")>]
-    member _.GivenADayHasPassed() = web.AdvanceDays 1
+    member _.GivenADayHasPassed() = isolatedWeb().AdvanceDays 1
 
     [<Given("the clock fails")>]
-    member _.GivenTheClockFails() = web.BreakClock()
+    member _.GivenTheClockFails() = isolatedWeb().BreakClock()
 
     [<Given("a subscriber of price updates throws once")>]
     member _.GivenASubscriberOfPriceUpdatesThrowsOnce() =
         let thrown = ref false
 
-        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ ->
+        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ ->
             if thrown.Value then
                 Ok()
             else
@@ -1154,17 +1187,17 @@ type TestHostSteps() =
 
     [<When("I refresh the prices")>]
     member _.WhenIRefreshThePrices() =
-        let _, page = (web.Get "/").Result
-        let token = web.TokenOf page
-        let status, html = (web.PostForm("/prices/refresh", [ "__RequestVerificationToken", token ])).Result
-        web.LastStatus <- status
-        web.LastPage <- html
+        let _, page = (isolatedWeb().Get "/").Result
+        let token = web.Value.TokenOf page
+        let status, html = (web.Value.PostForm("/prices/refresh", [ "__RequestVerificationToken", token ])).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     [<When("I post a price refresh without a token")>]
     member _.WhenIPostAPriceRefreshWithoutAToken() =
-        (web.Get "/").Result |> ignore
-        let status, _ = (web.PostForm("/prices/refresh", [])).Result
-        web.LastStatus <- status
+        (web.Value.Get "/").Result |> ignore
+        let status, _ = (web.Value.PostForm("/prices/refresh", [])).Result
+        web.Value.LastStatus <- status
 
     [<Given("the web account has a sell of ISIN (\\S+) on (\\d{4}-\\d{2}-\\d{2}) for proceeds ([\\d.]+)")>]
     member _.GivenTheWebAccountHasASell(isin: string, date: string, proceeds: string) =
@@ -1182,17 +1215,17 @@ type TestHostSteps() =
         ]
 
     [<Given("the security (\\S+) is quoted in (SEK|USD|EUR|GBP)")>]
-    member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = web.Securities.QuotesIn(isin, currency)
+    member _.GivenTheSecurityIsQuotedIn(isin: string, currency: string) = isolatedWeb().Securities.QuotesIn(isin, currency)
 
     [<Given("a subscriber of price updates fails")>]
     member _.GivenASubscriberOfPricesFails() =
-        web.Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.PriceUpdated, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("the web quote service has no price for (\\S+)")>]
-    member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = web.Securities.WithoutQuote isin
+    member _.GivenTheWebQuoteServiceHasNoPrice(isin: string) = isolatedWeb().Securities.WithoutQuote isin
 
     [<Given("the quote for (\\S+) answers (\\d+)")>]
-    member _.GivenTheQuoteAnswers(isin: string, status: int) = web.Securities.QuoteFails(isin, status)
+    member _.GivenTheQuoteAnswers(isin: string, status: int) = isolatedWeb().Securities.QuoteFails(isin, status)
 
     [<Given("the web rates have been refreshed")>]
     member this.GivenTheRatesHaveBeenRefreshed() = this.RefreshRates()
@@ -1201,77 +1234,60 @@ type TestHostSteps() =
     /// column the one headed ``column``.
     [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
     member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
-        let textsOf (pattern: string) (html: string) =
-            [
-                for matched in Regex.Matches(html, pattern, RegexOptions.Singleline) ->
-                    WebUtility.HtmlDecode(Regex.Replace(matched.Groups.[1].Value, "<[^>]+>", ""))
-            ]
+        let key = names.InText key
 
-        // The row is looked up table by table, so the headings are those of the table holding it.
-        let tables = [ for matched in Regex.Matches(web.LastPage, "<table[^>]*>.*?</table>", RegexOptions.Singleline) -> matched.Value ]
+        web.Value.CheckPage(fun page ->
+            // The row is looked up table by table, so the headings are those of the table holding it.
+            let table =
+                [ for matched in Regex.Matches(page, "<table[^>]*>.*?</table>", RegexOptions.Singleline) -> matched.Value ]
+                |> List.tryFind (fun table -> rowsOf table |> List.exists (List.contains key))
+                |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key page)
 
-        let rowsOf (table: string) =
-            [ for matched in Regex.Matches(table, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Value ]
-            |> List.map (textsOf "<td[^>]*>(.*?)</td>")
+            let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" table
 
-        let table =
-            tables
-            |> List.tryFind (fun table -> rowsOf table |> List.exists (List.contains key))
-            |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key web.LastPage)
+            let index =
+                headings
+                |> List.tryFindIndex ((=) column)
+                |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
 
-        let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" table
+            let row = rowsOf table |> List.find (List.contains key)
+            Assert.Equal(expected, row.[index]))
 
-        let index =
-            headings
-            |> List.tryFindIndex ((=) column)
-            |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
-
-        let row = rowsOf table |> List.find (List.contains key)
-
-        Assert.Equal(expected, row.[index])
-
-    /// The text of each cell in each row of the allocation table.
-    member private _.AllocationRows() =
-        let section =
-            Regex.Match(web.LastPage, "<table[^>]*id=\"allocation\"[^>]*>.*?</table>", RegexOptions.Singleline)
-
-        Assert.True(section.Success, sprintf "The page has no allocation table: %s" web.LastPage)
-
-        [
-            for row in Regex.Matches(section.Value, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) ->
-                [
-                    for cell in Regex.Matches(row.Groups.[1].Value, "<td[^>]*>(.*?)</td>", RegexOptions.Singleline) ->
-                        WebUtility.HtmlDecode(Regex.Replace(cell.Groups.[1].Value, "<[^>]+>", ""))
-                ]
-        ]
-        |> List.filter (List.isEmpty >> not)
+    /// The text of each cell in each row of the page's allocation table.
+    member private _.AllocationRows(page: string) =
+        let section = Regex.Match(page, "<table[^>]*id=\"allocation\"[^>]*>.*?</table>", RegexOptions.Singleline)
+        Assert.True(section.Success, sprintf "The page has no allocation table: %s" page)
+        rowsOf section.Value |> List.filter (List.isEmpty >> not)
 
     [<Then("the allocation lists the rows (.+)")>]
     member this.ThenTheAllocationListsTheRows(names: string) =
         let expected = names.Split(',') |> Array.map (fun name -> name.Trim()) |> List.ofArray
-        Assert.Equal<string list>(expected, this.AllocationRows() |> List.map List.head)
+
+        web.Value.CheckPage(fun page ->
+            Assert.Equal<string list>(expected, this.AllocationRows page |> List.map List.head))
 
     [<Then("the Cash value of the allocation is more than ([\\d.]+)")>]
     member this.ThenTheCashValueIsMoreThan(amount: string) =
-        let cash = this.AllocationRows() |> List.find (fun row -> List.head row = "Cash")
-        let value = Decimal.Parse(cash.[1], NumberStyles.Number, CultureInfo.InvariantCulture)
-        Assert.True(value > Decimal.Parse(amount, CultureInfo.InvariantCulture), sprintf "The Cash value was %s." cash.[1])
+        web.Value.CheckPage(fun page ->
+            let cash = this.AllocationRows page |> List.find (fun row -> List.head row = "Cash")
+            let value = Decimal.Parse(cash.[1], NumberStyles.Number, CultureInfo.InvariantCulture)
+            Assert.True(value > Decimal.Parse(amount, CultureInfo.InvariantCulture), sprintf "The Cash value was %s." cash.[1]))
 
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
-        Assert.Equal(count, web.Securities.RequestCount)
+        Assert.Equal(count, web.Value.Securities.RequestCount)
 
     [<Given("the web security (\\S+) is stored")>]
     member _.GivenTheWebSecurityIsStored(isin: string) =
-        web.Resolve(Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
+        web.Value.Resolve(Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
 
     [<Given("the web security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
     member _.GivenTheWebSecurityIsCategorisedAs(isin: string, category: string) =
-        let work = web.Connection.beginTransaction ()
+        let work = isolatedWeb().Connection.beginTransaction ()
 
         let outcome =
             SavingsTracker.Securities.Securities.categorise
-                web.Bus.send
+                web.Value.Bus.send
                 work.Database
                 (Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))
                 (categoryOf category)
@@ -1284,48 +1300,46 @@ type TestHostSteps() =
 
     [<Given("a subscriber of security categories fails")>]
     member _.GivenASubscriberOfSecurityCategoriesFails() =
-        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ -> Error "The subscriber failed.")
+        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ -> Error "The subscriber failed.")
 
     [<Given("a subscriber of security categories throws")>]
     member _.GivenASubscriberOfSecurityCategoriesThrows() =
-        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ ->
+        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun _ _ ->
             failwith "The subscriber threw.")
 
     /// Ends the unit of work the handler holds, as a failing disk would, so its own commit throws.
     [<Given("a subscriber of security categories ends the unit of work early")>]
     member _.GivenASubscriberEndsTheUnitOfWorkEarly() =
-        web.Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun database _ ->
+        isolatedWeb().Bus.subscribe<SavingsTracker.Securities.SecurityCategorised, string> (fun database _ ->
             database.execute ("ROLLBACK", []) |> ignore
             Ok())
 
     [<Then("the application logged the error \"([^\"]+)\"")>]
     member _.ThenTheApplicationLoggedTheError(text: string) =
         let found =
-            web.Logged
+            web.Value.Logged
             |> List.exists (fun entry ->
                 entry.Level = LogLevel.Error
                 && (entry.Message.Contains text
                     || entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
 
-        Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Logged)
+        Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Value.Logged)
 
     [<When("I open the securities page")>]
     member _.WhenIOpenTheSecuritiesPage() =
-        let status, html = (web.Get "/securities").Result
-        Assert.Equal(200, status)
-        web.LastPage <- html
+        openPage "/securities"
 
     /// Posts the category form of a security, with the token the securities page carries unless
     /// ``withToken`` is false.
     member private _.SaveCategoryFields(fields: (string * string) list, isin: string, withToken: bool) =
-        let _, page = (web.Get "/securities").Result
-        let token = if withToken then [ "__RequestVerificationToken", web.TokenOf page ] else []
+        let _, page = (isolatedWeb().Get "/securities").Result
+        let token = if withToken then [ "__RequestVerificationToken", web.Value.TokenOf page ] else []
 
         let status, html =
-            (web.PostForm(sprintf "/securities/%s/category" (Uri.EscapeDataString isin), token @ fields)).Result
+            (web.Value.PostForm(sprintf "/securities/%s/category" (Uri.EscapeDataString isin), token @ fields)).Result
 
-        web.LastStatus <- status
-        web.LastPage <- html
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
 
     member private this.SaveCategory(category: string, isin: string, withToken: bool) =
         this.SaveCategoryFields([ "category", category ], isin, withToken)
@@ -1345,18 +1359,18 @@ type TestHostSteps() =
 
     [<Then("the page links to \"([^\"]+)\"")>]
     member _.ThenThePageLinksTo(path: string) =
-        Assert.Contains(sprintf "href=\"%s\"" path, web.LastPage)
+        Assert.Contains(sprintf "href=\"%s\"" path, web.Value.LastPage)
 
     [<Then("the securities page lists (\\S+) before (\\S+)")>]
     member _.ThenTheSecuritiesPageListsBefore(first: string, second: string) =
-        let before = web.LastPage.IndexOf(first, StringComparison.Ordinal)
-        let after = web.LastPage.IndexOf(second, StringComparison.Ordinal)
+        let before = web.Value.LastPage.IndexOf(first, StringComparison.Ordinal)
+        let after = web.Value.LastPage.IndexOf(second, StringComparison.Ordinal)
         Assert.True(before >= 0 && after >= 0 && before < after, sprintf "%s does not come before %s." first second)
 
     /// The category form rendered for one security.
     member private _.CategoryFormOf(isin: string) =
         let matched =
-            Regex.Match(web.LastPage, sprintf "<form[^>]*action=\"/securities/%s/category\"[^>]*>.*?</form>" isin, RegexOptions.Singleline)
+            Regex.Match(web.Value.LastPage, sprintf "<form[^>]*action=\"/securities/%s/category\"[^>]*>.*?</form>" isin, RegexOptions.Singleline)
 
         Assert.True(matched.Success, sprintf "The page has no category form for %s." isin)
         matched.Value

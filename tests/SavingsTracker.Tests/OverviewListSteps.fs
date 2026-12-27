@@ -14,6 +14,7 @@ open SavingsTracker.Accounts
 type OverviewListSteps() =
     let database = new DatabaseFixture()
     let bus = database.Bus
+    let names = AccountNames()
 
     let money (text: string) =
         Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
@@ -25,8 +26,18 @@ type OverviewListSteps() =
 
     let accountName account =
         match account with
-        | Account.Current current -> current.AccountId
-        | Account.Savings savings -> savings.AccountId
+        | Account.Current current -> AccountId.value current.AccountId
+        | Account.Savings savings -> AccountId.value savings.AccountId
+
+    let listedNames () = accountList () |> List.map accountName
+
+    /// The scenario's account as the list holds it.
+    let listed (name: string) =
+        let accounts = accountList ()
+
+        accounts
+        |> List.tryFind (fun account -> accountName account = names.Stored name)
+        |> Option.defaultWith (fun () -> failwithf "The account list does not hold %s. It holds %A" name accounts)
 
     let accountCash account =
         match account with
@@ -49,7 +60,7 @@ type OverviewListSteps() =
 
     /// Writes one deposit for the named account and commits it, so the account has activity.
     let applyDeposit (name: string) (amount: string) (date: string) =
-        let accountId = AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+        let accountId = names.AccountOf name
         createAccount accountId
         let work = database.BeginWork ()
 
@@ -59,7 +70,7 @@ type OverviewListSteps() =
 
     /// Writes one buy for the named account and commits it, so cash starts negative.
     let applyBuy (name: string) (cost: string) (date: string) =
-        let accountId = AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+        let accountId = names.AccountOf name
         createAccount accountId
         let isin = Isin.parse "IE00B77D4428" |> Result.defaultWith (fun reason -> failwith reason)
         database.Resolve [ isin ]
@@ -82,48 +93,33 @@ type OverviewListSteps() =
 
     [<Given("an account named \"([^\"]+)\"")>]
     member _.GivenAnAccountNamed(name: string) =
-        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason) |> createAccount
+        names.AccountOf name |> createAccount
 
     [<When("I list the accounts")>]
     member _.WhenIListTheAccounts() = ()
 
-    [<Then("the account list is empty")>]
-    member _.ThenTheAccountListIsEmpty() = Assert.Empty(accountList ())
-
     [<Then("the account list holds \"([^\"]+)\"")>]
     member _.ThenTheAccountListHolds(name: string) =
-        let names = accountList () |> List.map (fun account -> AccountId.value (accountName account))
-        Assert.Contains(name, names)
-
-    [<Then("the account list does not hold \"([^\"]+)\"")>]
-    member _.ThenTheAccountListDoesNotHold(name: string) =
-        let names = accountList () |> List.map (fun account -> AccountId.value (accountName account))
-        Assert.DoesNotContain(name, names)
+        Waiting.eventually (fun () -> Assert.Contains(names.Stored name, listedNames ()))
 
     [<Then("the account list holds \"([^\"]+)\" before \"([^\"]+)\"")>]
     member _.ThenTheAccountListHoldsBefore(first: string, second: string) =
-        let names = accountList () |> List.map (fun account -> AccountId.value (accountName account))
-
-        let indexOf name =
-            match List.tryFindIndex ((=) name) names with
-            | Some index -> index
-            | None -> failwithf "The account list does not hold %s. It holds %A" name names
-
-        Assert.True(indexOf first < indexOf second, sprintf "%s must come before %s, but the list is %A" first second names)
+        Waiting.eventually (fun () ->
+            let ofScenario = listedNames () |> List.filter (fun name -> name = names.Stored first || name = names.Stored second)
+            Assert.Equal<string list>([ names.Stored first; names.Stored second ], ofScenario))
 
     [<Then("the account \"([^\"]+)\" is a Savings account")>]
     member _.ThenTheAccountIsSavings(name: string) =
-        match accountList () |> List.tryFind (fun account -> AccountId.value (accountName account) = name) with
-        | Some(Account.Savings _) -> ()
-        | Some(Account.Current _) -> failwithf "Expected %s to be a savings account." name
-        | None -> failwithf "The account list does not hold %s. It holds %A" name (accountList ())
+        Waiting.eventually (fun () ->
+            match listed name with
+            | Account.Savings _ -> ()
+            | Account.Current _ -> failwithf "Expected %s to be a savings account." name)
 
     [<Then("the account \"([^\"]+)\" has cash ([-\\d.]+) and (\\d+) securities")>]
     member _.ThenTheAccountHas(name: string, cash: string, securities: int) =
         let expectedCash = Decimal.Parse(cash, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-        match accountList () |> List.tryFind (fun account -> AccountId.value (accountName account) = name) with
-        | Some account ->
+        Waiting.eventually (fun () ->
+            let account = listed name
             Assert.Equal(expectedCash, Money.value (accountCash account))
-            Assert.Equal(securities, List.length (accountSecurities account))
-        | None -> failwithf "The account list does not hold %s. It holds %A" name (accountList ())
+            Assert.Equal(securities, List.length (accountSecurities account)))

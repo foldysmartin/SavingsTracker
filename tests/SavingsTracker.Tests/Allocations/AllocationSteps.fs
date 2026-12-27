@@ -191,12 +191,17 @@ type AllocationSteps() =
         Assert.Equal(SEK, Money.currency amount)
         Assert.Equal(decimalOf expected, Money.value amount)
 
-    let holdings (allocation: Allocation) : (string * Holding) list =
+    let currentHoldings () : (string * Holding) list =
+        let allocation = Allocations.read query
+
         [
             for category in [ Cash; Bonds; Stocks; Gold; Cta ] ->
                 sprintf "%A" category, CategoryTable.get category allocation.Categories
             yield "Uncategorised", allocation.Uncategorised
         ]
+
+    let holdingOf (bucket: string) : Holding =
+        currentHoldings () |> List.find (fun (name, _) -> name = bucket) |> snd
 
     [<Given("an empty allocation tracker")>]
     member _.GivenAnEmptyTracker() = ()
@@ -430,36 +435,30 @@ type AllocationSteps() =
         inWork (fun database -> bus.send database written) |> succeeded "Publishing no transactions"
 
     [<Then("the allocation total is (-?[\\d.]+) SEK")>]
-    member _.ThenTheTotalIs(amount: string) = assertSek amount (Allocations.read query).Total
+    member _.ThenTheTotalIs(amount: string) =
+        Waiting.eventually (fun () -> assertSek amount (Allocations.read query).Total)
 
     [<Then("the allocation bucket (Cash|Bonds|Stocks|Gold|Cta|Uncategorised) is (-?[\\d.]+) SEK")>]
     member _.ThenTheBucketIs(bucket: string, amount: string) =
-        let found =
-            holdings (Allocations.read query)
-            |> List.find (fun (name, _) -> name = bucket)
-            |> snd
-
-        assertSek amount found.Value
+        Waiting.eventually (fun () -> assertSek amount (holdingOf bucket).Value)
 
     [<Then("the allocation share of (Cash|Bonds|Stocks|Gold|Cta|Uncategorised) is (-?[\\d.]+)")>]
     member _.ThenTheShareIs(bucket: string, share: string) =
-        let found =
-            holdings (Allocations.read query)
-            |> List.find (fun (name, _) -> name = bucket)
-            |> snd
-
-        Assert.Equal(decimalOf share, found.Share)
+        Waiting.eventually (fun () -> Assert.Equal(decimalOf share, (holdingOf bucket).Share))
 
     [<Then("the allocation shares add up to 1")>]
     member _.ThenTheSharesAddUpToOne() =
-        Assert.Equal(1m, holdings (Allocations.read query) |> List.sumBy (fun (_, holding) -> holding.Share))
+        Waiting.eventually (fun () ->
+            Assert.Equal(1m, currentHoldings () |> List.sumBy (fun (_, holding) -> holding.Share)))
 
     [<Then("every allocation bucket is (-?[\\d.]+) SEK")>]
     member _.ThenEveryBucketIs(amount: string) =
-        for _, holding in holdings (Allocations.read query) do
-            assertSek amount holding.Value
+        Waiting.eventually (fun () ->
+            for _, holding in currentHoldings () do
+                assertSek amount holding.Value)
 
     [<Then("every allocation share is (-?[\\d.]+)")>]
     member _.ThenEveryShareIs(share: string) =
-        for _, holding in holdings (Allocations.read query) do
-            Assert.Equal(decimalOf share, holding.Share)
+        Waiting.eventually (fun () ->
+            for _, holding in currentHoldings () do
+                Assert.Equal(decimalOf share, holding.Share))

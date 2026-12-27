@@ -1,6 +1,10 @@
 Feature: Exchange rates
   The rates page shows the stored reference rates and refreshes them on demand.
 
+  # Own database: exchange rates revalue the accounts of every test.
+  Background:
+    Given a database of its own
+
   Scenario: The page shows the default rates before any refresh
     When I open the rates page
     Then the page is titled "Exchange rates"

@@ -14,14 +14,15 @@ open SavingsTracker.Avanza.Import
 /// The step definitions for every feature. TickSpec resolves steps across the whole assembly,
 /// so a step text may be declared only once; the scenario state lives here and each scenario
 /// gets a fresh instance.
-type ScenarioSteps() =
-    let database = new DatabaseFixture()
-    let bus = database.Bus
+type ScenarioSteps(scenario: ScenarioDatabase) =
+    let database = DatabaseFixture(lazy scenario.Tracker)
 
     // Every scenario gets an account of its own, so parallel scenarios sharing one database and one
     // bus never see each other's rows.
-    let mutable accountId =
-        AccountId.parse "AVANZA" |> Result.defaultWith (fun reason -> failwith reason)
+    let newAccountId () =
+        AccountId.parse (Guid.NewGuid().ToString("N")) |> Result.defaultWith (fun reason -> failwith reason)
+
+    let mutable accountId = newAccountId ()
 
     let mutable accountCreated = false
 
@@ -53,12 +54,11 @@ type ScenarioSteps() =
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
-    /// The scenario's account as the overview reports it, failing when it was never created.
+    /// The scenario's account as the overview reports it once it has followed every save.
     let overviewOf accountId =
-        match Overview.read database.ReadDatabase accountId with
-        | Some(Account.Savings savings) -> savings
-        | Some(Account.Current _) -> failwith "Expected a savings account but the overview reports a current one."
-        | None -> failwith "The account was never created."
+        match OverviewReading.caughtUp database.ReadDatabase accountId with
+        | Account.Savings savings -> savings
+        | Account.Current _ -> failwith "Expected a savings account but the overview reports a current one."
 
     let storedTransactions () =
         let _, transactions = database.ReadTransactions accountId
@@ -94,7 +94,6 @@ type ScenarioSteps() =
             | Buy _ as buy -> Some buy
             | _ -> None)
 
-
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
 
@@ -114,9 +113,7 @@ type ScenarioSteps() =
         | _ -> failwith "The sample transaction could not be built."
 
     let createFreshAccount currency =
-        accountId <-
-            AccountId.parse (Guid.NewGuid().ToString("N"))
-            |> Result.defaultWith (fun reason -> failwith reason)
+        accountId <- newAccountId ()
 
         database.CreateAccount(accountId, currency)
         accountCreated <- true
@@ -158,7 +155,7 @@ type ScenarioSteps() =
 
         // Import.parse opens, commits and rolls back its own units of work on the connection.
         importOutcome <-
-            Some(database.WhileResolving(fun () -> Import.parse sources bus database.Connection accountId csv))
+            Some(database.WhileResolving(fun () -> Import.parse sources database.Bus database.Connection accountId csv))
 
     [<When("I import the file with (CRLF|CR) line endings")>]
     member this.WhenIImportTheFileWithLineEndings(name: string) =
@@ -454,7 +451,7 @@ type ScenarioSteps() =
         // A unit of work: begin, apply the planned transactions through the shared bus so the
         // overview handler runs inside it, then keep both by committing.
         let work = database.BeginWork ()
-        applyOutcome <- Some(Transactions.apply bus.send work.Database accountId planned)
+        applyOutcome <- Some(Transactions.apply database.Bus.send work.Database accountId planned)
         database.Commit ()
 
     [<Then("the stored transaction is an interest payment of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
@@ -663,9 +660,7 @@ type ScenarioSteps() =
     /// Stores the creation row as text, as a database written earlier holds it.
     [<Given("an account in ([A-Z]{3}) whose creation row has the kind \"([^\"]+)\"")>]
     member _.GivenAnAccountWhoseCreationRowHasTheKind(currency: string, kind: string) =
-        accountId <-
-            AccountId.parse (Guid.NewGuid().ToString("N"))
-            |> Result.defaultWith (fun reason -> failwith reason)
+        accountId <- newAccountId ()
 
         let work = database.BeginWork ()
 
@@ -688,9 +683,7 @@ type ScenarioSteps() =
 
     [<Given("an account that was never created")>]
     member _.GivenAnAccountThatWasNeverCreated() =
-        accountId <-
-            AccountId.parse (Guid.NewGuid().ToString("N"))
-            |> Result.defaultWith (fun reason -> failwith reason)
+        accountId <- newAccountId ()
         accountCreated <- false
 
     [<When("I apply a deposit to it")>]

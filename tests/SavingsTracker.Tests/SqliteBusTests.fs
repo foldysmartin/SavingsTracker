@@ -15,15 +15,6 @@ open SavingsTracker.Accounts
 open SavingsTracker.SqliteBus
 open SavingsTracker.Tests.Property
 
-/// Limits how long a test waits for work on another thread.
-module Waiting =
-    /// Longer than any wait that succeeds, including SQLite's own five seconds for a lock.
-    let limit = TimeSpan.FromSeconds 20.0
-
-    let until (expectation: string) (condition: unit -> bool) : unit =
-        if not (SpinWait.SpinUntil(condition, limit)) then
-            failwithf "Gave up waiting until %s." expectation
-
 /// The numbered messages the queue tests send, and what their handlers leave in the database.
 module Numbered =
     type Numbered = { Number: int }

@@ -15,6 +15,7 @@ open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.Logging
 open Microsoft.Net.Http.Headers
 open TickSpec
+open SavingsTracker.Shared
 open SavingsTracker.Persistence
 
 /// What one request to the login host came back with.
@@ -35,8 +36,9 @@ type private AppExit =
     }
 
 /// Steps for the login. The visitor starts signed out, and the login follows the scenario's clock.
-type LoginSteps() =
-    let mutable host = lazy (WebFixture SignedOut)
+type LoginSteps(scenario: ScenarioDatabase) =
+    /// The app, started by the first step that needs it, so an earlier step can choose the database.
+    let mutable host = lazy (WebFixture(SignedOut, scenario.Tracker))
 
     let savingsAccount = "/accounts/Nest%20Egg"
     let currentAccount = "/accounts/Wallet"
@@ -129,7 +131,7 @@ type LoginSteps() =
 
     /// Every table with its rows as text, so two readings are equal when nothing was written between them.
     let readStored () : Map<string, string> =
-        let database = Connection.readDatabase host.Value.Connection
+        let database = host.Value.ReadDatabase
         let rowText (row: Row) = row |> Map.toList |> List.map (fun (field, value) -> sprintf "%s=%O" field value) |> String.concat ";"
 
         database.query ("SELECT name FROM sqlite_master WHERE type = 'table'", [])
@@ -152,6 +154,11 @@ type LoginSteps() =
         let status, page = host.Value.PostForm(path, tokenField "/" :: fields).Result
         Assert.True((status = 200), sprintf "Posting to %s answered %d: %s" path status page)
 
+    /// Moves the clock, which decides whether prices and rates are fetched again and what they are stored as.
+    let advanceDays (days: int) =
+        scenario.RequireOwn()
+        host.Value.AdvanceDays days
+
     /// Signs in and stores an account of each kind and a holding through the app's own forms, then
     /// lets a day pass and the price change, so that every form of the app has something to change.
     let storeAccounts () =
@@ -170,8 +177,13 @@ type LoginSteps() =
         ]
         |> store (savingsAccount + "/transactions")
 
+        for name in [ "Nest Egg"; "Wallet" ] do
+            AccountId.parse name
+            |> Result.defaultWith (fun reason -> failwith reason)
+            |> OverviewReading.waitFor host.Value.ReadDatabase
+
         host.Value.Securities.Quotes(heldSecurity, "240.00")
-        host.Value.AdvanceDays 1
+        advanceDays 1
 
     /// Posts the named form with values that would change what is stored, using the token of tokenPage.
     let submitForm (tokenPage: string) (form: string) : HttpResponseMessage =
@@ -374,7 +386,7 @@ type LoginSteps() =
             signInAs username "wrong horse"
 
     [<Given("(\\d+) days have passed for the login")>]
-    member _.GivenDaysHavePassed(days: int) = host.Value.AdvanceDays days
+    member _.GivenDaysHavePassed(days: int) = advanceDays days
 
     [<Then("the login page reports \"([^\"]+)\"")>]
     member _.ThenTheLoginPageReports(text: string) =

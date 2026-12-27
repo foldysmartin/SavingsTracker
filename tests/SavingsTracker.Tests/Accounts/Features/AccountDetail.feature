@@ -33,7 +33,9 @@ Feature: Account overview
     Then the response is 404
 
   Scenario: An import before any rate refresh is valued at the default rates
-    Given a web account named "Default Rates Import"
+    # Own database: the security gets another currency than other tests expect.
+    Given a database of its own
+    And a web account named "Default Rates Import"
     And the security US0378331005 is quoted in USD
     When I import the CSV into "Default Rates Import"
       """
@@ -54,7 +56,9 @@ Feature: Account overview
     And the page does not report "Value (local)"
 
   Scenario: A position in another currency also shows its local value
-    Given the web rates have been refreshed
+    # Own database: exchange rates revalue the accounts of every test.
+    Given a database of its own
+    And the web rates have been refreshed
     And the security US0378331005 is quoted in USD
     And a web account named "Foreign Holder"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 50.00

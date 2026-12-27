@@ -4,8 +4,13 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="Waiting.fs" />
+    <Compile Include="WaitingTests.fs" />
     <Compile Include="SecuritiesStub.fs" />
+    <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="DatabaseSteps.fs" />
+    <Compile Include="OverviewReading.fs" />
+    <Compile Include="AccountNames.fs" />
     <Compile Include="BusTests.fs" />
     <Compile Include="AccountIdTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
@@ -13,7 +18,6 @@
     <Compile Include="RatesDownload.fs" />
     <Compile Include="RatesTests.fs" />
     <Compile Include="SecuritiesTests.fs" />
-    <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="Property/Generators.fs" />
     <Compile Include="SqliteBusTests.fs" />
     <Compile Include="SendContractTests.fs" />

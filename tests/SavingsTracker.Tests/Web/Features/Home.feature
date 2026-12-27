@@ -120,7 +120,9 @@ Feature: Home page
     And the web account "Currency Import" has no transactions
 
   Scenario: A failing subscriber is a failed save and stores nothing
-    Given a web account named "Failing Import" exists and its page has been opened
+    # Own database: its failing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a web account named "Failing Import" exists and its page has been opened
     And a subscriber of written transactions fails
     When I post the CSV file
       """
@@ -133,7 +135,9 @@ Feature: Home page
     And the web account "Failing Import" has no transactions
 
   Scenario: A throwing subscriber is a failed save, is rolled back and leaves the app usable
-    Given a web account named "Throwing Import" exists and its page has been opened
+    # Own database: its throwing subscriber would receive the messages of other tests.
+    Given a database of its own
+    And a web account named "Throwing Import" exists and its page has been opened
     And a subscriber of written transactions throws once
     When I post the CSV file
       """
@@ -152,6 +156,8 @@ Feature: Home page
     And the web account "Throwing Import" has cash 1000.00
 
   Scenario: An empty tracker shows the five categories at zero and the total
+    # Own database: the allocation adds up the accounts of every test.
+    Given a database of its own
     When I open the home page
     Then the page reports "Allocation (SEK)"
     And the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
@@ -162,7 +168,9 @@ Feature: Home page
     And the row "Total" shows "0.0 %" under "Share"
 
   Scenario: Values and shares show in category order
-    Given the quote for US0378331005 changes to 250.00
+    # Own database: the allocation adds up the accounts of every test.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
     And a web account named "Allocation Home"
     And the web account has a deposit of 100.00 on 2025-09-01
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
@@ -178,7 +186,9 @@ Feature: Home page
     And the row "Total" shows "100.0 %" under "Share"
 
   Scenario: An uncategorised holding shows its row before the total
-    Given the quote for US0378331005 changes to 250.00
+    # Own database: the allocation adds up the accounts of every test.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
     And a web account named "Allocation Uncategorised"
     And the web account has a deposit of 100.00 on 2025-09-01
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
@@ -189,7 +199,9 @@ Feature: Home page
     And the row "Stocks" shows "0.00" under "Value"
 
   Scenario: Categorising a security on the securities page moves its value on the home page
-    Given the quote for US0378331005 changes to 250.00
+    # Own database: the allocation adds up the accounts of every test.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
     And a web account named "Allocation Moves"
     And the web account has a deposit of 100.00 on 2025-09-01
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
@@ -200,7 +212,9 @@ Feature: Home page
     And the row "Gold" shows "78.1 %" under "Share"
 
   Scenario: Accounts in several currencies still show the allocation in SEK
-    Given the web rates have been refreshed
+    # Own database: exchange rates revalue the accounts of every test.
+    Given a database of its own
+    And the web rates have been refreshed
     And a web account named "Krona Cash"
     And the web account has a deposit of 100.00 on 2025-09-01
     When I create a current account in the currency "USD" named "Dollar Cash"
