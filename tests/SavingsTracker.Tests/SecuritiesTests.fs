@@ -2,6 +2,7 @@ namespace SavingsTracker.Tests
 
 open System
 open System.IO
+open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Threading.Tasks
 open global.Xunit
@@ -11,6 +12,7 @@ open WireMock.ResponseBuilders
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
+open SavingsTracker.Avanza.Import
 open SavingsTracker.Securities
 
 /// Contract checks for the securities library (ADR 0004). Each fact gets a temporary SQLite file
@@ -966,3 +968,233 @@ module SecuritiesTests =
             Assert.Equal<SecurityError list>([ ParseFailed(isin apple, "the quote has no currency or price") ], report.Failed)
 
             Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    // ----- simultaneous work -----
+
+    let private volvo = "SE0000115446"
+
+    let private volvoCsv =
+        """Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+2025-07-15;Köp;8;45,25;-362,00;SEK;;SE0000115446"""
+
+    /// Serves Volvo's listing.
+    let private stubVolvo (stub: WireMockServer) =
+        stubListings stub volvo [ "VOLVO AB-B SHS", "VOLV/B", "SS" ]
+
+    /// Serves Volvo's quotes once they are released, each in SEK at the price for the request's number.
+    let private stubHeldVolvoQuote (stub: WireMockServer) (requests: HeldRequests) (priceFor: int -> int) =
+        let answer () =
+            sprintf
+                """{ "chart": { "result": [ { "meta": { "currency": "SEK", "regularMarketPrice": %d } } ], "error": null } }"""
+                (requests.Hold() |> priceFor)
+
+        stub
+            .Given(Request.Create().WithPath("/v8/finance/chart/VOLV-B.ST").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(fun _ -> answer ()))
+        |> ignore
+
+    /// A price of its own for each request, so a test can tell whose price was stored.
+    let private distinctPrice (request: int) = 100 + request
+
+    let private finished (action: Task<'a>) : 'a =
+        Assert.True(action.Wait Waiting.limit, "The action did not finish.")
+        action.Result
+
+    /// Runs both actions at once and gives back their results. Neither gets its quote before both have
+    /// asked for one, so both have read what is stored before either writes.
+    let private overlapping (requests: HeldRequests) (first: unit -> 'a) (second: unit -> 'a) : 'a list =
+        let running = [ Task.Run first; Task.Run second ]
+        requests.WaitForAll()
+        requests.Release()
+        List.map finished running
+
+    let private countOf (connection: Connection) (table: string) : int =
+        (Connection.readDatabase connection).query (sprintf "select 1 from %s" table, []) |> List.length
+
+    [<Fact>]
+    let ``two callers resolving one new ISIN at once both get the security, which is stored and announced once`` () =
+        withServices (fun stub _ _ connection ->
+            use requests = new HeldRequests(2)
+            stubVolvo stub
+            stubHeldVolvoQuote stub requests distinctPrice
+            let sent = ConcurrentQueue<objnull>()
+
+            let bus =
+                busAnswering (fun message ->
+                    sent.Enqueue message
+                    Ok())
+
+            let resolve () = Securities.resolve (sourcesOf stub) bus connection (isin volvo)
+            let securities = overlapping requests resolve resolve |> List.map resolved
+
+            let stored = Securities.read (Connection.readDatabase connection) (isin volvo) |> Option.get
+            Assert.Equal<Security list>([ stored; stored ], securities)
+            Assert.Equal(1, countOf connection "se_security")
+            Assert.Equal(1, countOf connection "se_price")
+
+            let price, currency, pricedOn = priced stored
+
+            let expected: objnull list =
+                [
+                    ({ Isin = isin volvo; Price = price; Currency = currency; PricedOn = pricedOn }: PriceUpdated)
+                    ({ Isin = isin volvo; Category = Stocks }: SecurityCategorised)
+                ]
+
+            Assert.Equal<objnull list>(expected, List.ofSeq sent)
+
+            // The caller that found the other's security left no unit of work open.
+            let work = connection.beginTransaction ()
+            work.Database.execute ("delete from se_price", []) |> ignore
+            work.commit ())
+
+    /// Creates a savings account in SEK with a name of its own.
+    let private newAccount (database: DatabaseFixture) (name: string) : AccountId =
+        let accountId = AccountNames().AccountOf name
+        database.CreateAccount(accountId, SEK)
+        accountId
+
+    // The next three have a database with every module's tables. It is their own, because securities and
+    // prices are shared by every account.
+
+    [<Fact>]
+    let ``two imports naming one new ISIN at once both store their transactions`` () =
+        use tracker = new TrackerDatabase()
+        use stub = WireMockServer.Start()
+        use requests = new HeldRequests(2)
+        let database = DatabaseFixture(lazy tracker)
+        stubVolvo stub
+        stubHeldVolvoQuote stub requests distinctPrice
+
+        let importInto (accountId: AccountId) () =
+            Import.parse (sourcesOf stub) database.Bus database.Connection accountId volvoCsv
+
+        let first, second = newAccount database "First", newAccount database "Second"
+        let outcomes = overlapping requests (importInto first) (importInto second)
+
+        for outcome in outcomes do
+            match outcome with
+            | Ok written -> Assert.Equal(1, written)
+            | Error errors -> failwithf "Expected the import to succeed but got: %A" errors
+
+        Assert.Equal(1, countOf database.Connection "se_security")
+
+    /// A savings account that holds eight Volvo shares, stored today at 100 SEK, in a database of its own.
+    type private HeldVolvo() =
+        let tracker = new TrackerDatabase()
+        let stub = WireMockServer.Start()
+        let database = DatabaseFixture(lazy tracker)
+        let accountId = newAccount database "Refreshed"
+        let announced = ConcurrentQueue<Price>()
+
+        do
+            stubVolvo stub
+            stubQuote stub "VOLV-B.ST" "SEK" "100"
+            Assert.Equal(Ok 1, Import.parse (sourcesOf stub) database.Bus database.Connection accountId volvoCsv)
+            stub.Reset()
+
+        /// The scenario's bus, which also records the prices it is sent.
+        let bus =
+            { new MessageBus with
+                member _.send<'a> (work: Database) (message: 'a) =
+                    match box message with
+                    | :? PriceUpdated as update -> announced.Enqueue update.Price
+                    | _ -> ()
+
+                    database.Bus.send work message
+
+                member _.subscribe<'a, 'error>(handler: Database -> 'a -> Result<unit, 'error>) : unit =
+                    database.Bus.subscribe handler }
+
+        member _.Stub = stub
+
+        /// Refreshes Volvo's price as of tomorrow.
+        member _.Refresh() : RefreshReport =
+            Securities.refreshPrices (sourcesOf stub) bus database.Connection tomorrow [ isin volvo ]
+
+        /// Checks the prices announced, in order, and that the last one is tomorrow's only price and
+        /// the one the overview values the account at.
+        member _.AssertAnnounced(expected: int list) =
+            let prices = expected |> List.map (fun price -> Price.parse (string price) |> Result.defaultWith failwith)
+            Assert.Equal<Price list>(prices, List.ofSeq announced)
+
+            // Today's price and tomorrow's.
+            Assert.Equal(2, countOf database.Connection "se_price")
+            let stored = Securities.read database.ReadDatabase (isin volvo) |> Option.get
+            Assert.Equal(Priced(List.last prices, SEK, tomorrow), stored.Quote)
+
+            MessageQueue.waitUntilHandled database.Connection
+            Assert.Empty(MessageQueue.errors database.Connection)
+
+            match OverviewReading.caughtUp database.ReadDatabase accountId with
+            | SavingsTracker.Accounts.Account.Savings account ->
+                let position = Assert.Single account.Securities
+                Assert.Equal(8m * decimal (List.last expected), Money.value position.CurrentValue.InAccountCurrency)
+            | other -> failwithf "Expected a savings account but got: %A" other
+
+        interface IDisposable with
+            member _.Dispose() =
+                stub.Dispose()
+                (tracker :> IDisposable).Dispose()
+
+    let private updatedReport = { emptyReport with Updated = [ isin volvo ] }
+
+    [<Fact>]
+    let ``two overlapping refreshes that fetch one new price store and announce it once`` () =
+        use held = new HeldVolvo()
+        use requests = new HeldRequests(2)
+        stubHeldVolvoQuote held.Stub requests (fun _ -> 110)
+
+        let reports = overlapping requests held.Refresh held.Refresh
+
+        held.AssertAnnounced [ 110 ]
+
+        // Which of the two saves first is up to the threads.
+        Assert.Equal<Set<Isin list * Isin list>>(
+            Set.ofList [ [ isin volvo ], []; [], [ isin volvo ] ],
+            reports |> List.map (fun report -> report.Updated, report.Unchanged) |> Set.ofList
+        )
+
+    [<Fact>]
+    let ``a refresh that fetches the price it started from replaces one stored in the meantime`` () =
+        use held = new HeldVolvo()
+        use requests = new HeldRequests(1)
+        stubHeldVolvoQuote held.Stub requests (fun _ -> 100)
+        let slow = Task.Run held.Refresh
+        requests.WaitForAll()
+
+        // The slow refresh has read 100 and waits for its quote.
+        held.Stub.Reset()
+        stubQuote held.Stub "VOLV-B.ST" "SEK" "110"
+        Assert.Equal(updatedReport, held.Refresh())
+
+        requests.Release()
+        Assert.Equal(updatedReport, finished slow)
+        held.AssertAnnounced [ 110; 100 ]
+
+    /// Runs the check on a stored security while another unit of work holds the write lock.
+    let private assertPassesWhileLocked (check: SecuritySources -> MessageBus -> Connection -> unit) =
+        withServices (fun stub bus _ connection ->
+            stubVolvo stub
+            stubQuote stub "VOLV-B.ST" "SEK" "100"
+            Securities.resolve (sourcesOf stub) bus connection (isin volvo) |> resolved |> ignore
+            let writing = connection.beginTransaction ()
+
+            try
+                let checking = Task.Run(fun () -> check (sourcesOf stub) bus connection)
+
+                // Far less than the 30 seconds a second unit of work waits for the lock.
+                Assert.True(checking.Wait(TimeSpan.FromSeconds 10.0), "The action waited for the write lock.")
+            finally
+                writing.rollback ())
+
+    [<Fact>]
+    let ``a stored security resolves while another unit of work holds the write lock`` () =
+        assertPassesWhileLocked (fun sources bus connection ->
+            let security = Securities.resolve sources bus connection (isin volvo) |> resolved
+            Assert.Equal(Price.parse "100", Ok(priceOf security)))
+
+    [<Fact>]
+    let ``a refresh looks up its securities while another unit of work holds the write lock`` () =
+        assertPassesWhileLocked (fun sources bus connection ->
+            let report = Securities.refreshPrices sources bus connection today [ isin volvo ]
+            Assert.Equal({ emptyReport with AlreadyChecked = [ isin volvo ] }, report))

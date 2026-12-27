@@ -3,7 +3,6 @@ namespace SavingsTracker.Tests
 open System
 open System.Globalization
 open System.IO
-open System.Threading
 open System.Threading.Tasks
 open global.Xunit
 open WireMock.Server
@@ -452,14 +451,10 @@ module RatesTests =
     /// rate for USD, the first with 2, the second with 3 and so on, so a test can tell whose rates were
     /// stored.
     type private HeldFeed(expectedRequests: int) =
-        let arrived = new CountdownEvent(expectedRequests)
-        let released = new ManualResetEventSlim(false)
-        let requests = ref 1
+        let requests = new HeldRequests(expectedRequests)
 
         let respond () =
-            let usd = Interlocked.Increment requests
-            arrived.Signal() |> ignore
-            released.Wait patience |> ignore
+            let usd = requests.Hold() + 1
 
             sprintf
                 """<Cube><Cube time="2026-11-27"><Cube currency="USD" rate="%d"/><Cube currency="SEK" rate="11.5"/><Cube currency="GBP" rate="0.85"/></Cube></Cube>"""
@@ -476,18 +471,15 @@ module RatesTests =
         member _.Url = urlOf server
 
         /// Waits until every expected request has arrived.
-        member _.WaitForRequests() =
-            Assert.True(arrived.Wait patience, "The feed did not receive the expected requests.")
+        member _.WaitForRequests() = requests.WaitForAll()
 
-        member _.Release() = released.Set()
+        member _.Release() = requests.Release()
 
         interface IDisposable with
             member _.Dispose() =
-                released.Set()
+                requests.Release()
                 server.Stop()
                 server.Dispose()
-                arrived.Dispose()
-                released.Dispose()
 
     let private finished (refresh: Task<'a>) : 'a =
         Assert.True(refresh.Wait patience, "The refresh did not finish.")

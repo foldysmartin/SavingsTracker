@@ -24,14 +24,20 @@ Securities -> SQLite : Read the stored securities and when each was last checked
 note right
   Securities checked today and unquoted ones are skipped.
   The rest go oldest first, each in its own unit of work.
+  The read does not wait for a unit of work that is saving something else.
 end note
 Securities -> Yahoo : Get the latest price for each due security (Yahoo /v8/finance/chart)
 note right: No unit of work is open during the request, so other saves go on.
-Securities -> SQLite : Begin a unit of work and save the new price and the check date (se_*)
+Securities -> SQLite : Begin a unit of work and read the latest stored price (se_*)
+note right
+  Another refresh may have stored a price during the request (the button and the daily job
+  can overlap). A price equal to the latest one is unchanged. A different one replaces
+  the day's price, so the refresh that saves last decides it.
+end note
+Securities -> SQLite : Save the check date and, when it changed, the new price (se_*)
 Securities -> SqliteBus : Announce the new price (PriceUpdated),\nonly when the price changed
 note right
-  The bus stores the message in the same unit of work and delivers it after the commit.
-  Accounts.Overview subscribes and revalues every account holding the security; see overview-savings.
+  How the message reaches its subscribers: see deliver-messages.
   A message that cannot be stored rolls that security back and is reported as a failure.
 end note
 Securities -> SQLite : Commit the security

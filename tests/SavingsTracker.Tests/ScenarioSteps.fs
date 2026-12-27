@@ -154,8 +154,7 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
         let sources = SecurityServices.sourcesAt securities.Value.Url
 
         // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <-
-            Some(database.WhileResolving(fun () -> Import.parse sources database.Bus database.Connection accountId csv))
+        importOutcome <- Some(Import.parse sources database.Bus database.Connection accountId csv)
 
     [<When("I import the file with (CRLF|CR) line endings")>]
     member this.WhenIImportTheFileWithLineEndings(name: string) =
