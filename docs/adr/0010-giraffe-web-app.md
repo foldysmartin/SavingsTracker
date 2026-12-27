@@ -28,9 +28,11 @@ The web app is F# on Giraffe, using compiled `Giraffe.ViewEngine` nodes for its 
   views open `Giraffe.ViewEngine`, because its element names (`form`, `select`, `option`) collide
   with Giraffe's core combinators.
 - Antiforgery uses ASP.NET Core's antiforgery service. The token is generated on the GET and
-  rendered as a hidden input named `__RequestVerificationToken`; both POSTs validate it. Giraffe's
+  rendered as a hidden input named `__RequestVerificationToken`; every POST validates it. Giraffe's
   `Csrf.csrfTokenHtml` is not used: it writes the header name into the `name` attribute, which
-  the antiforgery service does not read.
+  the antiforgery service does not read. Its `Csrf.validateCsrfToken` is not used either: it also
+  answers 403 when a later handler throws. `RequestContext.validateCsrfToken` answers 403 only for a
+  missing or invalid token.
 - Tailwind CSS v4.3.5 runs through the standalone CLI, pinned as `TailwindVersion` in
   `SavingsTracker.Web.fsproj`:
 

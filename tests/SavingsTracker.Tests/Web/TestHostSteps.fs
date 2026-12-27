@@ -635,6 +635,12 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<Given("the database cannot commit")>]
     member _.GivenTheDatabaseCannotCommit() = StorageFault.breakCommits (isolatedWeb().Connection)
 
+    [<When("the exchange rates are lost")>]
+    member _.WhenTheExchangeRatesAreLost() =
+        let work = isolatedWeb().Connection.beginTransaction ()
+        work.Database.execute ("drop table er_snapshot", []) |> ignore
+        work.commit ()
+
     [<When("the database works again")>]
     member _.WhenTheDatabaseWorksAgain() = StorageFault.repair (isolatedWeb().Connection)
 
@@ -1195,13 +1201,20 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.WhenIOpenTheRatesPage() =
         openPage "/rates"
 
-    /// Opens the rates page to obtain a token, then posts the refresh and keeps the response.
-    member private _.RefreshRates() =
-        let _, page = (isolatedWeb().Get "/rates").Result
+    /// Posts the refresh with the token of the given page and keeps the response.
+    member private _.RefreshRatesFrom(page: string) =
         let token = web.Value.TokenOf page
         let status, html = (web.Value.PostForm("/rates/refresh", [ "__RequestVerificationToken", token ])).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
+
+    /// Opens the rates page to obtain a token, then refreshes from it.
+    member private this.RefreshRates() =
+        let _, page = (isolatedWeb().Get "/rates").Result
+        this.RefreshRatesFrom page
+
+    [<When("I refresh the rates from the open page")>]
+    member this.WhenIRefreshTheRatesFromTheOpenPage() = this.RefreshRatesFrom(isolatedWeb().LastPage)
 
     [<When("I refresh the rates")>]
     member this.WhenIRefreshTheRates() = this.RefreshRates()

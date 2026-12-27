@@ -473,28 +473,28 @@ let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpH
 let webApp: HttpHandler =
     choose [
         GET >=> route "/login" >=> Csrf.generateCsrfToken >=> Api.Login.loginPageHandler
-        POST >=> route "/login" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> Api.Login.signInHandler
+        POST >=> route "/login" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> Api.Login.signInHandler
 
         Api.Login.requireSignIn
         >=> choose [
             GET >=> route "/logout" >=> Csrf.generateCsrfToken >=> Api.Login.logoutPageHandler
-            POST >=> route "/logout" >=> Csrf.validateCsrfToken >=> Api.Login.signOutHandler
+            POST >=> route "/logout" >=> validateCsrfToken >=> Api.Login.signOutHandler
 
             route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
 
-            POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
-            POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
-            POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
-            POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
+            POST >=> route "/current" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
+            POST >=> route "/savings" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
+            POST >=> route "/prices/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
+            POST >=> routef cashRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
 
             GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
-            POST >=> routef categoryRoute (fun (rawIsin: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
+            POST >=> routef categoryRoute (fun (rawIsin: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
             GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
-            POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
+            POST >=> route "/rates/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
             GET >=> routef transactionsRoute transactionsHandler
             GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
-            POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
-            POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
+            POST >=> routef transactionsRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
+            POST >=> routef importRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
         ]
     ]
 
