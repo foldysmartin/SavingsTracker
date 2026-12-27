@@ -731,6 +731,9 @@ type TestHostSteps() =
     [<When("I import the CSV into \"([^\"]+)\"")>]
     member this.WhenIImportTheCsvInto(name: string, text: string) = this.ImportInto(name, text)
 
+    [<When("I import the CSV with a byte order mark into \"([^\"]+)\"")>]
+    member this.WhenIImportTheCsvWithAByteOrderMarkInto(name: string, text: string) = this.ImportInto(name, "\uFEFF" + text)
+
     [<When("I import an empty file into \"([^\"]+)\"")>]
     member this.WhenIImportAnEmptyFileInto(name: string) =
         this.ImportInto(name, "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n")

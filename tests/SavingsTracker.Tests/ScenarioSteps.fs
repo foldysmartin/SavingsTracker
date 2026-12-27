@@ -159,6 +159,11 @@ type ScenarioSteps() =
         importOutcome <-
             Some(database.WhileResolving(fun () -> Import.parse sources bus database.Connection accountId csv))
 
+    [<When("I import the file with (CRLF|CR) line endings")>]
+    member this.WhenIImportTheFileWithLineEndings(name: string) =
+        let ending = if name = "CRLF" then "\r\n" else "\r"
+        this.WhenIImportTheCsv(csv.ReplaceLineEndings ending)
+
     [<When("I import the CSV")>]
     member this.WhenIImportTheCsv(text: string) =
         csv <- text

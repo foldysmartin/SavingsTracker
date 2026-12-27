@@ -2,6 +2,7 @@ namespace SavingsTracker.Avanza.Import
 
 open System
 open System.Globalization
+open System.IO
 open SavingsTracker.Securities
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
@@ -50,20 +51,19 @@ module private Csv =
             "ISIN"
         ]
 
-    let private splitLines (text: string) =
-        text.Replace("\r\n", "\n").Replace('\r', '\n').Split '\n'
-        |> Array.toList
-        |> List.mapi (fun index line -> index + 1, line)
+    /// The lines of the text, each with its 1-based number.
+    let private numberedLines (text: string) =
+        use reader = new StringReader(text)
 
-    let private stripBom (text: string) =
-        if text.Length > 0 && text.[0] = '﻿' then text.Substring 1 else text
+        List.unfold (fun () -> reader.ReadLine() |> Option.ofObj |> Option.map (fun line -> line, ())) ()
+        |> List.mapi (fun index line -> index + 1, line)
 
     let private split (line: string) = line.Split ';'
 
     let private field (header: Map<string, int>) (fields: string array) (name: string) =
-        match Map.tryFind name header with
-        | Some index when index < fields.Length -> fields.[index].Trim()
-        | _ -> ""
+        match Array.tryItem header.[name] fields with
+        | Some value -> value.Trim()
+        | None -> ""
 
     type Parsed =
         {
@@ -76,7 +76,7 @@ module private Csv =
     /// Splits the export into a header map and the data rows it can address.
     let read (text: string) : Result<Parsed, ParseError list> =
         let lines =
-            splitLines (stripBom text)
+            numberedLines text
             |> List.filter (fun (_, line) -> not (String.IsNullOrWhiteSpace line))
 
         match lines with
@@ -172,13 +172,14 @@ module private Convert =
         | true, value -> Ok value
         | false, _ -> Error(sprintf "not a date (yyyy-MM-dd): %s" row.Date)
 
-/// The domain kind a row contributes to, which is also the group it belongs to.
+/// The domain kind a row contributes to, which is also the group it belongs to. Groups of one day
+/// are stored in the order of these cases, so a buy comes before a sell of the shares it bought.
 type private Kind =
     | BuyKind
-    | SellKind
-    | DividendKind
     | DepositKind
+    | DividendKind
     | LendingInterestKind
+    | SellKind
 
 /// A row after conversion, before rows sharing a trading event are merged.
 type private ParsedRow =
@@ -308,29 +309,16 @@ module private Parse =
             Error [ ParseFailed errors ]
 
 module private Merge =
-    let private kindName (kind: Kind) =
-        match kind with
-        | BuyKind -> "Buy"
-        | SellKind -> "Sell"
-        | DividendKind -> "Dividend"
-        | DepositKind -> "Deposit"
-        | LendingInterestKind -> "LendingInterest"
-
     /// Rows sharing a trading event are merged: same date, same kind and same security. A sale
     /// and a redemption both store as a sell but are separate events, so the export's own type
     /// separates them.
     let private groupKey (row: ParsedRow) =
-        let isin =
-            match row.Isin with
-            | Some value -> Isin.value value
-            | None -> ""
-
         let source =
             match row.Kind with
             | SellKind -> row.Source
             | _ -> ""
 
-        row.Date, kindName row.Kind, isin, source
+        row.Date, row.Kind, row.Isin, source
 
     let private zero (currency: Currency) : Money =
         match Money.parse currency "0" with
@@ -354,6 +342,14 @@ module private Merge =
         let withTotal (amounts: Money list) =
             addAll currency amounts |> Result.mapError CurrencyMismatch
 
+        let sellAt price =
+            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
+            | Ok proceeds, Ok totalFee ->
+                let fee = if List.isEmpty fees then None else Some totalFee
+                Ok(Sell(head.Isin.Value, head.Date, price, proceeds, fee, quantityOf quantities))
+            | Error error, _
+            | _, Error error -> Error error
+
         match head.Kind with
         | BuyKind ->
             match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
@@ -364,10 +360,8 @@ module private Merge =
             | _, Error error -> Error error
         | SellKind when head.Source = "Inlösen" ->
             // A redemption arrives as two half-filled rows: one carries the shares, the other
-            // the proceeds. Each field is taken from the row that carries it, and two rows
-            // carrying different values for one field is a disagreement an operator must settle.
-            let isin = head.Isin.Value
-
+            // the proceeds. Two rows carrying different values for one field is a disagreement an
+            // operator must settle.
             let disagreeing (field: Field, value: ParsedRow -> string) =
                 let values =
                     rows
@@ -394,50 +388,11 @@ module private Merge =
                     | AmountField -> "Belopp"
                     | FeeField -> "Courtage"
 
-                Error(RedemptionDisagreement(isin, head.Date, name))
+                Error(RedemptionDisagreement(head.Isin.Value, head.Date, name))
             | None ->
-                let quantity =
-                    rows
-                    |> List.filter (fun row -> Set.contains QuantityField row.Present)
-                    |> List.sumBy (fun row -> Quantity.value row.Quantity)
-                    |> quantityOf
-
-                let unitPrice =
-                    rows
-                    |> List.filter (fun row -> Set.contains PriceField row.Present)
-                    |> List.tryHead
-                    |> Option.map (fun row -> row.Price)
-                    |> Option.defaultValue head.Price
-
-                let proceeds =
-                    rows
-                    |> List.filter (fun row -> Set.contains AmountField row.Present)
-                    |> List.map (fun row -> row.Amount)
-                    |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
-
-                let totalFee =
-                    rows
-                    |> List.choose (fun row -> if Set.contains FeeField row.Present then row.Fee else None)
-                    |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
-
-                match proceeds, totalFee with
-                | Ok totalProceeds, Ok feeTotal ->
-                    let fee =
-                        if rows |> List.exists (fun row -> Set.contains FeeField row.Present) then
-                            Some feeTotal
-                        else
-                            None
-
-                    Ok(Sell(isin, head.Date, unitPrice, totalProceeds, fee, quantity))
-                | Error error, _
-                | _, Error error -> Error(CurrencyMismatch error)
-        | SellKind ->
-            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
-            | Ok proceeds, Ok totalFee ->
-                let fee = if List.isEmpty fees then None else Some totalFee
-                Ok(Sell(head.Isin.Value, head.Date, Price.weightedAverage prices, proceeds, fee, quantityOf quantities))
-            | Error error, _
-            | _, Error error -> Error error
+                // A row without a price has price zero, so the highest price is the one carried.
+                sellAt (rows |> List.map (fun row -> row.Price) |> List.max)
+        | SellKind -> sellAt (Price.weightedAverage prices)
         | DividendKind ->
             // A dividend group mixes paid dividends, withheld tax and ADR fees. Shares and the
             // paid amount come from the dividend rows only; the other two fold into their own
@@ -470,46 +425,28 @@ module private Merge =
             withTotal (rows |> List.map (fun row -> row.Amount))
             |> Result.map (fun amount -> LendingInterest(head.Date, amount))
 
-    /// An ADR fee row with no dividend of its own date is attached, in memory, to the dividend
-    /// row of the same security dated most recently before it in this file. A same-date fee
-    /// needs no attachment because grouping already folds it into that dividend. A fee with no
-    /// earlier dividend fails the import, because an operator has to resolve it.
+    /// Dates each ADR fee row, in memory, to the most recent dividend of the same security that is
+    /// not after it in this file, so that grouping folds the fee into that dividend. A fee with no
+    /// such dividend fails the import, because an operator has to resolve it.
     let private attachAdrFees (rows: ParsedRow list) : Result<ParsedRow list, ImportError> =
-        let isDividend (row: ParsedRow) =
-            row.Kind = DividendKind && row.Source = "Utdelning"
+        let attach (row: ParsedRow) =
+            if row.Source <> "ADR-avgift" then
+                Ok row
+            else
+                rows
+                |> List.filter (fun other -> other.Source = "Utdelning" && other.Isin = row.Isin && other.Date <= row.Date)
+                |> List.map (fun dividend -> dividend.Date)
+                |> List.sortDescending
+                |> List.tryHead
+                |> function
+                    | Some date -> Ok { row with Date = date }
+                    | None -> Error(UnattachableAdr(row.Isin.Value, row.Date))
 
-        let isFee (row: ParsedRow) = row.Kind = DividendKind && row.Source = "ADR-avgift"
+        let attached = rows |> List.map attach
 
-        let hasSameDateDividend (fee: ParsedRow) =
-            rows
-            |> List.exists (fun row -> isDividend row && row.Isin = fee.Isin && row.Date = fee.Date)
-
-        let rec collect remaining =
-            match List.tryFindIndex (fun row -> isFee row && not (hasSameDateDividend row)) remaining with
-            | None -> Ok remaining
-            | Some index ->
-                let fee = remaining.[index]
-                let rest = List.removeAt index remaining
-
-                let target =
-                    rest
-                    |> List.indexed
-                    |> List.filter (fun (_, row) ->
-                        isDividend row
-                        && row.Isin = fee.Isin
-                        && row.Date < fee.Date)
-                    |> List.sortByDescending (fun (_, row) -> row.Date)
-                    |> List.tryHead
-
-                match target with
-                | None -> Error(UnattachableAdr(fee.Isin.Value, fee.Date))
-                | Some(targetIndex, dividend) ->
-                    // The fee becomes an ADR-fee row of the dividend's own date, so the existing
-                    // grouping folds it into that dividend's adrFee.
-                    let moved = { fee with Date = dividend.Date }
-                    collect (rest |> List.updateAt targetIndex dividend |> List.append [ moved ])
-
-        collect rows
+        match attached |> List.tryPick (function Error error -> Some error | Ok _ -> None) with
+        | Some error -> Error error
+        | None -> Ok(attached |> List.choose (function Ok row -> Some row | Error _ -> None))
 
     /// Groups the rows and merges each group, in a stable order.
     let rows (rows: ParsedRow list) : Result<Transaction list, ImportError list> =
@@ -552,7 +489,7 @@ module Import =
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
         | TransactionError.BusFailed(_, error) -> [ handlerFailure error ]
 
-    /// The securities the transactions name, each once, in order of first appearance.
+    /// The securities the transactions name, in order of appearance.
     let private securitiesNamed (transactions: Transaction list) : Isin list =
         transactions
         |> List.choose (function
@@ -563,7 +500,6 @@ module Import =
             | LendingInterest _
             | InterestPayment _
             | CapitalGainsTax _ -> None)
-        |> List.distinct
 
     let private unresolved (error: SecurityError) : ImportError =
         match error with
@@ -588,41 +524,43 @@ module Import =
 
             reraise ()
 
-    /// Applies the transactions, dropping any the unique index rejected and retrying once on a
-    /// fresh unit of work. The failed unit is rolled back before the retry, so nothing of the
-    /// rejected attempt survives. Returns the unit the caller commits or rolls back.
+    /// Applies the transactions on a unit of work of their own, committed when all were written and
+    /// rolled back otherwise.
+    let private applyOnce
+        (bus: MessageBus)
+        (connection: Connection)
+        (accountId: AccountId)
+        (transactions: Transaction list)
+        : Result<int, TransactionError> =
+        let work = connection.beginTransaction ()
+        let send message = bus.send work.Database message
+
+        match applyOrRollBack work (fun () -> Transactions.apply send work.Database accountId transactions) with
+        | Ok inserted ->
+            work.commit ()
+            Ok inserted
+        | Error error ->
+            work.rollback ()
+            Error error
+
+    /// Applies the transactions, dropping any the unique index rejected and retrying once, so
+    /// nothing of the rejected attempt survives.
     let private applyWithRetry
         (bus: MessageBus)
         (connection: Connection)
         (accountId: AccountId)
         (transactions: Transaction list)
-        : Result<int * UnitOfWork, ImportError list> =
-        let work = connection.beginTransaction ()
-        let send message = bus.send work.Database message
-
-        match applyOrRollBack work (fun () -> Transactions.apply send work.Database accountId transactions) with
-        | Ok inserted -> Ok(inserted, work)
+        : Result<int, ImportError list> =
+        match applyOnce bus connection accountId transactions with
         | Error(TransactionError.Duplicates duplicates) ->
-            work.rollback ()
-            let retry = connection.beginTransaction ()
-            let sendRetry message = bus.send retry.Database message
-
-            let remaining = transactions |> List.filter (fun transaction -> not (List.contains transaction duplicates))
-
-            match applyOrRollBack retry (fun () -> Transactions.apply sendRetry retry.Database accountId remaining) with
-            | Ok inserted -> Ok(inserted, retry)
-            | Error(TransactionError.Duplicates _) ->
-                retry.rollback ()
-                Error [ DuplicatesRemained ]
-            | Error error ->
-                retry.rollback ()
-                Error(errorOf error)
-        | Error error ->
-            work.rollback ()
-            Error(errorOf error)
+            transactions
+            |> List.filter (fun transaction -> not (List.contains transaction duplicates))
+            |> applyOnce bus connection accountId
+        | outcome -> outcome
+        |> Result.mapError errorOf
 
     /// Parses, merges and stores the CSV text for the account. The import opens its own units of
-    /// work and commits the one it finishes on, or rolls it back when anything failed.
+    /// work.
     let parse
         (sources: SecuritySources)
         (bus: MessageBus)
@@ -657,9 +595,4 @@ module Import =
             // resolved stays stored when the import fails.
             match Securities.resolveMany sources bus connection (securitiesNamed transactions) with
             | Error errors -> Error(List.map unresolved errors)
-            | Ok _ ->
-                match applyWithRetry bus connection accountId transactions with
-                | Ok(inserted, work) ->
-                    work.commit ()
-                    Ok inserted
-                | Error errors -> Error errors
+            | Ok _ -> applyWithRetry bus connection accountId transactions

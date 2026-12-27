@@ -276,7 +276,7 @@ Feature: AVANZA transaction import
       """
       Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
       2026-03-20;Köp;10;20,00;-200,00;SEK;;US87901J1051
-      2026-03-24;Inlösen;;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;;;2044,01;SEK;;US87901J1051
       2026-03-24;Inlösen;-10;22;;SEK;5,00;US87901J1051
       """
     When I import the file
@@ -540,3 +540,104 @@ Feature: AVANZA transaction import
       """
     Then the import fails because the account holds SEK and not EUR
     And no transactions are stored
+
+  Scenario: Every missing required header is named
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta
+      2025-07-15;Köp;8;45,25;-3622,46;SEK
+      """
+    When I import the file
+    Then the import fails with a parse error on line 1
+    And the reason names "Courtage, ISIN"
+
+  Scenario: A trade without an ISIN is an error
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;
+      """
+    When I import the file
+    Then the import fails with a parse error on line 2
+    And the reason names "ISIN is required"
+    And no transactions are stored
+
+  Scenario: A file with CRLF line endings and a blank line names the failing line
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+
+      2025-07-16;Swap;1;10,00;-10,00;SEK;;IE00B77D4428
+      """
+    When I import the file with CRLF line endings
+    Then the import fails with 1 parse errors
+    And the import fails with a parse error on line 4
+    And the reason names "Swap"
+
+  Scenario: A file with CR line endings and a blank line names the failing line
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-07-15;Köp;8;45,25;-3622,46;SEK;9,98;IE00B77D4428
+
+      2025-07-16;Swap;1;10,00;-10,00;SEK;;IE00B77D4428
+      """
+    When I import the file with CR line endings
+    Then the import fails with 1 parse errors
+    And the import fails with a parse error on line 4
+    And the reason names "Swap"
+
+  Scenario: Two sells of one security on one day merge
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-04-16;Köp;14;30,00;-420,00;SEK;;US29446M1027
+      2026-04-17;Sälj;-10;30,00;300,00;SEK;5,00;US29446M1027
+      2026-04-17;Sälj;-4;37,00;148,00;SEK;6,00;US29446M1027
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And it has quantity 14, price 32.00, proceeds 448.00 and fee 11.00
+
+  Scenario: A sell listed before the buy of the same day is stored after it
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-04-17;Sälj;-14;34,70;485,80;SEK;;US29446M1027
+      2026-04-17;Köp;14;30,00;-420,00;SEK;;US29446M1027
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And there is one sell of ISIN US29446M1027 on 2026-04-17
+
+  Scenario: Redemption rows that disagree on several fields name the first
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;-10;22;2044,01;SEK;;US87901J1051
+      2026-03-24;Inlösen;-12;22,5;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import fails with a redemption disagreement on Antal
+
+  Scenario: An ADR fee is not attached to the dividend of another security
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-05-13;Utdelning;3;0,834024;23,29;SEK;;US1104481072
+      2026-08-20;Utdelning;6;0,33;19,47;SEK;;US20030N1019
+      2026-08-20;ADR-avgift;3;0,01;-0,28;SEK;;US1104481072
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the dividend on 2026-05-13 has an adr fee of 0.28
+    And the dividend on 2026-08-20 has an adr fee of 0.00
