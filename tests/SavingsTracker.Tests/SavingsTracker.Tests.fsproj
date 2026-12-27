@@ -38,6 +38,7 @@
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="Web/LoginSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
+    <Compile Include="Concurrency/AccountConcurrencyTests.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
       <LogicalName>SavingsTracker.Tests.Import.Features.Import.feature</LogicalName>
     </EmbeddedResource>
