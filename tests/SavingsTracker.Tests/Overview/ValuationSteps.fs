@@ -152,6 +152,19 @@ type ValuationSteps() =
             (Currency.code accountCurrency)
             isin
 
+    let oneIn (currency: Currency) =
+        Money.parse currency "1" |> Result.defaultWith (fun reason -> failwith reason)
+
+    let buyOf (isin: string) =
+        Buy(
+            isinOf isin,
+            DateOnly(2025, 7, 1),
+            Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
+            oneIn accountCurrency,
+            None,
+            Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+        )
+
     let import (target: AccountId) (text: string) =
         Import.parse sources bus connection target text
 
@@ -283,21 +296,46 @@ type ValuationSteps() =
     [<When("the valuation account sells (\\d+) of (\\S+)")>]
     member _.WhenTheAccountSells(quantity: int, isin: string) = trade "Sälj" quantity isin
 
-    [<When("the overview is given a buy of the unstored security (\\S+)")>]
-    member _.WhenTheOverviewIsGivenAnUnstoredBuy(isin: string) =
-        let buy =
-            Buy(
-                isinOf isin,
-                DateOnly(2025, 7, 1),
-                Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason),
-                Money.parse accountCurrency "1" |> Result.defaultWith (fun reason -> failwith reason),
-                None,
-                Quantity.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
-            )
-
+    /// Gives the overview the transactions directly, keeps its answer and rolls back.
+    member private _.GiveTheOverview(transactions: Transaction list) =
         let work = connection.beginTransaction ()
-        refusal <- Some(Overview.updateSavings work.Database accountId [ buy ])
+        refusal <- Some(Overview.updateSavings work.Database accountId transactions)
         work.rollback ()
+
+    [<When("the overview is given a buy of the unstored security (\\S+)")>]
+    member this.WhenTheOverviewIsGivenAnUnstoredBuy(isin: string) = this.GiveTheOverview [ buyOf isin ]
+
+    [<When("the overview is given buys of the unstored securities (\\S+) and (\\S+)")>]
+    member this.WhenTheOverviewIsGivenUnstoredBuys(first: string, second: string) =
+        this.GiveTheOverview [ buyOf first; buyOf second ]
+
+    [<When("the overview is given deposits in ([A-Z]{3}), ([A-Z]{3}) and ([A-Z]{3})")>]
+    member this.WhenTheOverviewIsGivenDeposits(first: string, second: string, third: string) =
+        this.GiveTheOverview
+            [
+                for currency in [ first; second; third ] ->
+                    Deposit(DateOnly(2025, 7, 1), oneIn (currencyOf currency))
+            ]
+
+    [<Then("the overview refuses ([A-Z]{3}) because the account is in ([A-Z]{3})")>]
+    member _.ThenTheOverviewRefusesTheCurrency(refused: string, held: string) =
+        let mismatch = MoneyError.CurrencyMismatch(currencyOf held, currencyOf refused)
+        Assert.Equal(Some(Error(OverviewError.CurrencyMismatch mismatch)), refusal)
+
+    [<Then("the valuation account is stored with the kind \"([^\"]+)\"")>]
+    member _.ThenTheAccountIsStoredWithTheKind(kind: string) =
+        let stored =
+            query.query ("select kind from ov_cash where account_id = @id", [ "@id", AccountId.value accountId :> obj ])
+            |> List.map (List.map (snd >> string))
+
+        Assert.Equal<string list list>([ [ kind ] ], stored)
+
+    /// The overview schema had this column until nothing read it any more.
+    [<Given("a valuation database whose positions have a price date column")>]
+    member _.GivenPositionsWithAPriceDateColumn() =
+        let work = connection.beginTransaction ()
+        work.Database.execute ("alter table ov_security add column priced_on text", []) |> ignore
+        work.commit ()
 
     [<Then("the overview refuses the unstored security (\\S+)")>]
     member _.ThenTheOverviewRefuses(isin: string) =

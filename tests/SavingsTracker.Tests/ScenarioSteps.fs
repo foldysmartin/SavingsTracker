@@ -3,6 +3,7 @@ namespace SavingsTracker.Tests
 open System
 open System.Globalization
 open global.Xunit
+open Microsoft.Data.Sqlite
 open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
@@ -32,6 +33,7 @@ type ScenarioSteps() =
     let mutable csv: string = ""
     let mutable importOutcome: Result<int, ImportError list> option = None
     let mutable applyOutcome: Result<int, TransactionError> option = None
+    let mutable applyFailure: exn option = None
 
     // The transactions a scenario has described but not yet written, in the order it described them.
     let mutable planned: Transaction list = []
@@ -616,6 +618,67 @@ type ScenarioSteps() =
     member _.WhenIApplyAndCommit(count: int) =
         applyMany count
         database.Commit ()
+
+    /// Applies the planned transactions through a database that runs the action before each write,
+    /// then rolls back.
+    member private _.ApplyWithEachWritePrecededBy(beforeWrite: Database -> unit) =
+        let work = database.BeginWork ()
+
+        let intercepted =
+            { new Database with
+                member _.query(sql, parameters) = work.Database.query (sql, parameters)
+
+                member _.execute(sql, parameters) =
+                    beforeWrite work.Database
+                    work.Database.execute (sql, parameters) }
+
+        try
+            try
+                applyOutcome <- Some(Transactions.apply (fun _ -> Ok()) intercepted accountId planned)
+            with error ->
+                applyFailure <- Some error
+        finally
+            database.Rollback ()
+
+    [<When("I apply them while another writer stores a deposit first")>]
+    member this.WhenIApplyThemWhileAnotherWriterIsFirst() =
+        this.ApplyWithEachWritePrecededBy(fun other ->
+            match Transactions.apply (fun _ -> Ok()) other accountId [ Deposit(DateOnly(2025, 1, 1), money "5") ] with
+            | Ok 1 -> ()
+            | outcome -> failwithf "The other writer could not store its deposit: %A" outcome)
+
+    [<When("I apply them while the disk is full")>]
+    member this.WhenIApplyThemWhileTheDiskIsFull() =
+        let sqliteFull = 13
+        this.ApplyWithEachWritePrecededBy(fun _ -> raise (SqliteException("The disk is full.", sqliteFull)))
+
+    [<Then("apply reports a version conflict between (\\d+) and (\\d+)")>]
+    member _.ThenApplyReportsAVersionConflict(expected: int, actual: int) =
+        Assert.Equal(Some(Error(TransactionError.VersionConflict(expected, actual))), applyOutcome)
+
+    [<Then("apply fails with the database's own error")>]
+    member _.ThenApplyFailsWithTheDatabaseError() =
+        Assert.Equal(None, applyOutcome)
+        Assert.Equal(Some "The disk is full.", applyFailure |> Option.map (fun error -> error.Message))
+
+    /// Stores the creation row as text, as a database written earlier holds it.
+    [<Given("an account in ([A-Z]{3}) whose creation row has the kind \"([^\"]+)\"")>]
+    member _.GivenAnAccountWhoseCreationRowHasTheKind(currency: string, kind: string) =
+        accountId <-
+            AccountId.parse (Guid.NewGuid().ToString("N"))
+            |> Result.defaultWith (fun reason -> failwith reason)
+
+        let work = database.BeginWork ()
+
+        work.Database.execute (
+            """insert into tx_transaction (account_id, occurred_on, kind, amount, currency, version)
+               values (@id, '2025-01-01', @kind, 0, @currency, 1)""",
+            [ "@id", AccountId.value accountId :> obj; "@kind", kind :> obj; "@currency", currency :> obj ]
+        )
+        |> ignore
+
+        database.Commit ()
+        accountCreated <- true
 
     [<Then("apply reports (\\d+) written")>]
     member _.ThenApplyReports(count: int) =

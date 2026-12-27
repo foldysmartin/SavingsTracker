@@ -183,7 +183,10 @@ module SecuritiesTests =
             Assert.Equal(today, pricedOnOf security)
             Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple))
             Assert.Equal(1, received.Count)
-            Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], yahooPaths stub))
+            Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], yahooPaths stub)
+
+            let storedPrices = (Connection.readDatabase connection).query ("select price from se_price", [])
+            Assert.Equal<string list>([ "231.450000" ], storedPrices |> List.map (Seq.exactlyOne >> snd >> string)))
 
     [<Fact>]
     let ``a second resolve of a stored ISIN makes no request and sends no event`` () =
@@ -292,6 +295,107 @@ module SecuritiesTests =
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
 
+    [<Theory>]
+    [<InlineData("{}")>]
+    [<InlineData("[]")>]
+    let ``a listing answer that does not hold one entry per ISIN says so`` (answer: string) =
+        withServices (fun stub bus _ connection ->
+            stubListingsRaw stub apple 200 answer
+
+            let outcome = Securities.resolve (sourcesOf stub) bus connection (isin apple)
+
+            Assert.Equal(Error(ParseFailed(isin apple, "the listing answer does not match the request")), outcome))
+
+    [<Fact>]
+    let ``the listing service is asked for the ISIN`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved |> ignore
+
+            let bodies =
+                stub.LogEntries
+                |> Seq.choose (fun entry -> Option.ofObj entry.RequestMessage)
+                |> Seq.filter (fun message -> message.Path = "/v3/mapping")
+                |> Seq.map (fun message -> string message.Body)
+
+            Assert.Equal<string>("""[{"idType":"ID_ISIN","idValue":"US0378331005"}]""", Assert.Single bodies))
+
+    [<Fact>]
+    let ``an entry without a listing array is not found`` () =
+        withServices (fun stub bus _ connection ->
+            stubListingsRaw stub apple 200 """[{ "data": null }]"""
+
+            Assert.Equal(Error(NotFound(isin apple)), Securities.resolve (sourcesOf stub) bus connection (isin apple)))
+
+    [<Fact>]
+    let ``a security type and long name that are not text are left out`` () =
+        withServices (fun stub bus _ connection ->
+            stubListingsRaw stub apple 200 """[{ "data": [ { "name": "APPLE INC", "ticker": "AAPL", "exchCode": "US", "securityType": 7 } ] }]"""
+            stubQuoteRaw stub "AAPL" 200 """{ "chart": { "result": [ { "meta": { "currency": "USD", "regularMarketPrice": 231.45, "longName": 7 } } ] } }"""
+
+            let security = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
+
+            Assert.Equal("APPLE INC", security.Name)
+            Assert.Equal(None, security.Category))
+
+    /// A bus whose subscriber handles the first price update as given and accepts every later one.
+    let private busHandlingFirst (first: unit -> Result<unit, string>) =
+        let bus = InMemoryBus.create ()
+        let mutable handled = false
+
+        bus.subscribe<PriceUpdated, string> (fun _ _ ->
+            if handled then
+                Ok()
+            else
+                handled <- true
+                first ())
+
+        bus
+
+    /// Resolves twice: the failed attempt must leave nothing open that keeps the next one from writing.
+    let private assertResolvesAfterFailure (reason: string) (bus: MessageBus) =
+        withServices (fun stub _ _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            let resolve () = Securities.resolve (sourcesOf stub) bus connection (isin apple)
+
+            match resolve () with
+            | Error error -> Assert.Contains(reason, sprintf "%A" error)
+            | Ok security -> failwithf "Expected the first resolve to fail but got: %A" security
+
+            Assert.Equal(Price.parse "231.45", Ok(resolve () |> resolved |> priceOf)))
+
+    [<Fact>]
+    let ``a security resolves after its price update was refused`` () =
+        busHandlingFirst (fun () -> Error "refused") |> assertResolvesAfterFailure "refused"
+
+    [<Fact>]
+    let ``a security resolves after a subscriber threw`` () =
+        busHandlingFirst (fun () -> failwith "broken subscriber") |> assertResolvesAfterFailure "broken subscriber"
+
+    [<Fact>]
+    let ``a security that cannot be looked up is a failed store and calls no service`` () =
+        withServices (fun stub bus _ connection ->
+            let work = connection.beginTransaction ()
+            work.Database.execute ("drop table se_price; drop table se_security", []) |> ignore
+            work.commit ()
+
+            let assertStorageFailed (error: SecurityError) =
+                match error with
+                | StorageFailed(failed, reason) ->
+                    Assert.Equal(isin apple, failed)
+                    Assert.Contains("se_security", reason)
+                | other -> failwithf "Expected StorageFailed but got: %A" other
+
+            match Securities.resolve (sourcesOf stub) bus connection (isin apple) with
+            | Error error -> assertStorageFailed error
+            | Ok security -> failwithf "Expected the resolve to fail but got: %A" security
+
+            let report = Securities.refreshPrices (sourcesOf stub) bus connection today [ isin apple ]
+            Assert.Single report.Failed |> assertStorageFailed
+            Assert.Empty(stub.LogEntries))
+
     [<Fact>]
     let ``a failing price subscriber rolls the security back`` () =
         withServices (fun stub _ _ connection ->
@@ -322,21 +426,54 @@ module SecuritiesTests =
 
             Assert.Equal<string list>([ "/v8/finance/chart/" + symbol ], yahooPaths stub))
 
-    [<Fact>]
-    let ``an Irish ISIN picks the London listing over the German one`` () =
-        assertQuotedSymbol irishFund [ "EUNL", "GR"; "SWDA", "LN" ] "SWDA.L"
+    /// The answer lists the least preferred exchange first, so taking its first entry would fail.
+    [<Theory>]
+    [<InlineData("US0378331005", "US", "AIR")>]
+    [<InlineData("CA82509L1076", "US", "AIR")>]
+    [<InlineData("KYG875721634", "US", "AIR")>]
+    [<InlineData("IE00B4L5Y983", "IM GR LN", "AIR.L")>]
+    [<InlineData("IE00B4L5Y983", "IM GR", "AIR.DE")>]
+    [<InlineData("IE00B4L5Y983", "IM", "AIR.MI")>]
+    [<InlineData("LU0290358497", "IM GR LN", "AIR.L")>]
+    [<InlineData("LU0290358497", "IM GR", "AIR.DE")>]
+    [<InlineData("LU0290358497", "IM", "AIR.MI")>]
+    [<InlineData("XS2115336336", "IM GR LN", "AIR.L")>]
+    [<InlineData("XS2115336336", "IM GR", "AIR.DE")>]
+    [<InlineData("XS2115336336", "IM", "AIR.MI")>]
+    [<InlineData("NL0000235190", "SM NA", "AIR.AS")>]
+    [<InlineData("NL0000235190", "SM", "AIR.MC")>]
+    [<InlineData("SE0000115446", "SS", "AIR.ST")>]
+    [<InlineData("GB0002634946", "LN", "AIR.L")>]
+    [<InlineData("DE0007164600", "GY", "AIR.DE")>]
+    [<InlineData("FR0000120271", "FP", "AIR.PA")>]
+    [<InlineData("FI0009000681", "FH", "AIR.HE")>]
+    let ``the most preferred exchange for the ISIN's prefix decides the symbol`` (isinText: string) (exchangeCodes: string) (symbol: string) =
+        assertQuotedSymbol isinText [ for exchangeCode in exchangeCodes.Split ' ' -> "AIR", exchangeCode ] symbol
 
     [<Fact>]
-    let ``an Irish ISIN listed only in Germany is quoted under its German symbol`` () =
-        assertQuotedSymbol irishFund [ "EUNL", "GR" ] "EUNL.DE"
+    let ``the first of several listings on one exchange is taken`` () =
+        assertQuotedSymbol apple [ "AAPL", "US"; "AAPL2", "US" ] "AAPL"
 
     [<Fact>]
-    let ``an Irish ISIN listed only in Milan is quoted under its Milan symbol`` () =
-        assertQuotedSymbol irishFund [ "SWDA", "IM" ] "SWDA.MI"
+    let ``slashes and spaces in a ticker become dashes in the symbol`` () =
+        assertQuotedSymbol "SE0000115446" [ "AB/C D", "SS" ] "AB-C-D.ST"
 
     [<Fact>]
-    let ``a Dutch ISIN listed only in Madrid is quoted under its Madrid symbol`` () =
-        assertQuotedSymbol "NL0000235190" [ "AIR", "SM" ] "AIR.MC"
+    let ``a service address may end with a slash`` () =
+        withServices (fun stub bus _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            let sources = sourcesOf stub
+
+            Securities.resolve
+                { OpenFigiUrl = sources.OpenFigiUrl.TrimEnd '/' + "/"; YahooUrl = sources.YahooUrl.TrimEnd '/' + "/" }
+                bus
+                connection
+                (isin apple)
+            |> resolved
+            |> ignore
+
+            Assert.Equal<string list>([ "/v3/mapping"; "/v8/finance/chart/AAPL" ], requestPaths stub))
 
     [<Fact>]
     let ``a Canadian ISIN picks the US listing even when others come first`` () =
@@ -571,6 +708,20 @@ module SecuritiesTests =
             Assert.Equal(tomorrow, received[1].PricedOn)
             Assert.Equal(2, priceRows connection))
 
+    [<Fact>]
+    let ``a price refreshes after its update was refused`` () =
+        withServices (fun stub accepting _ connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            stubQuote stub "AAPL" "USD" "231.45"
+            Securities.resolve (sourcesOf stub) accepting connection (isin apple) |> resolved |> ignore
+            resetQuote stub "AAPL" "240.00"
+
+            let bus = busHandlingFirst (fun () -> Error "refused")
+            let refresh () = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
+
+            Assert.Single((refresh ()).Failed) |> ignore
+            Assert.Equal({ emptyReport with Updated = [ isin apple ] }, refresh ()))
+
     // ----- refresh order and throttling -----
 
     /// Stubs a listing and a quote for each numbered US security and resolves them all at the
@@ -693,6 +844,7 @@ module SecuritiesTests =
     [<Theory>]
     [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" } } ] } }""")>]
     [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": null, "regularMarketPrice": 12.5 } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD", "regularMarketPrice": "12.5" } } ] } }""")>]
     [<InlineData("""{ "chart": { "result": [ { "meta": null } ] } }""")>]
     [<InlineData("""{ "chart": { "result": [ {} ] } }""")>]
     [<InlineData("""{ "chart": { "result": [] } }""")>]
@@ -701,9 +853,10 @@ module SecuritiesTests =
         withServices (fun stub bus _ connection ->
             stubDelisted stub body
 
-            match Securities.resolve (sourcesOf stub) bus connection (isin delisted) with
-            | Error(ParseFailed(failed, _)) -> Assert.Equal(isin delisted, failed)
-            | other -> failwithf "Expected ParseFailed but got: %A" other
+            Assert.Equal(
+                Error(ParseFailed(isin delisted, "the quote has no currency or price")),
+                Securities.resolve (sourcesOf stub) bus connection (isin delisted)
+            )
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin delisted)))
 
@@ -771,8 +924,6 @@ module SecuritiesTests =
 
             let report = Securities.refreshPrices (sourcesOf stub) bus connection tomorrow [ isin apple ]
 
-            match report.Failed with
-            | [ ParseFailed(failed, _) ] -> Assert.Equal(isin apple, failed)
-            | other -> failwithf "Expected a single ParseFailed but got: %A" other
+            Assert.Equal<SecurityError list>([ ParseFailed(isin apple, "the quote has no currency or price") ], report.Failed)
 
             Assert.Equal(Some security, Securities.read (Connection.readDatabase connection) (isin apple)))
