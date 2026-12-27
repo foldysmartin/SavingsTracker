@@ -15,10 +15,12 @@
     <Compile Include="SecuritiesTests.fs" />
     <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="Property/Generators.fs" />
+    <Compile Include="SqliteBusTests.fs" />
     <Compile Include="SendContractTests.fs" />
     <Compile Include="AccountVersionTests.fs" />
     <Compile Include="Property/ValueTypeProperties.fs" />
     <Compile Include="Property/HistoryGenerators.fs" />
+    <Compile Include="Property/QueueProperties.fs" />
     <Compile Include="Property/AccountTotalProperties.fs" />
     <Compile Include="OverviewListSteps.fs" />
     <Compile Include="Overview/ValuationSteps.fs" />
@@ -127,6 +129,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />

@@ -90,6 +90,11 @@ type Generators =
         Arb.fromGenShrink (Gen.zip currencies.Generator Generators.WholeNumbers.Generator, shrink)
         |> Arb.convert ofMinor toMinor
 
+    static member DateOnly() : Arbitrary<DateOnly> =
+        Gen.choose (DateOnly.MinValue.DayNumber, DateOnly.MaxValue.DayNumber)
+        |> Gen.map DateOnly.FromDayNumber
+        |> Arb.fromGen
+
     static member EuroRates() : Arbitrary<EuroRates> =
         let rate = Gen.choose (1, 10_000_000) |> Gen.map (fun units -> decimal units / 10_000m)
 

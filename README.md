@@ -22,6 +22,8 @@ holdings — on its home page.
   at default rates. Serves the rates table at `/rates`, with an
   on-demand refresh on `POST /rates/refresh` and a daily refresh in the background.
 - `src/SavingsTracker.InMemoryBus` — routes accepted transactions to the overview.
+- `src/SavingsTracker.SqliteBus` — stores messages in the database and delivers them in order on a
+  background thread. The app does not use it yet.
 - `src/SavingsTracker.Avanza.Import` — parses and imports the Avanza CSV export.
 - `tests/SavingsTracker.Tests` — TickSpec behavior tests.
 - `tests/SavingsTracker.ArchitectureTests` — structural checks over the F# source projects.

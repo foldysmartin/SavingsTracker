@@ -22,6 +22,9 @@ type TemporaryDatabase(schemaScripts: string list) =
 
         work.commit ()
 
+    /// The file, for a test that copies it or opens it with other settings.
+    member _.Path = path
+
     member _.Connection = connection
 
     interface IDisposable with
