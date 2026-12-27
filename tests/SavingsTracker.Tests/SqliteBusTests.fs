@@ -500,30 +500,33 @@ module Impatient =
     /// after one second.
     let sharedConnectionTo = openWith "Cache=Shared"
 
-    let assertDelivered (numbers: int list) (file: TemporaryDatabase) (running: RunningBus) : unit =
-        running.UntilHandled file
-        Assert.Equal<string list>(numbers |> List.map string, Numbered.effects file)
-        Assert.Empty(Numbered.errors file)
-
 /// The one check that waits out the busy timeout. It is a module of its own so that it runs at the same
 /// time as the other bus tests. It has a database of its own, because it locks the whole file.
 module SqliteBusBusyTests =
     open Numbered
 
     [<Fact>]
-    let ``a message waits while another connection writes`` () =
+    let ``two workers that found the same message wait for the lock and deliver it once`` () =
         use file = new TemporaryDatabase(schemaScripts)
         let connection = Impatient.connectionTo file
-        let bus = recordingBus connection
-        publish bus file.Connection [ 1 ]
+        let buses = List.init 2 (fun _ -> recordingBus connection)
+        let numbers = [ 1..20 ]
+        publish buses.Head file.Connection numbers
         let lock = connection.beginTransaction ()
         use timeouts = new LockTimeouts(5)
 
-        use running = new RunningBus(bus)
-        timeouts.UntilOn 1
-        lock.rollback ()
+        (
+            use running = new RunningBus(buses.[0])
+            use _ = new RunningBus(buses.[1])
+            // The lock does not stop reads, so a worker that gave up on it has found the first message.
+            timeouts.UntilOn 2
+            lock.rollback ()
+            running.UntilHandled file
+        )
 
-        Impatient.assertDelivered [ 1 ] file running
+        // Checked once both have stopped: the slower one may still hold on to the message it found.
+        Assert.Equal<string list>(numbers |> List.map string, effects file)
+        Assert.Empty(errors file)
 
 /// Contract checks for the durable bus while another transaction locks the database (ADR 0004). Each
 /// fact has a database of its own, because it locks the whole file.
@@ -547,7 +550,9 @@ module SqliteBusLockTests =
         timeouts.UntilOn 1
         work.commit ()
 
-        Impatient.assertDelivered [ 1 ] file running
+        running.UntilHandled file
+        Assert.Equal<string list>([ "1" ], effects file)
+        Assert.Empty(errors file)
 
     [<Fact>]
     let ``run returns to its caller and can be cancelled while the database is locked`` () =
@@ -559,7 +564,7 @@ module SqliteBusLockTests =
         use timeouts = new LockTimeouts(locked)
         use stopping = new CancellationTokenSource()
 
-        // Called on another thread, so that a run that does not return fails this fact and not the suite.
+        // Called on another thread, so that this fact can report a run that does not return.
         let call = Task.Factory.StartNew((fun () -> bus.run stopping.Token), TaskCreationOptions.LongRunning)
         Assert.True(call.Wait Waiting.limit, "run did not return to its caller")
         timeouts.UntilOn 1
@@ -570,21 +575,3 @@ module SqliteBusLockTests =
         lock.rollback ()
         Assert.Empty(effects file)
         Assert.Single(pendingPayloads file) |> ignore
-
-    [<Fact>]
-    let ``two workers that found the same message deliver it once`` () =
-        use file = newDatabase ()
-        let connection = Impatient.sharedConnectionTo file
-        let buses = List.init 2 (fun _ -> recordingBus connection)
-        let numbers = [ 1..20 ]
-        publish buses.Head file.Connection numbers
-        let lock = connection.beginTransaction ()
-        use timeouts = new LockTimeouts(locked)
-
-        use running = new RunningBus(buses.[0])
-        use _ = new RunningBus(buses.[1])
-        // A worker begins a transaction only after it has found a message, so both have found the first.
-        timeouts.UntilOn 2
-        lock.rollback ()
-
-        Impatient.assertDelivered numbers file running
