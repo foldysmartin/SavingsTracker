@@ -70,7 +70,7 @@ module SendContractTests =
         Deposit(DateOnly(2025, 9, 1), Money.parse SEK "100" |> Result.defaultWith (fun reason -> failwith reason))
 
     let private sourcesOf (services: SecuritiesStub) : SecuritySources =
-        { OpenFigiUrl = services.Url; YahooUrl = services.Url }
+        SecurityServices.sourcesAt services.Url
 
     let private rowsOf (connection: Connection) (table: string) : Row list =
         (Connection.readDatabase connection).query (sprintf "select * from %s order by rowid" table, [])

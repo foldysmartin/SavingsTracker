@@ -22,8 +22,7 @@ open SavingsTracker.Avanza.Import
 type ValuationSteps() =
     let securities = SecuritiesStub()
 
-    let sources =
-        { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+    let sources = SecurityServices.sourcesAt securities.Url
 
     let connection =
         let path =

@@ -24,8 +24,7 @@ module CurrentModule = SavingsTracker.Accounts.Current
 type AllocationSteps() =
     let securities = SecuritiesStub()
 
-    let sources =
-        { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+    let sources = SecurityServices.sourcesAt securities.Url
 
     let path =
         Path.Combine(Path.GetTempPath(), sprintf "savingstracker-allocations-%s.db" (Guid.NewGuid().ToString "N"))

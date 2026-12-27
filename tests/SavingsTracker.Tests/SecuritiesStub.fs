@@ -7,6 +7,14 @@ open WireMock
 open WireMock.Server
 open WireMock.RequestBuilders
 open WireMock.ResponseBuilders
+open SavingsTracker.Securities
+
+/// What the tests that look up securities share.
+module SecurityServices =
+    /// Both services at one address, with a timeout long enough that no answer from a local stub
+    /// reaches it, for tests that are not about the timeout.
+    let sourcesAt (url: string) : SecuritySources =
+        { OpenFigiUrl = url; YahooUrl = url; Timeout = TimeSpan.FromSeconds 30.0 }
 
 /// A stand-in for the listing service (OpenFIGI) and the quote service (Yahoo). Every ISIN has a
 /// listing on every exchange a primary listing is taken from and a price of 100 SEK, unless a

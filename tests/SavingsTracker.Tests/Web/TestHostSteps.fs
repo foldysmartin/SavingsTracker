@@ -359,8 +359,7 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
 
     /// Stores the security, which a transaction naming it depends on.
     member _.Resolve(isin: Isin) =
-        let sources: SavingsTracker.Securities.SecuritySources =
-            { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
+        let sources = SecurityServices.sourcesAt securities.Url
 
         match SavingsTracker.Securities.Securities.resolve sources bus connection isin with
         | Ok _ -> ()

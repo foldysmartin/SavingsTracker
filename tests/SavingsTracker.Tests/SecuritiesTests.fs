@@ -3,6 +3,7 @@ namespace SavingsTracker.Tests
 open System
 open System.IO
 open System.Collections.Generic
+open System.Threading.Tasks
 open global.Xunit
 open WireMock.Server
 open WireMock.RequestBuilders
@@ -130,7 +131,7 @@ module SecuritiesTests =
 
     let private sourcesOf (stub: WireMockServer) : SecuritySources =
         let url = stub.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The stub has no URL.")
-        { OpenFigiUrl = url; YahooUrl = url }
+        SecurityServices.sourcesAt url
 
     /// A bus that records every PriceUpdated it delivers.
     let private recordingBus () =
@@ -273,6 +274,57 @@ module SecuritiesTests =
             | other -> failwithf "Expected FetchFailed but got: %A" other
 
             Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple)))
+
+    /// Resolves Apple with a short timeout while the service holds back its answer to the request, and
+    /// checks that the resolve fails in time and leaves nothing behind.
+    let private assertTimesOut (heldRequest: IRequestBuilder) (stub: WireMockServer) (bus: MessageBus) (received: List<PriceUpdated>) (connection: Connection) =
+        let arrived = TaskCompletionSource()
+        let released = TaskCompletionSource()
+
+        let holdBack () =
+            arrived.TrySetResult() |> ignore
+            released.Task.Wait(TimeSpan.FromSeconds 30.0) |> ignore
+            ""
+
+        stub.Given(heldRequest).RespondWith(Response.Create().WithStatusCode(200).WithBody(fun _ -> holdBack ()))
+        |> ignore
+
+        let categorised = List<SecurityCategorised>()
+
+        bus.subscribe<SecurityCategorised, string> (fun _ message ->
+            categorised.Add message
+            Ok())
+
+        let sources = { sourcesOf stub with Timeout = TimeSpan.FromSeconds 1.0 }
+
+        try
+            let resolve = Task.Run(fun () -> Securities.resolve sources bus connection (isin apple))
+
+            // Far more than the timeout, and far less than the service holds its answer back.
+            Assert.True(resolve.Wait(TimeSpan.FromSeconds 10.0), "The resolve ignored the timeout.")
+            Assert.True(arrived.Task.IsCompleted, "The service did not receive the request it holds back.")
+
+            match resolve.Result with
+            | Error(FetchFailed(failed, reason)) ->
+                Assert.Equal(isin apple, failed)
+                Assert.NotEmpty reason
+            | other -> failwithf "Expected FetchFailed but got: %A" other
+
+            Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isin apple))
+            Assert.Empty received
+            Assert.Empty categorised
+        finally
+            released.SetResult()
+
+    [<Fact>]
+    let ``a listing service that does not answer within the timeout is a failed fetch and stores and sends nothing`` () =
+        withServices (assertTimesOut (mappingRequest apple))
+
+    [<Fact>]
+    let ``a quote service that does not answer within the timeout is a failed fetch and stores and sends nothing`` () =
+        withServices (fun stub bus received connection ->
+            stubListings stub apple [ "APPLE INC", "AAPL", "US" ]
+            assertTimesOut (Request.Create().WithPath("/v8/finance/chart/AAPL").UsingGet()) stub bus received connection)
 
     [<Fact>]
     let ``a throttled quote service reports Throttled`` () =
@@ -466,7 +518,7 @@ module SecuritiesTests =
             let sources = sourcesOf stub
 
             Securities.resolve
-                { OpenFigiUrl = sources.OpenFigiUrl.TrimEnd '/' + "/"; YahooUrl = sources.YahooUrl.TrimEnd '/' + "/" }
+                { sources with OpenFigiUrl = sources.OpenFigiUrl.TrimEnd '/' + "/"; YahooUrl = sources.YahooUrl.TrimEnd '/' + "/" }
                 bus
                 connection
                 (isin apple)

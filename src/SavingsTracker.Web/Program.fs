@@ -471,6 +471,9 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     else
         System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("unlimited:" + client)
 
+/// How long one request to the listing service or the quote service may take.
+let private securitiesRequestTimeout = TimeSpan.FromSeconds 15.0
+
 /// The services securities are looked up in, from the Securities section, defaulting to the public
 /// OpenFIGI and Yahoo addresses.
 let private securitySources (configuration: Microsoft.Extensions.Configuration.IConfiguration) : SecuritySources =
@@ -480,6 +483,7 @@ let private securitySources (configuration: Microsoft.Extensions.Configuration.I
     {
         OpenFigiUrl = setting "Securities:OpenFigiUrl" "https://api.openfigi.com"
         YahooUrl = setting "Securities:YahooUrl" "https://query1.finance.yahoo.com"
+        Timeout = securitiesRequestTimeout
     }
 
 /// Registers the services the request pipeline reads.
