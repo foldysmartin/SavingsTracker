@@ -521,60 +521,14 @@ let private databasePath (builder: WebApplicationBuilder) =
 
     path
 
-/// Opens the database, applies the schema in one unit of work, and subscribes the overview
-/// update so every written transaction moves the position inside the same unit of work.
+/// Opens the database, applies every module's schema, and subscribes the read models so they
+/// change inside the unit of work that sent the message.
 let private openDatabase (path: string) =
     let connection = Persistence.openConnection (ConnectionString path)
     let bus = InMemoryBus.create ()
 
-    bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-        Overview.updateSavings database written.AccountId written.Transactions)
-
-    bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-        Overview.registerSavingsAccount database created.AccountId created.Currency)
-
-    bus.subscribe<CurrentAccountCreated, OverviewError> (fun database created ->
-        Overview.registerCurrentAccount database created.AccountId created.Currency)
-
-    bus.subscribe<CashUpdate, OverviewError> (fun database update ->
-        Overview.updateCurrent database update)
-
-    bus.subscribe<PriceUpdated, unit> (fun database update ->
-        Overview.updatePrice database update
-        Ok())
-
-    bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
-        Overview.updateRates database rates
-        Ok())
-
-    bus.subscribe<TransactionsWritten, unit> (fun database written ->
-        Allocations.updateSavings database written
-        Ok())
-
-    bus.subscribe<CashUpdate, unit> (fun database update ->
-        Allocations.updateCurrent database update
-        Ok())
-
-    bus.subscribe<PriceUpdated, unit> (fun database update ->
-        Allocations.updatePrice database update
-        Ok())
-
-    bus.subscribe<SecurityCategorised, unit> (fun database categorised ->
-        Allocations.updateCategory database categorised
-        Ok())
-
-    bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
-        Allocations.updateRates database rates
-        Ok())
-
-    let work = connection.beginTransaction ()
-    work.Database.execute (Transactions.schemaScript, []) |> ignore
-    work.Database.execute (Overview.schemaScript, []) |> ignore
-    work.Database.execute (Rates.schemaScript, []) |> ignore
-    work.Database.execute (Securities.schemaScript, []) |> ignore
-    work.Database.execute (Current.schemaScript, []) |> ignore
-    work.Database.execute (Allocations.schemaScript, []) |> ignore
-    work.commit ()
+    Subscriptions.register bus
+    DatabaseSetup.applySchemas connection
 
     AppDatabase(connection, bus)
 

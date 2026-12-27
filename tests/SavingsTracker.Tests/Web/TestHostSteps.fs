@@ -22,7 +22,6 @@ open SavingsTracker.Persistence
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
-module CurrentModule = SavingsTracker.Accounts.Current
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
@@ -140,54 +139,8 @@ type WebFixture() =
         let opened = Persistence.openConnection (ConnectionString path)
         let bus = InMemoryBus.create ()
 
-        bus.subscribe<TransactionsWritten, OverviewError> (fun database written ->
-            Overview.updateSavings database written.AccountId written.Transactions)
-
-        bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
-            Overview.registerSavingsAccount database created.AccountId created.Currency)
-
-        bus.subscribe<SavingsTracker.Accounts.CurrentAccountCreated, OverviewError> (fun database created ->
-            Overview.registerCurrentAccount database created.AccountId created.Currency)
-
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, OverviewError> (fun database update ->
-            Overview.updateCurrent database update)
-
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
-            Overview.updatePrice database update
-            Ok())
-
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
-            Overview.updateRates database rates
-            Ok())
-
-        bus.subscribe<TransactionsWritten, unit> (fun database written ->
-            SavingsTracker.Overview.Allocations.updateSavings database written
-            Ok())
-
-        bus.subscribe<SavingsTracker.Accounts.CashUpdate, unit> (fun database update ->
-            SavingsTracker.Overview.Allocations.updateCurrent database update
-            Ok())
-
-        bus.subscribe<SavingsTracker.Securities.PriceUpdated, unit> (fun database update ->
-            SavingsTracker.Overview.Allocations.updatePrice database update
-            Ok())
-
-        bus.subscribe<SavingsTracker.Securities.SecurityCategorised, unit> (fun database categorised ->
-            SavingsTracker.Overview.Allocations.updateCategory database categorised
-            Ok())
-
-        bus.subscribe<SavingsTracker.Rates.ExchangeRatesRefreshed, unit> (fun database rates ->
-            SavingsTracker.Overview.Allocations.updateRates database rates
-            Ok())
-
-        let work = opened.beginTransaction ()
-        work.Database.execute (Transactions.schemaScript, []) |> ignore
-        work.Database.execute (Overview.schemaScript, []) |> ignore
-        work.Database.execute (SavingsTracker.Rates.Rates.schemaScript, []) |> ignore
-        work.Database.execute (CurrentModule.schemaScript, []) |> ignore
-        work.Database.execute (SavingsTracker.Securities.Securities.schemaScript, []) |> ignore
-        work.Database.execute (SavingsTracker.Overview.Allocations.schemaScript, []) |> ignore
-        work.commit ()
+        Subscriptions.register bus
+        DatabaseSetup.applySchemas opened
 
         opened, bus
 
