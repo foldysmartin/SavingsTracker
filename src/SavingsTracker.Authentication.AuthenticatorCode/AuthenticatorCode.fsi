@@ -31,14 +31,14 @@ module AuthenticatorCode =
 
     /// Checks a six-digit time-based code (RFC 6238, HMAC-SHA1, 30-second steps) and accepts it at most
     /// once. Spaces around the code are ignored, and the codes of the previous and next step are
-    /// accepted too. readFromFile returns the last used step, or None when no code has been used;
-    /// writeToFile replaces it, and is called only for an accepted code, before Ok is returned. An
-    /// exception from either function reaches the caller. Calls within one process run one at a time,
-    /// so parallel calls with the same code accept it once.
+    /// accepted too. readLastUsedStepFromFile returns None when no code has been used;
+    /// writeLastUsedStepToFile replaces the stored step, and is called only for an accepted code,
+    /// before Ok is returned. An exception from either function reaches the caller. Calls within one
+    /// process run one at a time, so parallel calls with the same code accept it once.
     val verify:
         secret: AuthenticatorSecret ->
-        readFromFile: (unit -> string option) ->
-        writeToFile: (string -> unit) ->
+        readLastUsedStepFromFile: (unit -> string option) ->
+        writeLastUsedStepToFile: (string -> unit) ->
         now: DateTimeOffset ->
         code: string ->
             Result<unit, CodeError>

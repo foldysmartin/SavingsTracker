@@ -108,16 +108,16 @@ module AuthenticatorCode =
 
     let verify
         (secret: AuthenticatorSecret)
-        (readFromFile: unit -> string option)
-        (writeToFile: string -> unit)
+        (readLastUsedStepFromFile: unit -> string option)
+        (writeLastUsedStepToFile: string -> unit)
         (now: DateTimeOffset)
         (code: string)
         : Result<unit, CodeError> =
         lock gate (fun () ->
-            match parseLastUsedStep (readFromFile ()), tryNewestMatchingStep secret now (code.Trim()) with
+            match parseLastUsedStep (readLastUsedStepFromFile ()), tryNewestMatchingStep secret now (code.Trim()) with
             | Error error, _ -> Error error
             | Ok _, None -> Error IncorrectCode
             | Ok(Some lastUsedStep), Some step when step <= lastUsedStep -> Error CodeAlreadyUsed
             | Ok _, Some step ->
-                writeToFile (string step)
+                writeLastUsedStepToFile (string step)
                 Ok())
