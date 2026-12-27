@@ -17,12 +17,15 @@ Feature: Exchange rates
     Then the response status is 200
     And the page shows today's refresh date
     And the page reports "USD"
+    And the page reports "The rates were refreshed."
+    And the page does not report "Already up to date."
 
   Scenario: A second refresh performs no fetch and reports it is up to date
     When I open the rates page
     And I refresh the rates
     And I refresh the rates
     Then the page reports "Already up to date."
+    And the page does not report "The rates were refreshed."
     And the rate feed was fetched once
 
   Scenario: A failing feed shows the fetch-failure banner
@@ -31,6 +34,8 @@ Feature: Exchange rates
     And I refresh the rates
     Then the response status is 500
     And the page reports "The rates could not be fetched:"
+    And the page does not report "The rates were refreshed."
+    And the page does not report "Already up to date."
 
   Scenario: A feed that cannot be read shows the read-failure banner
     Given the rate feed answers with something that is not a feed
@@ -38,6 +43,15 @@ Feature: Exchange rates
     And I refresh the rates
     Then the response status is 500
     And the page reports "The rates could not be read:"
+
+  Scenario: A feed with a rate of zero is refused and the stored rates stay in use
+    Given the rate feed quotes SEK at 0
+    When I open the rates page
+    And I refresh the rates
+    Then the response status is 500
+    And the page reports "The rates could not be read: the feed quotes a rate that is not above zero: SEK 0"
+    And the page reports "Last refreshed: 2000-01-01"
+    And the row "SEK" shows "0.09" under "Rate in EUR"
 
   Scenario: A failing subscriber is a failed refresh and keeps the stored rates
     Given a subscriber of refreshed exchange rates fails

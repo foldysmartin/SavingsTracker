@@ -277,6 +277,64 @@ module RatesTests =
         finally
             cleanup ()
 
+    [<Theory>]
+    [<InlineData("0", "1.0850", "SEK 0")>]
+    [<InlineData("0.0000", "1.0850", "SEK 0.0000")>]
+    [<InlineData("-11.5", "1.0850", "SEK -11.5")>]
+    [<InlineData("0", "-1", "USD -1, SEK 0")>]
+    let ``a feed with a rate that is not above zero is refused and the stored rates stay in use``
+        (sek: string)
+        (usd: string)
+        (refused: string)
+        =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let yesterday = (DateOnly.FromDateTime DateTime.Today).AddDays -1
+            storeSnapshot connection yesterday completeQuotes
+            let stored = storedRates connection
+            let sent = ref 0
+
+            let send _ _ =
+                sent.Value <- sent.Value + 1
+                Ok()
+
+            let feed =
+                sprintf
+                    """<Cube currency="USD" rate="%s"/><Cube currency="SEK" rate="%s"/><Cube currency="GBP" rate="0.85"/>"""
+                    usd
+                    sek
+                |> feedAnswering
+
+            match refreshWith send feed connection with
+            | Error(ParseFailed reason) ->
+                Assert.Equal(sprintf "the feed quotes a rate that is not above zero: %s" refused, reason)
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected ParseFailed but got: %A" error
+
+            Assert.Equal(0, sent.Value)
+            Assert.Equal<(string * string * string) list>(stored, storedRates connection)
+            Assert.Equal(yesterday, (ratesInto EUR connection).OnDate)
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a rate of zero for a currency the app does not support is ignored`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            let feed =
+                feedAnswering
+                    """<Cube currency="JPY" rate="0"/><Cube currency="NOK" rate="-1"/><Cube currency="USD" rate="1.0850"/><Cube currency="SEK" rate="11.5"/><Cube currency="GBP" rate="0.85"/>"""
+
+            match refreshFrom feed connection with
+            | Ok rates -> Assert.Equal(money EUR "92.17", rates.Convert(money USD "100.00"))
+            | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
+
+            Assert.Equal(4, (storedRates connection).Length)
+        finally
+            cleanup ()
+
     [<Fact>]
     let ``a feed that cannot be reached is a failed fetch`` () =
         let connection, cleanup = tempDatabase ()

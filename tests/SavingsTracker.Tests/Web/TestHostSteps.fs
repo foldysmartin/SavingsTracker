@@ -339,6 +339,15 @@ type WebFixture private (session: StartingSession, dataFolder: string, changedSe
         stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody("not a feed"))
         |> ignore
 
+    /// Replaces the stub's response with the canned feed quoting the currency at the given rate.
+    member _.StubRate(currency: string, rate: string) =
+        let feed =
+            Regex.Replace(Feed.eurofxref, sprintf "currency=\"%s\" rate=\"[^\"]*\"" currency, sprintf "currency=\"%s\" rate=\"%s\"" currency rate)
+
+        stub.ResetMappings()
+        stub.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(feed))
+        |> ignore
+
     /// Makes the app's clock throw whenever it is read.
     member _.BreakClock() = clock.Break()
 
@@ -997,6 +1006,9 @@ type TestHostSteps() =
 
     [<Given("the rate feed answers with something that is not a feed")>]
     member _.GivenTheRateFeedAnswersGarbage() = web.StubGarbage()
+
+    [<Given("the rate feed quotes (\\w+) at (\\S+)")>]
+    member _.GivenTheRateFeedQuotes(currency: string, rate: string) = web.StubRate(currency, rate)
 
     [<Given("a subscriber of refreshed exchange rates fails")>]
     member _.GivenASubscriberOfRatesFails() =
