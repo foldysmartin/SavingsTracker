@@ -332,28 +332,29 @@ module private Merge =
     let private mergeGroup (rows: ParsedRow list) : Result<Transaction, ImportError> =
         let head = List.head rows
         let currency = Money.currency head.Amount
-        let quantities = rows |> List.map (fun row -> Quantity.value row.Quantity) |> List.sum
+        let quantities = rows |> List.map (fun row -> Quantity.value row.Quantity)
         let quantityOf count = Quantity.parse (string count) |> Result.defaultWith (fun _ -> invalidOp "quantity could not be rebuilt")
+        let amounts = rows |> List.map (fun row -> row.Amount)
         let fees = rows |> List.choose (fun row -> row.Fee)
         let prices = rows |> List.map (fun row -> row.Price, row.Quantity)
 
         let withTotal (amounts: Money list) =
             addAll currency amounts |> Result.mapError CurrencyMismatch
 
-        let sellAt price =
-            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
+        let sellAt price quantities amounts fees =
+            match withTotal amounts, withTotal fees with
             | Ok proceeds, Ok totalFee ->
                 let fee = if List.isEmpty fees then None else Some totalFee
-                Ok(Sell(head.Isin.Value, head.Date, price, proceeds, fee, quantityOf quantities))
+                Ok(Sell(head.Isin.Value, head.Date, price, proceeds, fee, quantityOf (List.sum quantities)))
             | Error error, _
             | _, Error error -> Error error
 
         match head.Kind with
         | BuyKind ->
-            match withTotal (rows |> List.map (fun row -> row.Amount)), withTotal fees with
+            match withTotal amounts, withTotal fees with
             | Ok cost, Ok totalFee ->
                 let fee = if List.isEmpty fees then None else Some totalFee
-                Ok(Buy(head.Isin.Value, head.Date, Price.weightedAverage prices, cost, fee, quantityOf quantities))
+                Ok(Buy(head.Isin.Value, head.Date, Price.weightedAverage prices, cost, fee, quantityOf (List.sum quantities)))
             | Error error, _
             | _, Error error -> Error error
         | SellKind when head.Source = "Inlösen" ->
@@ -389,8 +390,12 @@ module private Merge =
                 Error(RedemptionDisagreement(head.Isin.Value, head.Date, name))
             | None ->
                 // A row without a price has price zero, so the highest price is the one carried.
-                sellAt (rows |> List.map (fun row -> row.Price) |> List.max)
-        | SellKind -> sellAt (Price.weightedAverage prices)
+                let price = rows |> List.map (fun row -> row.Price) |> List.max
+
+                // Both rows describe one event, so a value they both state counts once. Amounts in
+                // different currencies stay distinct, and adding them is still refused.
+                sellAt price (List.distinct quantities) (List.distinct amounts) (List.distinct fees)
+        | SellKind -> sellAt (Price.weightedAverage prices) quantities amounts fees
         | DividendKind ->
             // A dividend group mixes paid dividends, withheld tax and ADR fees. Shares and the
             // paid amount come from the dividend rows only; the other two fold into their own
@@ -418,9 +423,9 @@ module private Merge =
             | _, Error error, _
             | _, _, Error error -> Error error
         | DepositKind ->
-            withTotal (rows |> List.map (fun row -> row.Amount)) |> Result.map (fun amount -> Deposit(head.Date, amount))
+            withTotal amounts |> Result.map (fun amount -> Deposit(head.Date, amount))
         | LendingInterestKind ->
-            withTotal (rows |> List.map (fun row -> row.Amount))
+            withTotal amounts
             |> Result.map (fun amount -> LendingInterest(head.Date, amount))
 
     /// Dates each ADR fee row, in memory, to the most recent dividend of the same security that is
