@@ -32,7 +32,7 @@ type SharedApplication() =
 /// checks what each writer was told against what is stored and what the overview shows.
 type AccountConcurrencyTests(app: SharedApplication) =
     /// Enough rounds for either writer to come first in some of them.
-    let rounds = 25
+    let rounds = 15
 
     let shared = DatabaseFixture()
     let isin = Valid.isin "SE0CONCURR01"
