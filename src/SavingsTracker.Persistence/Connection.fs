@@ -55,19 +55,18 @@ module private Sqlite =
                 ]
         ]
 
-    let databaseOf (connection: SqliteConnection) (transaction: SqliteTransaction) : Database =
+    /// Statements run in the connection's open transaction, which CreateCommand assigns to each command.
+    let databaseOf (connection: SqliteConnection) : Database =
         { new Database with
             member _.execute(sql, parameters) =
                 use command = connection.CreateCommand()
                 command.CommandText <- sql
-                command.Transaction <- transaction
                 bindParameters command parameters
                 command.ExecuteNonQuery()
 
             member _.query(sql, parameters) =
                 use command = connection.CreateCommand()
                 command.CommandText <- sql
-                command.Transaction <- transaction
                 bindParameters command parameters
                 readRows command }
 
@@ -84,17 +83,14 @@ module private Sqlite =
     let beginTransaction (connectionString: string) : UnitOfWork =
         let connection = openAndConfigure connectionString
         let transaction = connection.BeginTransaction()
-        let database = databaseOf connection transaction
-        let mutable finished = false
+        let database = databaseOf connection
 
+        // A finished transaction refuses to finish again. One whose commit failed is still open, so it
+        // can be rolled back.
         let finish (complete: SqliteTransaction -> unit) =
-            if finished then
-                invalidOp "This unit of work is already finished."
-            else
-                finished <- true
-                complete transaction
-                transaction.Dispose()
-                connection.Dispose()
+            complete transaction
+            transaction.Dispose()
+            connection.Dispose()
 
         { new UnitOfWork with
             member _.Database = database

@@ -37,7 +37,7 @@ module Current =
 
     let private storedRow (database: Query) (accountId: AccountId) =
         database.query (
-            "select amount, currency from ca_cash where account_id = @id",
+            "select currency from ca_cash where account_id = @id",
             [ "@id", AccountId.value accountId :> obj ]
         )
         |> List.tryHead

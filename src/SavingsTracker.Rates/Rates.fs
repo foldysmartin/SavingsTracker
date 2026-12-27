@@ -116,7 +116,7 @@ module Rates =
                 | Some amountRate ->
                     let converted = Money.value money * baseRate / amountRate
                     let rounded = Math.Round(converted, 2, MidpointRounding.AwayFromZero)
-                    let text = rounded.ToString("0.00", CultureInfo.InvariantCulture)
+                    let text = rounded.ToString(CultureInfo.InvariantCulture)
 
                     match Money.parse baseCurrency text with
                     | Ok money -> Ok money

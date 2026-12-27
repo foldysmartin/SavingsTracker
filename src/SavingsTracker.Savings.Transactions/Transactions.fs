@@ -379,25 +379,21 @@ module Transactions =
             match remaining with
             | [] -> Ok(List.rev written, List.rev rejected)
             | transaction :: rest ->
-                let isPosition = shareEffect transaction
-
-                let oversold =
-                    match isPosition with
-                    | Some(isin, sold) when sold < 0 ->
+                let advanced =
+                    match shareEffect transaction with
+                    | None -> Ok position
+                    | Some(isin, change) ->
                         let owned = position |> Map.tryFind (Isin.value isin) |> Option.defaultValue 0
+                        let left = owned + change
 
-                        if owned + sold < 0 then Some(isin, owned, -(owned + sold)) else None
-                    | _ -> None
+                        if left < 0 then
+                            Error(Oversell(isin, Units.quantity owned, -left))
+                        else
+                            Ok(position |> Map.add (Isin.value isin) left)
 
-                match oversold with
-                | Some(isin, owned, shortfall) -> Error(Oversell(isin, Units.quantity owned, shortfall))
-                | None ->
-                    let advanced =
-                        match isPosition with
-                        | Some(isin, change) ->
-                            position |> Map.change (Isin.value isin) (fun held -> Some(Option.defaultValue 0 held + change))
-                        | None -> position
-
+                match advanced with
+                | Error oversell -> Error oversell
+                | Ok advanced ->
                     try
                         insert database accountId version (StoredRow.ofTransaction transaction) |> ignore
                         write advanced (version + 1) (transaction :: written) rejected rest
@@ -454,7 +450,6 @@ module Transactions =
             | LendingInterest _
             | InterestPayment _
             | CapitalGainsTax _ -> None)
-        |> List.distinct
         |> List.tryFind (fun isin -> SavingsTracker.Securities.Securities.read database isin |> Option.isNone)
 
     let apply

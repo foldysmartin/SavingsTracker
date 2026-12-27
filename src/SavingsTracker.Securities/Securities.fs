@@ -424,7 +424,6 @@ module Securities =
 
     let readMany (database: Query) (isins: Isin list) : Map<Isin, Security> =
         isins
-        |> List.distinct
         |> List.choose (fun isin -> read database isin |> Option.map (fun security -> isin, security))
         |> Map.ofList
 
@@ -609,9 +608,7 @@ module Securities =
             isin, outcome)
 
     let resolve (sources: SecuritySources) (bus: MessageBus) (connection: Connection) (isin: Isin) : Result<Security, SecurityError> =
-        match resolveEach sources bus connection [ isin ] with
-        | [ _, outcome ] -> outcome
-        | _ -> Error(StorageFailed(isin, "the security was not resolved"))
+        resolveEach sources bus connection [ isin ] |> List.exactlyOne |> snd
 
     let resolveMany
         (sources: SecuritySources)

@@ -24,8 +24,8 @@ type Saved<'value, 'error> =
 /// Runs the writes of one form in one unit of work, so every handler treats a thrown exception the
 /// same way: it is logged, the unit is rolled back, and a rollback that itself fails cannot escape.
 module UnitOfWorkGuard =
-    /// Rolls the unit back. A unit whose commit already failed cannot be rolled back, and that is
-    /// logged rather than raised, so the failure the caller is handling is not replaced.
+    /// Rolls the unit back. A rollback that fails is logged rather than raised, so the failure the
+    /// caller is handling is not replaced.
     let rollBackQuietly (logger: ILogger) (work: UnitOfWork) : unit =
         try
             work.rollback ()

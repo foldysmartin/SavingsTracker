@@ -247,7 +247,6 @@ module Allocations =
             |> Result.bind (fun () ->
                 touched
                 |> List.map (fun (isin, _) -> name, Isin.value isin)
-                |> List.distinct
                 |> revalueEach convert database)
 
     let updateCurrent (database: Database) (update: CashUpdate) : Result<unit, AllocationError> =
