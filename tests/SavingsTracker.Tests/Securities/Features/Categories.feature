@@ -112,18 +112,6 @@ Feature: Security categories
     When the category security LU0000000001 is resolved
     Then the stored category security LU0000000001 is Gold
 
-  Scenario Outline: A keyword inside another word does not count
-    Given the category security LU0000000001 is listed
-    And the category security LU0000000001 has the security type "ETP"
-    And the category security LU0000000001 has the long name "<name>"
-    When the category security LU0000000001 is resolved
-    Then the stored category security LU0000000001 is Stocks
-
-    Examples:
-      | name                   |
-      | Marigold Equity Fund   |
-      | Goldman Sachs US Stock |
-
   Scenario: An unquoted ETP with a long name is still categorised
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "ETP"
@@ -229,6 +217,13 @@ Feature: Security categories
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "ETP"
     And the category security LU0000000001 has the long name "Goldman Sachs Equity ETF"
+    When the category security LU0000000001 is resolved
+    Then the stored category security LU0000000001 is Stocks
+
+  Scenario: A keyword at the end of a longer word does not match Gold
+    Given the category security LU0000000001 is listed
+    And the category security LU0000000001 has the security type "ETP"
+    And the category security LU0000000001 has the long name "Marigold Equity Fund"
     When the category security LU0000000001 is resolved
     Then the stored category security LU0000000001 is Stocks
 
