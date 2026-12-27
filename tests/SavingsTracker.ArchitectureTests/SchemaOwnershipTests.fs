@@ -40,6 +40,7 @@ module internal SchemaOwnership =
             "SavingsTracker.Messaging", Set.empty
             "SavingsTracker.Avanza.Import", Set.empty
             "SavingsTracker.Authentication.Credentials", Set.empty
+            "SavingsTracker.Authentication.AuthenticatorCode", Set.empty
         ]
         |> Map.ofList
 

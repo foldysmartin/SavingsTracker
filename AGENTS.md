@@ -20,7 +20,7 @@ dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/
   `Program.fs` needs a login, so add new routes there. The app does not start without credentials
   ([ADR 0015](docs/adr/0015-login.md), setup in [`README.md`](README.md#create-the-credentials)).
 - **Libraries:** F# on `net11.0` under `src/` (import, savings, accounts, securities, the
-  allocations overview, credentials, persistence, shared primitives), each with a paired `.fsi` contract and one
+  allocations overview, credentials, authenticator codes, persistence, shared primitives), each with a paired `.fsi` contract and one
   owned concern ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
 - **Database:** one SQLite file for the app, one shared temp file for tests; each module owns
   tables with its own prefix ([ADR 0009](docs/adr/0009-sqlite-shared-file-schema-prefixes.md)).

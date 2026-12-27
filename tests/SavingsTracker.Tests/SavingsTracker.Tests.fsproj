@@ -24,6 +24,7 @@
     <Compile Include="Securities/CategorySteps.fs" />
     <Compile Include="Allocations/AllocationSteps.fs" />
     <Compile Include="Authentication/CredentialsSteps.fs" />
+    <Compile Include="Authentication/AuthenticatorCodeSteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="Web/LoginSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
@@ -99,6 +100,9 @@
     <EmbeddedResource Include="Authentication/Features/Credentials.feature">
       <LogicalName>SavingsTracker.Tests.Authentication.Features.Credentials.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Authentication/Features/AuthenticatorCode.feature">
+      <LogicalName>SavingsTracker.Tests.Authentication.Features.AuthenticatorCode.feature</LogicalName>
+    </EmbeddedResource>
     <Compile Include="FeatureTests.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -125,6 +129,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Rates/SavingsTracker.Rates.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Authentication.AuthenticatorCode/SavingsTracker.Authentication.AuthenticatorCode.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Authentication.Credentials/SavingsTracker.Authentication.Credentials.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj" />
   </ItemGroup>

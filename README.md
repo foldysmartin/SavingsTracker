@@ -9,6 +9,8 @@ holdings — on its home page.
   import form on `/accounts/{name}` with uploads on `POST /accounts/{name}/import`.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
+- `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
+  authenticator app and accepts each one once. The web app does not ask for a code yet.
 - `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
