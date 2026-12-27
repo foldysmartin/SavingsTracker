@@ -94,7 +94,6 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
             | Buy _ as buy -> Some buy
             | _ -> None)
 
-
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
 
