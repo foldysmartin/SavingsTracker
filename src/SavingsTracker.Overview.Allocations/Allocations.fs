@@ -263,7 +263,10 @@ module Allocations =
 
     /// The category a stored code names; None for a missing or unknown code.
     let private categoryOfCode (code: string) : Category option =
-        [ Cash; Bonds; Stocks; Gold; Cta ] |> List.tryFind (fun category -> categoryCode category = code)
+        [ Cash; Bonds; Stocks; Gold; Cta ]
+        |> List.map (fun category -> categoryCode category, category)
+        |> Map.ofList
+        |> Map.tryFind code
 
     let updateRates (database: Database) (_: ExchangeRatesRefreshed) : unit =
         let convert = latestRates database
