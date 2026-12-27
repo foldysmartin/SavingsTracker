@@ -142,15 +142,41 @@ module RatesTests =
 
             match outcome with
             | Ok _ -> failwith "Expected a partial feed to fail the refresh."
-            | Error(ParseFailed reason) ->
-                Assert.Contains("SEK", reason)
-                Assert.Contains("GBP", reason)
-                Assert.DoesNotContain("USD", reason)
+            | Error(ParseFailed reason) -> Assert.Equal("the feed does not quote SEK, GBP", reason)
             | Error error -> failwithf "Expected ParseFailed but got: %A" error
 
             let database = Connection.readDatabase connection
             Assert.Equal(Error NoSnapshot, Rates.exchangeRates database EUR)
             Assert.Equal(0, sent.Value)
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a refresh of a feed without a dated cube fails and says so`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            match refreshFrom (eurofxref.Replace(" time=\"2026-11-27\"", "")) connection with
+            | Ok _ -> failwith "Expected a feed without a date to fail the refresh."
+            | Error error -> Assert.Equal(ParseFailed "the feed carries no dated cube", error)
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a refresh stores the euro next to the feed's supported quotes`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            refreshFrom eurofxref connection |> Result.isOk |> Assert.True
+
+            let stored =
+                (Connection.readDatabase connection).query ("select quote, rate from er_snapshot order by quote", [])
+                |> List.map (fun row -> string row.["quote"], string row.["rate"])
+
+            Assert.Equal<(string * string) list>(
+                [ "EUR", "1"; "GBP", "0.8500"; "SEK", "11.5000"; "USD", "1.0850" ],
+                stored
+            )
         finally
             cleanup ()
 
