@@ -522,7 +522,7 @@ module Import =
         | SecurityError.StorageFailed(isin, _) -> UnresolvedSecurity(isin, error)
 
     /// Runs the apply on the unit of work. When it throws, the unit is rolled back before the
-    /// exception goes on, so a failing subscriber never leaves the write lock held.
+    /// exception goes on, so a failure never leaves the write lock held.
     let private applyOrRollBack (work: UnitOfWork) (apply: unit -> Result<int, TransactionError>) : Result<int, TransactionError> =
         try
             apply ()
