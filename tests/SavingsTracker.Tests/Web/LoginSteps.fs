@@ -558,11 +558,11 @@ type LoginSteps() =
         Assert.Contains(lastUsedStepFile (), entry.Message)
         Assert.Contains("Delete the file", entry.Message)
 
-    [<Then("one error is logged that names the last-used-step file and carries the exception")>]
+    [<Then("one error is logged that names the last-used-step file and says why access failed")>]
     member _.ThenTheFailedWriteIsLogged() =
         let entry = Assert.Single(loggedErrors ())
         Assert.Contains(lastUsedStepFile (), entry.Message)
-        Assert.True(entry.Error.IsSome, "The logged error carries no exception.")
+        Assert.Contains("is denied", entry.Message)
 
     [<Then("the log never mentions the entered code or the authenticator secret")>]
     member _.ThenTheLogKeepsTheCodeSecret() =

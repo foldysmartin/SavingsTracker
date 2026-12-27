@@ -228,8 +228,8 @@ module Login =
     type private SignInFailure =
         | CredentialsRefused of SignInError
         | CodeRefused of CodeError
-        /// The file with the last used step could not be read or written.
-        | StepFileUnusable of exn
+        /// The file with the last used step could not be read or written. The details say why.
+        | FileAccessFailed of details: string
 
     let private readIfExists (path: string) () : string option =
         if File.Exists path then Some(File.ReadAllText path) else None
@@ -246,8 +246,8 @@ module Login =
             try
                 AuthenticatorCode.verify secret (readIfExists file) (writeAllText file) now code
                 |> Result.mapError CodeRefused
-            with error ->
-                Error(StepFileUnusable error)
+            with (:? IOException | :? UnauthorizedAccessException) as error ->
+                Error(FileAccessFailed error.Message)
 
     /// The status and the message a refused sign-in is answered with. The message does not say which
     /// field was wrong.
@@ -258,7 +258,7 @@ module Login =
         | CodeRefused CodeAlreadyUsed -> FailureClass.status InvalidInput, "The sign-in details are not correct."
         | CredentialsRefused TooManyAttempts -> StatusCodes.Status429TooManyRequests, "Too many attempts. Try again in a minute."
         | CodeRefused MalformedLastUsedStep
-        | StepFileUnusable _ -> StatusCodes.Status500InternalServerError, "Sign-in is not available."
+        | FileAccessFailed _ -> StatusCodes.Status500InternalServerError, "Sign-in is not available."
 
     let private logFailure (ctx: HttpContext) (stepFile: string) (failure: SignInFailure) : unit =
         let logger = RequestContext.loggerOf ctx
@@ -271,7 +271,8 @@ module Login =
         | CodeRefused MalformedLastUsedStep ->
             logger.LogError("Nobody can sign in, because {File} does not hold a step number. Delete the file to fix it.", stepFile)
         | CodeRefused error -> warn error
-        | StepFileUnusable error -> logger.LogError(error, "Nobody can sign in, because {File} could not be read or written.", stepFile)
+        | FileAccessFailed details ->
+            logger.LogError("Nobody can sign in, because {File} could not be read or written: {Details}", stepFile, details)
 
     /// Checks the posted sign-in. A correct one gets the login cookie and is redirected to the
     /// return address; any other sees the form again with the reason. The code is checked last, so a

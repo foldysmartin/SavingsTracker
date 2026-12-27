@@ -403,7 +403,7 @@ Feature: Login
     Then the login host answers 500
     And the login page reports "Sign-in is not available."
     And no login cookie is issued
-    And one error is logged that names the last-used-step file and carries the exception
+    And one error is logged that names the last-used-step file and says why access failed
 
   Scenario Outline: No code and no secret reaches the log
     Given the app asks for an authenticator code
