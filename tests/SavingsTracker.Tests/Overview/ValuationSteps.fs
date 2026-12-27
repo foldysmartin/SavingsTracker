@@ -261,13 +261,19 @@ type ValuationSteps() =
 
         // Counts the lookups of the latest rate snapshot, each of which starts by asking for the
         // newest snapshot date.
+        let countLookup (sql: string) =
+            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+                rateLookups <- rateLookups + 1
+
         let counting =
             { new Database with
                 member _.query(sql, parameters) =
-                    if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
-                        rateLookups <- rateLookups + 1
-
+                    countLookup sql
                     work.Database.query (sql, parameters)
+
+                member _.querySingle(sql, parameters) =
+                    countLookup sql
+                    work.Database.querySingle (sql, parameters)
 
                 member _.execute(sql, parameters) = work.Database.execute (sql, parameters) }
 
@@ -326,9 +332,9 @@ type ValuationSteps() =
     member _.ThenTheAccountIsStoredWithTheKind(kind: string) =
         let stored =
             query.query ("select kind from ov_cash where account_id = @id", [ "@id", AccountId.value accountId :> obj ])
-            |> List.map (List.map (snd >> string))
+            |> List.map (fun row -> string row.["kind"])
 
-        Assert.Equal<string list list>([ [ kind ] ], stored)
+        Assert.Equal<string list>([ kind ], stored)
 
     /// The overview schema had this column until nothing read it any more.
     [<Given("a valuation database whose positions have a price date column")>]

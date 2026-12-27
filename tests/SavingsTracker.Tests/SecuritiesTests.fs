@@ -186,7 +186,7 @@ module SecuritiesTests =
             Assert.Equal<string list>([ "/v8/finance/chart/AAPL" ], yahooPaths stub)
 
             let storedPrices = (Connection.readDatabase connection).query ("select price from se_price", [])
-            Assert.Equal<string list>([ "231.450000" ], storedPrices |> List.map (Seq.exactlyOne >> snd >> string)))
+            Assert.Equal<string list>([ "231.450000" ], storedPrices |> List.map (fun row -> string row.["price"])))
 
     [<Fact>]
     let ``a second resolve of a stored ISIN makes no request and sends no event`` () =
@@ -638,12 +638,9 @@ module SecuritiesTests =
 
     let private priceRows (connection: Connection) =
         Connection.readDatabase connection
-        |> fun database -> database.query ("select count(*) as n from se_price", [])
-        |> List.head
-        |> List.head
-        |> snd
-        |> string
-        |> int
+        |> fun database -> database.querySingle ("select count(*) as n from se_price", [])
+        |> Option.map (fun row -> int (string row.["n"]))
+        |> Option.defaultValue 0
 
     let private resetQuote (stub: WireMockServer) (symbol: string) (price: string) =
         stub.Reset()

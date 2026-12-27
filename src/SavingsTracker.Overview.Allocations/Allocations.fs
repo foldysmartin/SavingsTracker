@@ -53,29 +53,26 @@ module Allocations =
         | value -> value
 
     module private Row =
-        let private find name (row: Row) =
-            row |> List.tryFind (fun (field, _) -> field = name)
-
-        let text name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let text name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) ->
+            | Some value ->
                 match Convert.ToString(value, CultureInfo.InvariantCulture) with
                 | null -> failwithf "The %s column could not be read as text" name
                 | text -> text
 
-        let optionalText name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let optionalText name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> None
             | Some _ -> Some(text name row)
 
-        let long name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let long name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
+            | Some value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
     /// The cash a transaction adds. Amounts are magnitudes, so the direction comes from the case.
     let private cashEffect (transaction: Transaction) =
@@ -176,13 +173,12 @@ module Allocations =
         let key = [ "@id", boxed name; "@isin", boxed isin ]
 
         let owned =
-            database.query ("select owned from al_position where account_id = @id and isin = @isin", key)
-            |> List.exactlyOne
+            database.querySingle ("select owned from al_position where account_id = @id and isin = @isin", key)
+            |> Option.get
             |> Row.long "owned"
 
         let priced =
-            database.query ("select price, price_currency from al_security where isin = @isin", [ "@isin", boxed isin ])
-            |> List.tryHead
+            database.querySingle ("select price, price_currency from al_security where isin = @isin", [ "@isin", boxed isin ])
             |> Option.bind (fun row ->
                 Row.optionalText "price" row
                 |> Option.map (fun price ->
@@ -227,8 +223,7 @@ module Allocations =
             let currency = currencyOf first
 
             let stored =
-                database.query ("select amount from al_cash where account_id = @id", [ "@id", boxed name ])
-                |> List.tryHead
+                database.querySingle ("select amount from al_cash where account_id = @id", [ "@id", boxed name ])
                 |> Option.map (Row.long "amount")
                 |> Option.defaultValue 0L
 
@@ -331,8 +326,8 @@ module Allocations =
 
     let read (database: Query) : Allocation =
         let cash =
-            database.query ("select coalesce(sum(value_sek), 0) as worth from al_cash", [])
-            |> List.exactlyOne
+            database.querySingle ("select coalesce(sum(value_sek), 0) as worth from al_cash", [])
+            |> Option.get
             |> Row.long "worth"
 
         // A position whose security has no row or no category lands in the null group.

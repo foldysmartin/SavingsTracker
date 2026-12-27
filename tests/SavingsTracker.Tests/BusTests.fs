@@ -12,7 +12,8 @@ module BusTests =
     let private database: Database =
         { new Database with
             member _.execute(_, _) = invalidOp "the bus must not execute statements"
-            member _.query(_, _) = invalidOp "the bus must not run queries" }
+            member _.query(_, _) = invalidOp "the bus must not run queries"
+            member _.querySingle(_, _) = invalidOp "the bus must not run queries" }
 
     [<Fact>]
     let ``sending with no subscriber returns Ok`` () =

@@ -87,34 +87,31 @@ module Overview =
         | value -> value
 
     module private Row =
-        let private find name (row: Row) =
-            row |> List.tryFind (fun (field, _) -> field = name)
-
-        let text name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let text name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) ->
+            | Some value ->
                 match Convert.ToString(value, CultureInfo.InvariantCulture) with
                 | null -> failwithf "The %s column could not be read as text" name
                 | text -> text
 
-        let integer name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let integer name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
+            | Some value -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
 
         /// An integer column that can exceed 32 bits, as a position's value in minor units can.
-        let long name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let long name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
+            | Some value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
-        let optionalText name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let optionalText name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> None
             | Some _ -> Some(text name row)
 
@@ -180,12 +177,12 @@ module Overview =
         let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
 
         let position =
-            database.query (
+            database.querySingle (
                 """select owned, price, price_currency, currency from ov_security
                    where account_id = @id and isin = @isin""",
                 key
             )
-            |> List.exactlyOne
+            |> Option.get
 
         let owned = Row.integer "owned" position
         let accountCurrency = currencyOfText (Row.text "currency" position)
@@ -292,8 +289,7 @@ module Overview =
         let name = accountName accountId
 
         let stored =
-            database.query ("select amount, currency from ov_cash where account_id = @id", [ "@id", boxed name ])
-            |> List.tryHead
+            database.querySingle ("select amount, currency from ov_cash where account_id = @id", [ "@id", boxed name ])
 
         let named =
             transactions
@@ -479,11 +475,10 @@ module Overview =
                 Some(Account.Savings { AccountId = accountId; Cash = cash; Securities = securitiesOf database name })
 
     let read (database: Query) (accountId: AccountId) : Account option =
-        database.query (
+        database.querySingle (
             "select account_id, kind, amount, currency from ov_cash where account_id = @id",
             [ "@id", boxed (accountName accountId) ]
         )
-        |> List.tryHead
         |> Option.bind (readRow database)
 
     /// Lists the accounts that have activity. Every row is read by the account_id text it stores and

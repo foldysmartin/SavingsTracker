@@ -105,12 +105,18 @@ type AllocationSteps() =
     /// Hands every statement to the real database and counts the lookups of the latest rate
     /// snapshot, each of which starts by asking for the newest snapshot date.
     let counting (inner: Database) : Database =
+        let countLookup (sql: string) =
+            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+                rateLookups <- rateLookups + 1
+
         { new Database with
             member _.query(sql, parameters) =
-                if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
-                    rateLookups <- rateLookups + 1
-
+                countLookup sql
                 inner.query (sql, parameters)
+
+            member _.querySingle(sql, parameters) =
+                countLookup sql
+                inner.querySingle (sql, parameters)
 
             member _.execute(sql, parameters) = inner.execute (sql, parameters) }
 

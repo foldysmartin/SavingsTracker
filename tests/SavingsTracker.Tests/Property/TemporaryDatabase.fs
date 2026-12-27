@@ -35,8 +35,9 @@ module UnitOfWorkTests =
     let private rowsOf (connection: Connection) (table: string) : Row list =
         (Connection.readDatabase connection).query (sprintf "select * from %s" table, [])
 
-    let private textsOf (database: Query) (sql: string) : string list =
-        database.query (sql, []) |> List.map (Seq.exactlyOne >> snd >> string)
+    /// The one value a query returns, as text.
+    let private textOf (database: Query) (sql: string) : string =
+        database.query (sql, []) |> List.exactlyOne |> Map.toList |> List.exactlyOne |> snd |> string
 
     [<Theory>]
     [<InlineData(true)>]
@@ -82,11 +83,29 @@ module UnitOfWorkTests =
         let settings =
             [
                 for database in [ work.Database :> Query; Connection.readDatabase file.Connection ] ->
-                    textsOf database "PRAGMA journal_mode", textsOf database "PRAGMA busy_timeout"
+                    textOf database "PRAGMA journal_mode", textOf database "PRAGMA busy_timeout"
             ]
 
         work.rollback ()
-        Assert.Equal<(string list * string list) list>(List.replicate 2 ([ "wal" ], [ "5000" ]), settings)
+        Assert.Equal<(string * string) list>(List.replicate 2 ("wal", "5000"), settings)
+
+    [<Fact>]
+    let ``a single read gives the first row, and nothing when there is none`` () =
+        use file =
+            new TemporaryDatabase(
+                [ "create table entry (id integer, note text)"; "insert into entry values (2, null), (1, 'first')" ]
+            )
+
+        let work = file.Connection.beginTransaction ()
+
+        for database in [ work.Database :> Query; Connection.readDatabase file.Connection ] do
+            let first: Row option =
+                database.querySingle ("select id, note from entry order by id desc", [])
+
+            Assert.Equal(Some(Map.ofList [ "id", 2L :> obj; "note", DBNull.Value :> obj ]), first)
+            Assert.Equal(None, database.querySingle ("select id from entry where id = @id", [ "@id", 3 :> obj ]))
+
+        work.rollback ()
 
     [<Fact>]
     let ``a current account's cash is stored in minor units`` () =
@@ -99,4 +118,4 @@ module UnitOfWorkTests =
         work.commit ()
 
         let stored = Connection.readDatabase file.Connection
-        Assert.Equal<string list>([ "75075" ], textsOf stored "select amount from ca_cash")
+        Assert.Equal("75075", textOf stored "select amount from ca_cash")

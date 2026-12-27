@@ -48,21 +48,18 @@ module private Sql =
 
     let rate (text: string) = Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-    let private find (name: string) (row: Row) =
-        row |> List.tryFind (fun (field, _) -> field = name)
-
     let text name (row: Row) =
-        match find name row with
-        | Some(_, :? DBNull)
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> failwithf "The result row has no %s value" name
-        | Some(_, value) ->
+        | Some value ->
             match Convert.ToString(value, CultureInfo.InvariantCulture) with
             | null -> failwithf "The %s column could not be read as text" name
             | text -> text
 
     let optionalText name (row: Row) =
-        match find name row with
-        | Some(_, :? DBNull)
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
         | Some _ -> Some(text name row)
 
@@ -92,8 +89,7 @@ module Rates =
 
     /// The latest stored snapshot date, or None when nothing has been stored.
     let private latestDate (database: Query) : DateOnly option =
-        database.query ("select max(on_date) as on_date from er_snapshot", [])
-        |> List.tryHead
+        database.querySingle ("select max(on_date) as on_date from er_snapshot", [])
         |> Option.bind (fun row -> Sql.optionalText "on_date" row)
         |> Option.map Sql.date
 
@@ -187,12 +183,11 @@ module Rates =
         let today = DateOnly.FromDateTime DateTime.Today
 
         let storedToday =
-            database.query (
+            database.querySingle (
                 "select quote from er_snapshot where on_date = @date limit 1",
                 [ "@date", Sql.value (Sql.dateText today) ]
             )
-            |> List.isEmpty
-            |> not
+            |> Option.isSome
 
         if storedToday then
             // The day's snapshot is already stored, so there is nothing to fetch or publish.

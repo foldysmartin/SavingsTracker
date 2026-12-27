@@ -112,10 +112,10 @@ module private Sql =
 
     /// The column's text, or None when the row holds no value for it.
     let optionalText name (row: Row) : string option =
-        match row |> List.tryFind (fun (field, _) -> field = name) with
+        match Map.tryFind name row with
         | None
-        | Some(_, :? DBNull) -> None
-        | Some(_, value) ->
+        | Some(:? DBNull) -> None
+        | Some value ->
             match Convert.ToString(value, CultureInfo.InvariantCulture) with
             | null -> failwithf "The %s column could not be read as text" name
             | text -> Some text
@@ -403,7 +403,7 @@ module Securities =
         | _ -> None
 
     let read (database: Query) (isin: Isin) : Security option =
-        database.query (
+        database.querySingle (
             """select s.isin, s.name, s.currency, s.category, p.on_date, p.price
                from se_security s
                left join se_price p on p.isin = s.isin
@@ -412,7 +412,6 @@ module Securities =
                limit 1""",
             [ "@isin", Sql.value (Isin.value isin) ]
         )
-        |> List.tryHead
         |> Option.bind ofRow
 
     let readMany (database: Query) (isins: Isin list) : Map<Isin, Security> =
@@ -439,11 +438,10 @@ module Securities =
         (category: Category)
         : Result<unit, CategoryError> =
         match
-            database.query (
+            database.querySingle (
                 "select category from se_security where isin = @isin",
                 [ "@isin", Sql.value (Isin.value isin) ]
             )
-            |> List.tryHead
         with
         | None -> Error(UnknownSecurity isin)
         | Some row ->
@@ -635,14 +633,13 @@ module Securities =
         let work = connection.beginTransaction ()
 
         try
-            work.Database.query (
+            work.Database.querySingle (
                 """select s.ticker, s.exch_code, s.currency, s.checked_on,
                           (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
                    from se_security s
                    where s.isin = @isin""",
                 [ "@isin", Sql.value (Isin.value isin) ]
             )
-            |> List.tryHead
             |> Option.bind (fun row ->
                 match Sql.optionalText "currency" row with
                 | None -> Some(NeverQuoted isin)

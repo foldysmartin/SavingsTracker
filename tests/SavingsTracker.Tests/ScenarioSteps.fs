@@ -627,6 +627,7 @@ type ScenarioSteps() =
         let intercepted =
             { new Database with
                 member _.query(sql, parameters) = work.Database.query (sql, parameters)
+                member _.querySingle(sql, parameters) = work.Database.querySingle (sql, parameters)
 
                 member _.execute(sql, parameters) =
                     beforeWrite work.Database

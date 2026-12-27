@@ -3,13 +3,15 @@ namespace SavingsTracker.Persistence
 /// Where the SQLite database lives.
 type ConnectionString = ConnectionString of string
 
-/// A result row: field name to value, in result order. A SQL NULL value is DBNull.
-type Row = (string * obj) list
+/// A result row: field name to value. A SQL NULL value is DBNull.
+type Row = Map<string, obj>
 
 /// The read surface: statements only.
 type Query =
     /// Executes a query and returns the result rows.
     abstract query: sql: string * parameters: (string * obj) list -> Row list
+    /// Executes a query and returns its first row; None when there is none.
+    abstract querySingle: sql: string * parameters: (string * obj) list -> Row option
 
 /// An open SQLite database that can also write. Enlists in the unit of work that owns it.
 type Database =

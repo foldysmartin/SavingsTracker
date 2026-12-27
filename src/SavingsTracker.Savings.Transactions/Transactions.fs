@@ -180,20 +180,17 @@ module private StoredRow =
         | other -> invalidOp (sprintf "Unknown stored transaction kind: %s" other)
 
 module private Row =
-    let private find (name: string) (row: Row) =
-        row |> List.tryFind (fun (field, _) -> field = name)
-
     let required (name: string) (row: Row) : obj =
-        match find name row with
-        | Some(_, value) -> value
+        match Map.tryFind name row with
+        | Some value -> value
         | None -> failwithf "The result row has no %s column" name
 
-    let integer name row =
+    let integer name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
 
-    let text name row =
+    let text name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value ->
@@ -201,29 +198,29 @@ module private Row =
             | null -> failwithf "The %s column could not be read as text" name
             | text -> text
 
-    let optionalText name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalText name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, _) -> Some(text name row)
+        | Some _ -> Some(text name row)
 
     /// An integer column read at 64 bits, as money in minor units needs.
-    let long name row =
+    let long name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
-    let optionalLong name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalLong name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, value) -> Some(Convert.ToInt64(value, CultureInfo.InvariantCulture))
+        | Some value -> Some(Convert.ToInt64(value, CultureInfo.InvariantCulture))
 
-    let optionalInteger name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalInteger name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, value) -> Some(Convert.ToInt32(value, CultureInfo.InvariantCulture))
+        | Some value -> Some(Convert.ToInt32(value, CultureInfo.InvariantCulture))
 
 module Transactions =
     let schemaScript: string =
@@ -249,11 +246,10 @@ module Transactions =
     /// The version an account is at is the highest version stamped on one of its rows; zero
     /// when it has none, because versions are stamped contiguously from one.
     let private readVersion (database: Query) (accountId: AccountId) =
-        database.query (
+        database.querySingle (
             "select coalesce(max(version), 0) as version from tx_transaction where account_id = @id",
             [ "@id", value (accountName accountId) ]
         )
-        |> List.tryHead
         |> Option.map (Row.integer "version")
         |> Option.defaultValue 0
 
@@ -261,7 +257,7 @@ module Transactions =
     /// insert failed as a duplicate; otherwise it collided on (account_id, version), meaning
     /// another writer advanced the account past the version this apply started from.
     let private existsWithNaturalKey (database: Database) (accountId: AccountId) (row: StoredRow) =
-        database.query (
+        database.querySingle (
             "select id from tx_transaction where account_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
             [
                 "@id", value (accountName accountId)
@@ -270,7 +266,7 @@ module Transactions =
                 "@isin", value row.Isin
             ]
         )
-        |> function [] -> false | _ -> true
+        |> Option.isSome
 
     let private optional (input: int option) : obj =
         match input with
@@ -314,11 +310,10 @@ module Transactions =
     /// The currency on the account's creation row, which every transaction of the account must use.
     /// None when the account was never created, so nothing may be written to it.
     let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
-        database.query (
+        database.querySingle (
             "select currency from tx_transaction where account_id = @id and kind = @kind",
             [ "@id", value (accountName accountId); "@kind", value creationKind ]
         )
-        |> List.tryHead
         |> Option.map (Row.text "currency" >> Units.currency)
 
     let create
