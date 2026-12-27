@@ -110,7 +110,6 @@ module private Sqlite =
         // can be rolled back.
         let finish (complete: SqliteTransaction -> unit) =
             complete transaction
-            transaction.Dispose()
             connection.Dispose()
 
         { new UnitOfWork with
