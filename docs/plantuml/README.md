@@ -86,4 +86,5 @@ One diagram per focus module, with its entry points as sections.
 | `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
+| `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
 | `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |

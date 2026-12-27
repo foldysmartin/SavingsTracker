@@ -77,5 +77,5 @@ One user signs in with a username, a password and a six-digit code from an authe
   sign-in for a minute at a time. Existing logins keep working.
 - The web tests sign in through the real form. Their login cookie reads the system clock, so a scenario
   that breaks the app's clock still reaches the page it tests.
-- Removing the login means deleting the two libraries, the two web files and their tests, and the calls
-  in `Program.fs`. The codes can also be removed alone.
+- Removing the login means deleting the two libraries, the two web files and their tests, the calls in
+  `Program.fs`, and the "Sign out" link in `Views/Layout.fs`. The codes can also be removed alone.
