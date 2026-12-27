@@ -1,34 +1,42 @@
 @startuml allocations-update
 title Allocations are kept up to date
 autonumber
-participant InMemoryBus
+participant SqliteBus
 participant "Giraffe handlers" as handler
 participant "Overview.Allocations" as allocations
 participant Rates
 database SQLite
 
+SqliteBus -> SQLite : Read the oldest stored message (mq_*)
+note right
+  MessageDeliveryService runs the bus on a thread of its own, one message at a time.
+  The steps below for one message, and its removal from the table, are one unit of work.
+  When a subscriber fails, that unit of work is rolled back, the message keeps the error
+  and is not tried again, and the next message is delivered.
+end note
+
 == Transactions are written ==
-InMemoryBus -> allocations : TransactionsWritten
+SqliteBus -> allocations : Deliver TransactionsWritten
 allocations -> SQLite : Read the account's stored cash (al_*)
+allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
 allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
 note right
   Only when the cash or a position's price is in another currency than SEK;
   the one lookup serves every conversion in this update.
 end note
 allocations -> SQLite : Save the account's new cash and its worth in SEK (al_*)
-allocations -> SQLite : Save the shares each buy and sell adds or removes (al_*)
 allocations -> SQLite : Read the price of each security traded (al_*)
 allocations -> SQLite : Save each position's worth in SEK (al_*)
 note right: A security with no stored price is worth nothing.
 
 == A current account's cash is set ==
-InMemoryBus -> allocations : CashUpdate
+SqliteBus -> allocations : Deliver CashUpdate
 allocations -> Rates : Look up the stored exchange rates (exchangeRates)
 note right: Only for an amount in another currency than SEK.
 allocations -> SQLite : Save the account's cash and its worth in SEK (al_*)
 
 == A security's price changes ==
-InMemoryBus -> allocations : PriceUpdated
+SqliteBus -> allocations : Deliver PriceUpdated
 allocations -> SQLite : Save the price, whether or not an account holds the security (al_*)
 allocations -> SQLite : Read the positions holding the security (al_*)
 allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
@@ -36,12 +44,12 @@ note right: Only for a price in another currency than SEK; the one lookup serves
 allocations -> SQLite : Save each position's worth in SEK (al_*)
 
 == A security is categorised ==
-InMemoryBus -> allocations : SecurityCategorised
+SqliteBus -> allocations : Deliver SecurityCategorised
 allocations -> SQLite : Save the category, whether or not an account holds the security (al_*)
 note right: No position is revalued: the category only decides which bucket a position falls into when the allocation is read.
 
 == Exchange rates are refreshed ==
-InMemoryBus -> allocations : ExchangeRatesRefreshed
+SqliteBus -> allocations : Deliver ExchangeRatesRefreshed
 allocations -> SQLite : Read the cash and positions held in another currency than SEK (al_*)
 allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
 note right: Only when something is held in another currency than SEK; the one lookup serves every conversion.

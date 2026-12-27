@@ -18,7 +18,8 @@ documentation of behaviour that already exists. They never describe planned work
 - The entry point is a participant too: `"Giraffe handlers"`, or the background service that runs
   the job (`RatesRefreshService`).
 - `SQLite` is the one `database` participant: `savingstracker.db`, a single shared file.
-- `InMemoryBus` is a `participant`, drawn only when the focus sends an event.
+- `SqliteBus` is a `participant`, drawn only when the focus sends an event or is a subscriber the bus
+  delivers to.
 - Systems outside the process (OpenFIGI, Yahoo, the ECB feed) are `participant ... <<external>>`,
   drawn only where the focus calls them.
 - `SavingsTracker.Shared`, `SavingsTracker.Persistence` and `SavingsTracker.Messaging` never get a
@@ -30,7 +31,9 @@ documentation of behaviour that already exists. They never describe planned work
 - It draws the calls the focus makes one level deep. What a called module does in turn belongs to
   that module's own diagram and is left out. Where a flow's behaviour continues in another
   diagram, a one-line `note` says so or points to that diagram.
-- An event is drawn as the focus sending it to `InMemoryBus`, not as what its subscribers do.
+- An event is drawn as the focus sending it to `SqliteBus`, not as what its subscribers do. The bus
+  stores the message in the sender's unit of work.
+- A read model's diagram starts from `SqliteBus` delivering a message, after the sender's commit.
 - Do not duplicate content between diagrams. A diagram holds one focus; its entry points (a handler, a background service, the bus) are `==` sections or `alt`/`else` branches of that diagram, not separate files.
 - When two entry points run the same steps (a button and a daily job), draw the steps once and show who calls them with `alt`/`else`.
 
@@ -49,6 +52,9 @@ documentation of behaviour that already exists. They never describe planned work
   paths (the import retry); otherwise it is a `note`.
 - Failures go in a `note` on the participant that owns the unit of work, naming the mapped error
   and what the page does with it.
+- A page that waits for the overview after a save has a note with the 2 second limit and what it shows
+  when the overview is still behind.
+- A failing subscriber is a note in the subscriber's diagram. It never fails the sender's save.
 - Failure notes name the status class: 400 invalid input, 404 unknown target, 409 conflict with
   stored state, 500 failed save.
 - A shortcut that skips steps (for example, today's rates already stored) is a note beside the
@@ -59,7 +65,7 @@ documentation of behaviour that already exists. They never describe planned work
 | Code change | Diagram change |
 |---|---|
 | New route in `Program.webApp` | a new file, or extend the owning flow |
-| New bus subscription in `Subscriptions.register` | no change to the subscriber's flow; the sender's diagram already ends at the bus |
+| New bus subscription in `Subscriptions.register` | a new section in the subscriber's diagram; the sender's diagram already ends at the bus |
 | New call from the focus to another module | add that call, one level deep |
 | Route or module removed | reduce, then delete the file and its SVG together |
 | Label or endpoint path renamed | edit the label; keep the steps |
@@ -77,14 +83,14 @@ One diagram per focus module, with its entry points as sections.
 
 | Flow | Focus | Re-read to check for drift |
 |---|---|---|
-| `update-current-account` | `Accounts.Current` | `createAccountHandler CurrentAccountKind`, `Current.create`, `cashHandler`, `Current.updateCashAccount` |
-| `transactions` | `Savings.Transactions` | `createAccountHandler SavingsAccount`, `Transactions.create`, `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply`, `transactionsHandler`, `Transactions.read` |
-| `import-avanza-export` | `Avanza.Import` | `importHandler`, `Avanza.Import.Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply` |
+| `update-current-account` | `Accounts.Current` | `createAccountHandler CurrentAccountKind`, `Current.create`, `cashHandler`, `Current.updateCashAccount`, `followSave`, `renderSaved` |
+| `transactions` | `Savings.Transactions` | `createAccountHandler SavingsAccount`, `Transactions.create`, `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply`, `followSave`, `renderSaved`, `transactionsHandler`, `Transactions.read` |
+| `import-avanza-export` | `Avanza.Import` | `importHandler`, `Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply`, `followSave`, `renderSaved` |
 | `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
-| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `updateSavings`, `updatePrice`, `updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`/`read` |
+| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `MessageDeliveryService`, `SqliteBus.run`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
-| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |
+| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `MessageDeliveryService`, `SqliteBus.run`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |

@@ -23,11 +23,17 @@ alt duplicates found
   imp -> tx : Apply the transactions that are not duplicates
   imp -> SQLite : Commit unit of work B
 end
-handler -> overview : Read the account overview
+imp --> handler : Return the number of transactions written
+handler -> overview : Read the account until it has the saved version
+note right
+  For at most 2 seconds. When the overview is still behind, the page says that the totals are
+  still updating (200), and an error is logged with both versions.
+  An import that wrote nothing does not wait.
+end note
 note over handler
   Stored failures reported on the page with a status: Oversell · VersionConflict ·
   CurrencyMismatch · duplicates after one retry (409). A security the services do not
-  know (400). A security service that failed,
-  a failing or throwing subscriber, rolled back (500).
+  know (400). A security service that failed, or transactions or a message that could not
+  be stored, rolled back (500).
 end note
 @enduml

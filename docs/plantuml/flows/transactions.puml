@@ -6,17 +6,20 @@ participant "Api.TransactionForm" as form
 participant Securities
 participant "Savings.Transactions" as tx
 database SQLite
-participant InMemoryBus
+participant SqliteBus
 
 == Create a savings account ==
 handler -> tx : Create the account with its name and currency (POST /savings)
 tx -> SQLite : Save the account's creation row (tx_*)
 note right: The creation row occupies version 1 and is hidden when transactions are read.
-tx -> InMemoryBus : Announce the new account (SavingsAccountCreated)
+tx -> SqliteBus : Announce the new account (SavingsAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  The account list is shown with a banner and a status: invalid name or currency (400) ·
-  AlreadyExists (409) · MessageNotStored or a subscriber that threw, rolled back (500).
+  When saved, the page first waits until Accounts.Overview has version 1 of the account, for at most
+  2 seconds. After that it shows the account list, saying that the totals are still updating (200),
+  and an error is logged with both versions.
+  On a failure the account list is shown with a banner and a status: invalid name or currency (400) ·
+  AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
 end note
 
 == Write a manual transaction ==
@@ -26,13 +29,16 @@ handler -> Securities : Resolve the ISIN of a buy, sell or dividend
 note right: How a security is resolved: see get-security.
 handler -> tx : Store the transaction
 tx -> SQLite : Save the transaction (tx_*)
-tx -> InMemoryBus : Announce the written transactions (TransactionsWritten)
+tx -> SqliteBus : Announce the written transactions (TransactionsWritten)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  The account page is shown with a banner, the posted input kept, and a status: invalid field,
+  When saved, the page first waits until Accounts.Overview has the saved version, for at most
+  2 seconds. After that it says that the totals are still updating (200),
+  and an error is logged with both versions.
+  On a failure the account page is shown with a banner, the posted input kept, and a status: invalid field,
   or a security that does not exist (400) · unknown account (404) · duplicate · version conflict ·
   oversell · currency mismatch (409) · a security service that failed,
-  a failing or throwing subscriber, rolled back (500).
+  or a transaction or message that could not be stored, rolled back (500).
 end note
 note over tx
   The Avanza import writes through the same call: see import-avanza-export.
@@ -48,7 +54,8 @@ note right
   Read-only through Connection.readDatabase: no unit of work, no events.
 end note
 
-note over InMemoryBus
+note over SqliteBus
+  Stores each message in the sender's unit of work and delivers it after the commit.
   Accounts.Overview subscribes to both events and saves its own data;
   see overview-savings.
 end note
