@@ -5,9 +5,9 @@ Conventions for anyone — human or agent — working in this repository.
 ## Where decisions live
 
 `docs/adr/` is the source of truth. This file summarizes those records and defers to them;
-where a summary here and an ADR disagree, the ADR wins. Changing a decision means adding a
-new ADR that supersedes the old one; a fact in an ADR that only needs correcting, such as its
-dependency graph, is corrected in place — see [`docs/adr/README.md`](docs/adr/README.md).
+where a summary here and an ADR disagree, the ADR wins. When a decision
+changes, delete the ADR text that is no longer valid instead of marking it superseded — see
+[`docs/adr/README.md`](docs/adr/README.md).
 
 ## Stack
 

@@ -7,15 +7,13 @@ participant SqliteBus
 participant "Any subscriber" as subscriber
 database SQLite
 
-== A sender saves a change ==
-sender -> SQLite : Save the change in its unit of work
-sender -> SqliteBus : Announce the change through the same unit of work (send)
+== A message is sent ==
+sender -> SqliteBus : Send the message (send)
 SqliteBus -> SQLite : Save the message (mq_*)
 note right
-  When the message cannot be stored, the sender gets a DatabaseError,
-  and it rolls back the change too.
+  The message is saved in the sender's unit of work. The sender commits it together with its own change,
+  or rolls back both when the message cannot be stored (DatabaseError).
 end note
-sender -> SQLite : Commit the change and its message together
 
 == The messages are delivered ==
 service -> SqliteBus : Deliver messages for as long as the app runs (run)
@@ -31,7 +29,7 @@ loop one message at a time, oldest first
     While the database is locked, the bus keeps trying.
   end note
   SqliteBus -> subscriber : Deliver the message to each subscriber, in the order they were registered
-  subscriber -> SQLite : Save its own data in the unit of work of the bus
+  note right: Subscribers save their own data in the unit of work of the bus.
   alt every subscriber succeeds
     SqliteBus -> SQLite : Remove the message and commit, together with what the subscribers saved
   else a subscriber fails, the message has no subscriber, or it cannot be read
