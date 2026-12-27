@@ -35,12 +35,16 @@ module Current =
     /// Money is stored as integer minor units, so no precision is lost at the boundary.
     let private minorUnits (amount: decimal) = int64 (amount * 100m)
 
-    let private storedRow (database: Query) (accountId: AccountId) =
-        database.query (
-            "select amount, currency from ca_cash where account_id = @id",
+    /// The currency the account was created with; None when it was never created.
+    let private storedCurrency (database: Query) (accountId: AccountId) : Currency option =
+        database.querySingle (
+            "select currency from ca_cash where account_id = @id",
             [ "@id", AccountId.value accountId :> obj ]
         )
-        |> List.tryHead
+        |> Option.map (fun row ->
+            match Currency.parse (string row.["currency"]) with
+            | Ok currency -> currency
+            | Error reason -> invalidOp reason)
 
     let create
         (send: CurrentAccountCreated -> Result<unit, SendError>)
@@ -48,7 +52,7 @@ module Current =
         (accountId: AccountId)
         (currency: Currency)
         : Result<unit, CreateError> =
-        match storedRow database accountId with
+        match storedCurrency database accountId with
         | Some _ -> Error(CreateError.AlreadyExists accountId)
         | None ->
             database.execute (
@@ -70,21 +74,9 @@ module Current =
         (accountId: AccountId)
         (amount: decimal)
         : Result<unit, CashError> =
-        match storedRow database accountId with
+        match storedCurrency database accountId with
         | None -> Error(CashError.UnknownAccount accountId)
-        | Some row ->
-            let text (name: string) =
-                row
-                |> List.tryFind (fun (field, _) -> field = name)
-                |> Option.map snd
-                |> Option.map string
-                |> Option.defaultWith (fun () -> invalidOp (sprintf "The stored cash row carries no %s." name))
-
-            let currency =
-                match Currency.parse (text "currency") with
-                | Ok parsed -> parsed
-                | Error reason -> invalidOp reason
-
+        | Some currency ->
             // The amount is rounded to whole minor units by Money.parse, so the stored integer and
             // the reported Money always agree.
             let cash =

@@ -105,12 +105,18 @@ type AllocationSteps() =
     /// Hands every statement to the real database and counts the lookups of the latest rate
     /// snapshot, each of which starts by asking for the newest snapshot date.
     let counting (inner: Database) : Database =
+        let countLookup (sql: string) =
+            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+                rateLookups <- rateLookups + 1
+
         { new Database with
             member _.query(sql, parameters) =
-                if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
-                    rateLookups <- rateLookups + 1
-
+                countLookup sql
                 inner.query (sql, parameters)
+
+            member _.querySingle(sql, parameters) =
+                countLookup sql
+                inner.querySingle (sql, parameters)
 
             member _.execute(sql, parameters) = inner.execute (sql, parameters) }
 
@@ -234,6 +240,19 @@ type AllocationSteps() =
         Securities.resolve sources (InMemoryBus.create ()) connection (isinOf isin)
         |> succeeded "Resolving the security"
 
+    /// Stores the security as text, as a database written earlier holds it.
+    [<Given("the allocation database holds (\\S+) at ([\\d.]+) SEK with the category code \"([^\"]+)\"")>]
+    member _.GivenTheDatabaseHolds(isin: string, price: string, code: string) =
+        let work = connection.beginTransaction ()
+
+        work.Database.execute (
+            "insert into al_security (isin, category, price, price_currency) values (@isin, @category, @price, 'SEK')",
+            [ "@isin", isin :> obj; "@category", code :> obj; "@price", price :> obj ]
+        )
+        |> ignore
+
+        work.commit ()
+
     [<When("the allocation security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
     [<Given("the allocation security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
     member _.WhenTheSecurityIsCategorised(isin: string, category: string) =
@@ -330,6 +349,14 @@ type AllocationSteps() =
             )
 
         apply name [ buy firstIsin firstQuantity; buy secondIsin secondQuantity ]
+
+    [<When("the allocation account \"([^\"]+)\" buys and sells (\\d+) of (\\S+) in one write for ([\\d.]+) each")>]
+    member _.WhenTheAccountBuysAndSells(name: string, count: string, isin: string, amount: string) =
+        let total = money accountCurrencies.[name] amount
+        let price = Price.parse "1" |> Result.defaultWith (fun reason -> failwith reason)
+        let quantity = Quantity.parse count |> Result.defaultWith (fun reason -> failwith reason)
+
+        apply name [ Buy(isinOf isin, day, price, total, None, quantity); Sell(isinOf isin, day, price, total, None, quantity) ]
 
     [<Then("the exchange rates were read (\\d+) times? by the last allocation update")>]
     member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)

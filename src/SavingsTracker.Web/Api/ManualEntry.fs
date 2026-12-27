@@ -198,14 +198,10 @@ module ManualEntry =
             sprintf "The sell of %s takes %d more shares than the account holds (%d)." (Isin.value isin) shortfall (Quantity.value owned)
         | TransactionError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
         | TransactionError.BusFailed(_, HandlerError boxed) ->
-            // The overview reports its own error through the bus, so the currency refusal it raises
-            // surfaces here rather than as a generic storage failure.
+            // The overview reports its own error through the bus, so a missing exchange rate surfaces
+            // here rather than as a generic storage failure.
             match boxed with
-            | :? OverviewError as overviewError ->
-                match overviewError with
-                | OverviewError.CurrencyMismatch _ -> Conflict, "This account holds a different currency."
-                | OverviewError.UnknownSecurity isin -> Conflict, sprintf "The security %s is not known." (Isin.value isin)
-                | OverviewError.ExchangeRate _ -> Conflict, Views.Labels.exchangeRateMessage
+            | :? OverviewError as overviewError when overviewError.IsExchangeRate -> Conflict, Views.Labels.exchangeRateMessage
             | _ -> Failed, "The transaction could not be saved."
 
     /// Applies the transaction in one unit of work and reports what happened.

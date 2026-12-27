@@ -20,6 +20,16 @@ Feature: Home page
     Then the response status is 200
     And the page reports "Imported 2 transactions."
 
+  Scenario: A file that starts with a byte order mark is imported
+    Given a web account named "Marked Import" exists and its page has been opened
+    When I import the CSV with a byte order mark into "Marked Import"
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Insättning;;;40000;SEK;;
+      """
+    Then the response status is 200
+    And the page reports "Imported 1 transactions."
+
   Scenario: A parse failure renders its reasons
     Given a web account named "Avanza" exists and its page has been opened
     When I post the CSV file

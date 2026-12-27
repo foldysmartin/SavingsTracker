@@ -27,3 +27,23 @@ Feature: Transaction versioning
     When I apply 1 transaction and commit
     Then the stored transaction list has 1 transaction
     And the account version is 2
+
+  Scenario: Another writer that takes the version first is a version conflict
+    Given a fresh account
+    And a deposit of 100 on 2025-09-01
+    When I apply them while another writer stores a deposit first
+    Then apply reports a version conflict between 1 and 2
+
+  Scenario: A database failure is not reported as a duplicate or a conflict
+    Given a fresh account
+    And a deposit of 100 on 2025-09-01
+    When I apply them while the disk is full
+    Then apply fails with the database's own error
+
+  Scenario: An account in an existing database still accepts transactions
+    Given an account in SEK whose creation row has the kind "AccountCreated"
+    And a deposit of 100 on 2025-09-01
+    When I apply them and record what is announced
+    Then apply reports 1 written
+    And the stored transaction list has 1 transaction
+    And the account version is 2

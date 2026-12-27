@@ -123,6 +123,32 @@ Feature: Account overview
     When the overview is given a buy of the unstored security IE00B77D4428
     Then the overview refuses the unstored security IE00B77D4428
 
+  Scenario: The first security that is not stored is the one reported
+    Given a valuation account in SEK
+    When the overview is given buys of the unstored securities US0378331005 and IE00B77D4428
+    Then the overview refuses the unstored security US0378331005
+
+  Scenario: The first currency that is not the account's is the one reported
+    Given a valuation account in SEK
+    When the overview is given deposits in SEK, EUR and USD
+    Then the overview refuses EUR because the account is in SEK
+
+  Scenario: An account the overview has not seen is in the currency of its first transaction
+    When the overview is given deposits in EUR, EUR and USD
+    Then the overview refuses USD because the account is in EUR
+
+  Scenario: A savings account is stored with the kind existing databases hold
+    Given a valuation account in SEK
+    Then the valuation account is stored with the kind "savings"
+
+  Scenario: A database that still has the unused price date column keeps working
+    Given a valuation database whose positions have a price date column
+    And a valuation account in SEK
+    And the valuation security IE00B77D4428 is quoted at 100 SEK
+    When the valuation account buys 10 of IE00B77D4428
+    And the price of IE00B77D4428 is refreshed to 120 the next day
+    Then the position IE00B77D4428 is worth 1200.00 SEK locally and 1200.00 SEK to the account
+
   Scenario: A position in another currency is converted to the account currency
     Given a valuation account in SEK
     And the valuation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
@@ -163,6 +189,15 @@ Feature: Account overview
     And a new price of 50 SEK is published for US0378331005
     Then the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
     And the valuation account holds 1 position
+
+  Scenario: A new price for a sold position needs no exchange rates
+    Given a valuation account in SEK
+    And the valuation security US0378331005 has no quote
+    When the valuation account buys 10 of US0378331005
+    And the valuation account sells 10 of US0378331005
+    And a new price of 120 USD is published for US0378331005
+    Then the position US0378331005 is worth 0.00 USD locally and 0.00 SEK to the account
+    And no exchange rate snapshot is stored
 
   Scenario: New exchange rates revalue the positions in other currencies
     Given a valuation account in SEK

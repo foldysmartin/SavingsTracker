@@ -112,10 +112,10 @@ module private Sql =
 
     /// The column's text, or None when the row holds no value for it.
     let optionalText name (row: Row) : string option =
-        match row |> List.tryFind (fun (field, _) -> field = name) with
+        match Map.tryFind name row with
         | None
-        | Some(_, :? DBNull) -> None
-        | Some(_, value) ->
+        | Some(:? DBNull) -> None
+        | Some value ->
             match Convert.ToString(value, CultureInfo.InvariantCulture) with
             | null -> failwithf "The %s column could not be read as text" name
             | text -> Some text
@@ -137,45 +137,38 @@ type private Listing =
 
 /// The primary-listing rule and the two external services.
 module private Services =
-    /// The exchanges (OpenFIGI codes) a primary listing is taken from, per ISIN country prefix,
+    /// The exchanges (OpenFIGI codes) a primary listing is taken from for the ISIN's country prefix,
     /// most preferred first.
-    let private listingExchanges =
-        Map.ofList
-            [
-                "US", [ "US" ]
-                "CA", [ "US" ]
-                "KY", [ "US" ]
-                "IE", [ "LN"; "GR"; "IM" ]
-                "LU", [ "LN"; "GR"; "IM" ]
-                "XS", [ "LN"; "GR"; "IM" ]
-                "NL", [ "NA"; "SM" ]
-                "SE", [ "SS" ]
-                "GB", [ "LN" ]
-                "DE", [ "GY" ]
-                "FR", [ "FP" ]
-                "FI", [ "FH" ]
-            ]
-
-    /// The Yahoo symbol suffix for each OpenFIGI exchange code a listing is taken from.
-    let private quoteSuffixes =
-        Map.ofList
-            [
-                "US", ""
-                "LN", ".L"
-                "GR", ".DE"
-                "GY", ".DE"
-                "IM", ".MI"
-                "NA", ".AS"
-                "SM", ".MC"
-                "SS", ".ST"
-                "FP", ".PA"
-                "FH", ".HE"
-            ]
-
     let exchangesFor (isin: Isin) : string list option =
-        Map.tryFind ((Isin.value isin).Substring(0, 2)) listingExchanges
+        match (Isin.value isin).Substring(0, 2) with
+        | "US"
+        | "CA"
+        | "KY" -> Some [ "US" ]
+        | "IE"
+        | "LU"
+        | "XS" -> Some [ "LN"; "GR"; "IM" ]
+        | "NL" -> Some [ "NA"; "SM" ]
+        | "SE" -> Some [ "SS" ]
+        | "GB" -> Some [ "LN" ]
+        | "DE" -> Some [ "GY" ]
+        | "FR" -> Some [ "FP" ]
+        | "FI" -> Some [ "FH" ]
+        | _ -> None
 
-    let quoteSuffix (exchangeCode: string) : string option = Map.tryFind exchangeCode quoteSuffixes
+    /// The Yahoo symbol suffix for an OpenFIGI exchange code a listing is taken from.
+    let quoteSuffix (exchangeCode: string) : string option =
+        match exchangeCode with
+        | "US" -> Some ""
+        | "LN" -> Some ".L"
+        | "GR"
+        | "GY" -> Some ".DE"
+        | "IM" -> Some ".MI"
+        | "NA" -> Some ".AS"
+        | "SM" -> Some ".MC"
+        | "SS" -> Some ".ST"
+        | "FP" -> Some ".PA"
+        | "FH" -> Some ".HE"
+        | _ -> None
 
     /// The symbol the quote service knows a listing by.
     let quoteSymbol (suffix: string) (ticker: string) : string =
@@ -275,7 +268,7 @@ module private Services =
         |> Result.bind (fun (currency, price) ->
             let rounded = Math.Round(price, 6, MidpointRounding.AwayFromZero)
 
-            match Price.parse (rounded.ToString("0.000000", CultureInfo.InvariantCulture)) with
+            match Price.parse (rounded.ToString(CultureInfo.InvariantCulture)) with
             | Ok parsed -> Ok(parsed, currency)
             | Error reason -> Error(ParseFailed(isin, reason)))
 
@@ -410,7 +403,7 @@ module Securities =
         | _ -> None
 
     let read (database: Query) (isin: Isin) : Security option =
-        database.query (
+        database.querySingle (
             """select s.isin, s.name, s.currency, s.category, p.on_date, p.price
                from se_security s
                left join se_price p on p.isin = s.isin
@@ -419,12 +412,10 @@ module Securities =
                limit 1""",
             [ "@isin", Sql.value (Isin.value isin) ]
         )
-        |> List.tryHead
         |> Option.bind ofRow
 
     let readMany (database: Query) (isins: Isin list) : Map<Isin, Security> =
         isins
-        |> List.distinct
         |> List.choose (fun isin -> read database isin |> Option.map (fun security -> isin, security))
         |> Map.ofList
 
@@ -447,11 +438,10 @@ module Securities =
         (category: Category)
         : Result<unit, CategoryError> =
         match
-            database.query (
+            database.querySingle (
                 "select category from se_security where isin = @isin",
                 [ "@isin", Sql.value (Isin.value isin) ]
             )
-            |> List.tryHead
         with
         | None -> Error(UnknownSecurity isin)
         | Some row ->
@@ -609,9 +599,7 @@ module Securities =
             isin, outcome)
 
     let resolve (sources: SecuritySources) (bus: MessageBus) (connection: Connection) (isin: Isin) : Result<Security, SecurityError> =
-        match resolveEach sources bus connection [ isin ] with
-        | [ _, outcome ] -> outcome
-        | _ -> Error(StorageFailed(isin, "the security was not resolved"))
+        resolveEach sources bus connection [ isin ] |> List.exactlyOne |> snd
 
     let resolveMany
         (sources: SecuritySources)
@@ -645,14 +633,13 @@ module Securities =
         let work = connection.beginTransaction ()
 
         try
-            work.Database.query (
+            work.Database.querySingle (
                 """select s.ticker, s.exch_code, s.currency, s.checked_on,
                           (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
                    from se_security s
                    where s.isin = @isin""",
                 [ "@isin", Sql.value (Isin.value isin) ]
             )
-            |> List.tryHead
             |> Option.bind (fun row ->
                 match Sql.optionalText "currency" row with
                 | None -> Some(NeverQuoted isin)

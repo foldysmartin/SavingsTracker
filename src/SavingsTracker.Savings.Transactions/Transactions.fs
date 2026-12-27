@@ -180,20 +180,17 @@ module private StoredRow =
         | other -> invalidOp (sprintf "Unknown stored transaction kind: %s" other)
 
 module private Row =
-    let private find (name: string) (row: Row) =
-        row |> List.tryFind (fun (field, _) -> field = name)
-
     let required (name: string) (row: Row) : obj =
-        match find name row with
-        | Some(_, value) -> value
+        match Map.tryFind name row with
+        | Some value -> value
         | None -> failwithf "The result row has no %s column" name
 
-    let integer name row =
+    let integer name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
 
-    let text name row =
+    let text name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value ->
@@ -201,29 +198,29 @@ module private Row =
             | null -> failwithf "The %s column could not be read as text" name
             | text -> text
 
-    let optionalText name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalText name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, _) -> Some(text name row)
+        | Some _ -> Some(text name row)
 
     /// An integer column read at 64 bits, as money in minor units needs.
-    let long name row =
+    let long name (row: Row) =
         match required name row with
         | :? DBNull -> failwithf "The %s column is null" name
         | value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
-    let optionalLong name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalLong name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, value) -> Some(Convert.ToInt64(value, CultureInfo.InvariantCulture))
+        | Some value -> Some(Convert.ToInt64(value, CultureInfo.InvariantCulture))
 
-    let optionalInteger name row =
-        match find name row with
-        | Some(_, :? DBNull)
+    let optionalInteger name (row: Row) =
+        match Map.tryFind name row with
+        | Some(:? DBNull)
         | None -> None
-        | Some(_, value) -> Some(Convert.ToInt32(value, CultureInfo.InvariantCulture))
+        | Some value -> Some(Convert.ToInt32(value, CultureInfo.InvariantCulture))
 
 module Transactions =
     let schemaScript: string =
@@ -249,11 +246,10 @@ module Transactions =
     /// The version an account is at is the highest version stamped on one of its rows; zero
     /// when it has none, because versions are stamped contiguously from one.
     let private readVersion (database: Query) (accountId: AccountId) =
-        database.query (
+        database.querySingle (
             "select coalesce(max(version), 0) as version from tx_transaction where account_id = @id",
             [ "@id", value (accountName accountId) ]
         )
-        |> List.tryHead
         |> Option.map (Row.integer "version")
         |> Option.defaultValue 0
 
@@ -261,7 +257,7 @@ module Transactions =
     /// insert failed as a duplicate; otherwise it collided on (account_id, version), meaning
     /// another writer advanced the account past the version this apply started from.
     let private existsWithNaturalKey (database: Database) (accountId: AccountId) (row: StoredRow) =
-        database.query (
+        database.querySingle (
             "select id from tx_transaction where account_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
             [
                 "@id", value (accountName accountId)
@@ -270,7 +266,7 @@ module Transactions =
                 "@isin", value row.Isin
             ]
         )
-        |> function [] -> false | _ -> true
+        |> Option.isSome
 
     let private optional (input: int option) : obj =
         match input with
@@ -311,13 +307,14 @@ module Transactions =
     /// The kind marker of the row that brings an account into existence.
     let private creationKind = "AccountCreated"
 
-    /// Whether the account has a creation row, which is what lets anything else be written to it.
-    let private isCreated (database: Query) (accountId: AccountId) =
-        database.query (
-            "select id from tx_transaction where account_id = @id and kind = @kind",
+    /// The currency on the account's creation row, which every transaction of the account must use.
+    /// None when the account was never created, so nothing may be written to it.
+    let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
+        database.querySingle (
+            "select currency from tx_transaction where account_id = @id and kind = @kind",
             [ "@id", value (accountName accountId); "@kind", value creationKind ]
         )
-        |> function [] -> false | _ -> true
+        |> Option.map (Row.text "currency" >> Units.currency)
 
     let create
         (send: SavingsAccountCreated -> Result<unit, SendError>)
@@ -325,7 +322,7 @@ module Transactions =
         (accountId: AccountId)
         (currency: Currency)
         : Result<unit, CreateError> =
-        if isCreated database accountId then
+        if (accountCurrency database accountId).IsSome then
             Error(CreateError.AlreadyExists accountId)
         else
             database.execute (
@@ -377,25 +374,21 @@ module Transactions =
             match remaining with
             | [] -> Ok(List.rev written, List.rev rejected)
             | transaction :: rest ->
-                let isPosition = shareEffect transaction
-
-                let oversold =
-                    match isPosition with
-                    | Some(isin, sold) when sold < 0 ->
+                let advanced =
+                    match shareEffect transaction with
+                    | None -> Ok position
+                    | Some(isin, change) ->
                         let owned = position |> Map.tryFind (Isin.value isin) |> Option.defaultValue 0
+                        let left = owned + change
 
-                        if owned + sold < 0 then Some(isin, owned, -(owned + sold)) else None
-                    | _ -> None
+                        if left < 0 then
+                            Error(Oversell(isin, Units.quantity owned, -left))
+                        else
+                            Ok(position |> Map.add (Isin.value isin) left)
 
-                match oversold with
-                | Some(isin, owned, shortfall) -> Error(Oversell(isin, Units.quantity owned, shortfall))
-                | None ->
-                    let advanced =
-                        match isPosition with
-                        | Some(isin, change) ->
-                            position |> Map.change (Isin.value isin) (fun held -> Some(Option.defaultValue 0 held + change))
-                        | None -> position
-
+                match advanced with
+                | Error oversell -> Error oversell
+                | Ok advanced ->
                     try
                         insert database accountId version (StoredRow.ofTransaction transaction) |> ignore
                         write advanced (version + 1) (transaction :: written) rejected rest
@@ -422,6 +415,25 @@ module Transactions =
                 Error(TransactionError.Duplicates rejected)
         | Error conflict -> Error conflict
 
+    /// Every amount of money a transaction carries: its own amount first, then any fee or tax.
+    let private moneyIn (transaction: Transaction) : Money list =
+        match transaction with
+        | Buy(_, _, _, amount, fee, _)
+        | Sell(_, _, _, amount, fee, _) -> amount :: Option.toList fee
+        | Dividend(_, _, _, amount, tax, adrFee) -> [ amount; tax; adrFee ]
+        | Deposit(_, amount)
+        | LendingInterest(_, amount)
+        | InterestPayment(_, amount)
+        | CapitalGainsTax(_, amount) -> [ amount ]
+
+    /// The first currency a transaction uses that is not the one the account holds, if any. A stored
+    /// row has one currency, so a fee or tax in another one could not be read back as it was.
+    let private firstOtherCurrency (held: Currency) (transactions: Transaction list) : Currency option =
+        transactions
+        |> List.collect moneyIn
+        |> List.map Money.currency
+        |> List.tryFind (fun currency -> currency <> held)
+
     /// The first security a buy, sell or dividend names that is not stored, if any.
     let private firstUnknownSecurity (database: Query) (transactions: Transaction list) : Isin option =
         transactions
@@ -433,7 +445,6 @@ module Transactions =
             | LendingInterest _
             | InterestPayment _
             | CapitalGainsTax _ -> None)
-        |> List.distinct
         |> List.tryFind (fun isin -> SavingsTracker.Securities.Securities.read database isin |> Option.isNone)
 
     let apply
@@ -442,12 +453,13 @@ module Transactions =
         (accountId: AccountId)
         (transactions: Transaction list)
         : Result<int, TransactionError> =
-        if not (isCreated database accountId) then
-            Error(TransactionError.UnknownAccount accountId)
-        else
-            match firstUnknownSecurity database transactions with
-            | Some isin -> Error(TransactionError.UnknownSecurity isin)
-            | None -> applyCreated send database accountId transactions
+        match accountCurrency database accountId with
+        | None -> Error(TransactionError.UnknownAccount accountId)
+        | Some held ->
+            match firstOtherCurrency held transactions, firstUnknownSecurity database transactions with
+            | Some other, _ -> Error(TransactionError.CurrencyMismatch(MoneyError.CurrencyMismatch(held, other)))
+            | None, Some isin -> Error(TransactionError.UnknownSecurity isin)
+            | None, None -> applyCreated send database accountId transactions
 
     let read (database: Query) (accountId: AccountId) : int * Transaction list =
         let rows =

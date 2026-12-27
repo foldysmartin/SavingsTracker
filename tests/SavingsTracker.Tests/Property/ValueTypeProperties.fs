@@ -83,6 +83,28 @@ module ValueTypeProperties =
     let ``text that once threw is refused as a price`` (text: string) =
         Assert.True(Price.parse text |> Result.isError)
 
+    // The largest decimal that can still hold eight decimal places, and the next one up.
+
+    [<Fact>]
+    let ``the largest price is accepted and the next one up is refused`` () =
+        Assert.True(Price.parse "792281625142643375935.43950335" |> Result.isOk)
+
+        Assert.Equal(
+            Error "number is too large: 792281625142643375935.43950336",
+            Price.parse "792281625142643375935.43950336" |> Result.map Price.value
+        )
+
+    [<Theory>]
+    [<InlineData("", "ISIN is blank")>]
+    [<InlineData("            ", "ISIN is blank")>]
+    [<InlineData("US037833100", "ISIN must be 12 characters but was 11: US037833100")>]
+    [<InlineData("us0378331005", "ISIN must be two letters, nine alphanumeric characters and a digit: us0378331005")>]
+    [<InlineData("U10378331005", "ISIN must be two letters, nine alphanumeric characters and a digit: U10378331005")>]
+    [<InlineData("US03783-1005", "ISIN must be two letters, nine alphanumeric characters and a digit: US03783-1005")>]
+    [<InlineData("US037833100X", "ISIN must be two letters, nine alphanumeric characters and a digit: US037833100X")>]
+    let ``text that is not an ISIN is refused with the reason`` (text: string) (reason: string) =
+        Assert.Equal(Error reason, Isin.parse text |> Result.map Isin.value)
+
     [<Property>]
     let ``adding then subtracting an amount returns the original money`` (original: Money) (other: Money) =
         let change = Valid.money (Money.currency original) (Money.value other)

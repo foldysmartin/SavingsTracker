@@ -5,10 +5,11 @@ open Microsoft.Data.Sqlite
 
 type ConnectionString = ConnectionString of string
 
-type Row = (string * obj) list
+type Row = Map<string, obj>
 
 type Query =
     abstract query: sql: string * parameters: (string * obj) list -> Row list
+    abstract querySingle: sql: string * parameters: (string * obj) list -> Row option
 
 type Database =
     inherit Query
@@ -38,63 +39,70 @@ module private Sqlite =
 
         connection
 
+    let private currentRow (reader: SqliteDataReader) : Row =
+        Map.ofList
+            [
+                for index in 0 .. reader.FieldCount - 1 ->
+                    let value: obj =
+                        if reader.IsDBNull index then
+                            (DBNull.Value :> obj)
+                        else
+                            reader.GetValue index
+
+                    reader.GetName index, value
+            ]
+
     let readRows (command: SqliteCommand) : Row list =
         use reader = command.ExecuteReader()
 
         [
             while reader.Read() do
-                [
-                    for index in 0 .. reader.FieldCount - 1 ->
-                        let value: obj =
-                            if reader.IsDBNull index then
-                                (DBNull.Value :> obj)
-                            else
-                                reader.GetValue index
-
-                        reader.GetName index, value
-                ]
+                currentRow reader
         ]
 
-    let databaseOf (connection: SqliteConnection) (transaction: SqliteTransaction) : Database =
+    let readFirstRow (command: SqliteCommand) : Row option =
+        use reader = command.ExecuteReader()
+        if reader.Read() then Some(currentRow reader) else None
+
+    /// Runs one statement. CreateCommand assigns the connection's open transaction to the command, if
+    /// there is one.
+    let run (connection: SqliteConnection) (sql: string) (parameters: (string * obj) list) (execute: SqliteCommand -> 'result) : 'result =
+        use command = connection.CreateCommand()
+        command.CommandText <- sql
+        bindParameters command parameters
+        execute command
+
+    let databaseOf (connection: SqliteConnection) : Database =
         { new Database with
             member _.execute(sql, parameters) =
-                use command = connection.CreateCommand()
-                command.CommandText <- sql
-                command.Transaction <- transaction
-                bindParameters command parameters
-                command.ExecuteNonQuery()
+                run connection sql parameters (fun command -> command.ExecuteNonQuery())
 
-            member _.query(sql, parameters) =
-                use command = connection.CreateCommand()
-                command.CommandText <- sql
-                command.Transaction <- transaction
-                bindParameters command parameters
-                readRows command }
+            member _.query(sql, parameters) = run connection sql parameters readRows
+
+            member _.querySingle(sql, parameters) = run connection sql parameters readFirstRow }
 
     /// A read handle opens its own short-lived connection per statement and never exposes writes.
     let queryOf (connectionString: string) : Query =
         { new Query with
             member _.query(sql, parameters) =
                 use connection = openAndConfigure connectionString
-                use command = connection.CreateCommand()
-                command.CommandText <- sql
-                bindParameters command parameters
-                readRows command }
+                run connection sql parameters readRows
+
+            member _.querySingle(sql, parameters) =
+                use connection = openAndConfigure connectionString
+                run connection sql parameters readFirstRow }
 
     let beginTransaction (connectionString: string) : UnitOfWork =
         let connection = openAndConfigure connectionString
         let transaction = connection.BeginTransaction()
-        let database = databaseOf connection transaction
-        let mutable finished = false
+        let database = databaseOf connection
 
+        // A finished transaction refuses to finish again. One whose commit failed is still open, so it
+        // can be rolled back.
         let finish (complete: SqliteTransaction -> unit) =
-            if finished then
-                invalidOp "This unit of work is already finished."
-            else
-                finished <- true
-                complete transaction
-                transaction.Dispose()
-                connection.Dispose()
+            complete transaction
+            transaction.Dispose()
+            connection.Dispose()
 
         { new UnitOfWork with
             member _.Database = database

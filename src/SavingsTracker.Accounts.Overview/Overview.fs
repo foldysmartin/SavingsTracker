@@ -87,34 +87,31 @@ module Overview =
         | value -> value
 
     module private Row =
-        let private find name (row: Row) =
-            row |> List.tryFind (fun (field, _) -> field = name)
-
-        let text name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let text name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) ->
+            | Some value ->
                 match Convert.ToString(value, CultureInfo.InvariantCulture) with
                 | null -> failwithf "The %s column could not be read as text" name
                 | text -> text
 
-        let integer name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let integer name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
+            | Some value -> Convert.ToInt32(value, CultureInfo.InvariantCulture)
 
         /// An integer column that can exceed 32 bits, as a position's value in minor units can.
-        let long name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let long name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
-            | Some(_, value) -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
+            | Some value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
 
-        let optionalText name row =
-            match find name row with
-            | Some(_, :? DBNull)
+        let optionalText name (row: Row) =
+            match Map.tryFind name row with
+            | Some(:? DBNull)
             | None -> None
             | Some _ -> Some(text name row)
 
@@ -140,13 +137,6 @@ module Overview =
         | InterestPayment(_, amount) -> Money.currency amount
         | CapitalGainsTax(_, amount) -> Money.currency amount
 
-    let private cashRow (database: Query) (name: string) =
-        database.query (
-            "select amount, currency from ov_cash where account_id = @id",
-            [ "@id", boxed name ]
-        )
-        |> List.tryHead
-
     /// The share and money effect a transaction has on its security, if it has one at all.
     let private securityEffect (transaction: Transaction) =
         match transaction with
@@ -163,13 +153,12 @@ module Overview =
     /// The price columns a stored security fills; all null when it has no quote.
     let private quoteParameters (quote: Quote) : (string * obj) list =
         match quote with
-        | Priced(price, currency, pricedOn) ->
+        | Priced(price, currency, _) ->
             [
                 "@price", boxed ((Price.value price).ToString(CultureInfo.InvariantCulture))
                 "@priceCurrency", boxed (Currency.code currency)
-                "@pricedOn", boxed (pricedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
             ]
-        | Unquoted -> [ for column in [ "@price"; "@priceCurrency"; "@pricedOn" ] -> column, (DBNull.Value :> obj) ]
+        | Unquoted -> [ for column in [ "@price"; "@priceCurrency" ] -> column, (DBNull.Value :> obj) ]
 
     let private currencyOfText (text: string) =
         match Currency.parse text with
@@ -188,22 +177,22 @@ module Overview =
         let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
 
         let position =
-            database.query (
+            database.querySingle (
                 """select owned, price, price_currency, currency from ov_security
                    where account_id = @id and isin = @isin""",
                 key
             )
-            |> List.exactlyOne
+            |> Option.get
 
         let owned = Row.integer "owned" position
         let accountCurrency = currencyOfText (Row.text "currency" position)
 
         let worth =
             match Row.optionalText "price" position with
-            | Some price when owned > 0 ->
+            | Some price ->
                 let unit = Decimal.Parse(price, NumberStyles.Number, CultureInfo.InvariantCulture)
                 Math.Round(decimal owned * unit, 2, MidpointRounding.AwayFromZero)
-            | _ -> 0m
+            | None -> 0m
 
         let toAccount =
             match Row.optionalText "price_currency" position |> Option.map currencyOfText with
@@ -267,9 +256,9 @@ module Overview =
                 database.execute (
                     """insert into ov_security
                            (account_id, isin, owned, total_cost, total_sold, dividends, currency,
-                            name, price, price_currency, priced_on, value_security, value_account)
+                            name, price, price_currency, value_security, value_account)
                        values (@id, @isin, @owned, @cost, @sold, @dividends, @currency,
-                               @name, @price, @priceCurrency, @pricedOn, 0, 0)
+                               @name, @price, @priceCurrency, 0, 0)
                        on conflict (account_id, isin) do update set
                            owned = owned + @owned,
                            total_cost = total_cost + @cost,
@@ -277,8 +266,7 @@ module Overview =
                            dividends = dividends + @dividends,
                            name = @name,
                            price = @price,
-                           price_currency = @priceCurrency,
-                           priced_on = @pricedOn""",
+                           price_currency = @priceCurrency""",
                     [
                         "@id", boxed name
                         "@isin", boxed (Isin.value isin)
@@ -299,43 +287,31 @@ module Overview =
         (transactions: Transaction list)
         : Result<unit, OverviewError> =
         let name = accountName accountId
-        let stored = cashRow database name
+
+        let stored =
+            database.querySingle ("select amount, currency from ov_cash where account_id = @id", [ "@id", boxed name ])
 
         let named =
             transactions
             |> List.choose (securityEffect >> Option.map (fun (isin, _, _, _, _) -> isin))
-            |> List.distinct
 
         let securities = Securities.readMany database named
         let unknown = named |> List.tryFind (fun isin -> not (securities.ContainsKey isin))
 
-        let storedCurrency =
-            stored
-            |> Option.map (fun row ->
-                match Currency.parse (Row.text "currency" row) with
-                | Ok value -> value
-                | Error reason -> invalidOp reason)
-
         let storedAmount = stored |> Option.map (Row.long "amount") |> Option.defaultValue 0L
 
         let currentCurrency =
-            match storedCurrency with
-            | Some currency -> currency
-            | None ->
-                match transactions |> List.tryHead with
-                | Some transaction -> currencyOf transaction
-                | None ->
-                    match Currency.parse (Currency.code Currency.SEK) with
-                    | Ok value -> value
-                    | Error reason -> invalidOp reason
+            stored
+            |> Option.map (Row.text "currency" >> currencyOfText)
+            |> Option.orElse (transactions |> List.tryHead |> Option.map currencyOf)
+            |> Option.defaultValue SEK
 
         let mismatched =
             transactions
             |> List.map currencyOf
-            |> List.filter (fun currency -> currency <> currentCurrency)
-            |> List.tryHead
+            |> List.tryFind (fun currency -> currency <> currentCurrency)
 
-        match storedCurrency |> Option.bind (fun _ -> mismatched), unknown with
+        match mismatched, unknown with
         | Some other, _ -> Error(OverviewError.CurrencyMismatch(MoneyError.CurrencyMismatch(currentCurrency, other)))
         | None, Some isin -> Error(OverviewError.UnknownSecurity isin)
         | None, None ->
@@ -363,7 +339,7 @@ module Overview =
         let key = [ "@isin", boxed (Isin.value update.Isin) ]
 
         database.execute (
-            """update ov_security set price = @price, price_currency = @priceCurrency, priced_on = @pricedOn
+            """update ov_security set price = @price, price_currency = @priceCurrency
                where isin = @isin""",
             key @ quoteParameters (Priced(update.Price, update.Currency, update.PricedOn))
         )
@@ -390,21 +366,6 @@ module Overview =
 
             Row.text "account_id" row, isin)
         |> revalueEach convert database
-
-    /// The cash a stored account holds, read by the exact account_id text the row carries.
-    let private cashOf (database: Query) (name: string) =
-        match cashRow database name with
-        | Some row ->
-            let currency =
-                match Currency.parse (Row.text "currency" row) with
-                | Ok value -> value
-                | Error reason -> invalidOp reason
-
-            moneyOfMinor (Row.long "amount" row) currency
-        | None ->
-            match Money.parse SEK "0" with
-            | Ok money -> money
-            | Error reason -> invalidOp reason
 
     /// The securities a stored account holds, read by the exact account_id text the row carries.
     let private securitiesOf (database: Query) (name: string) =
@@ -501,11 +462,12 @@ module Overview =
 
     /// Builds the account the stored row names, or None when no cash row exists.
     let private readRow (database: Query) (row: Row) : Account option =
-        match AccountId.parse (Row.text "account_id" row) with
+        let name = Row.text "account_id" row
+
+        match AccountId.parse name with
         | Error _ -> None
         | Ok accountId ->
-            let name = accountName accountId
-            let cash = cashOf database name
+            let cash = moneyOfMinor (Row.long "amount" row) (currencyOfText (Row.text "currency" row))
 
             match kindOf row with
             | AccountKind.CurrentKind -> Some(Account.Current { AccountId = accountId; Cash = cash })
@@ -513,15 +475,15 @@ module Overview =
                 Some(Account.Savings { AccountId = accountId; Cash = cash; Securities = securitiesOf database name })
 
     let read (database: Query) (accountId: AccountId) : Account option =
-        let name = accountName accountId
-
-        database.query ("select account_id, kind from ov_cash where account_id = @id", [ "@id", boxed name ])
-        |> List.tryHead
+        database.querySingle (
+            "select account_id, kind, amount, currency from ov_cash where account_id = @id",
+            [ "@id", boxed (accountName accountId) ]
+        )
         |> Option.bind (readRow database)
 
     /// Lists the accounts that have activity. Every row is read by the account_id text it stores and
     /// reported under that text's normalized form, so a row written under a non-canonical spelling
     /// is reported as the account it names rather than as a second account.
     let list (database: Query) : Account list =
-        database.query ("select distinct account_id, kind from ov_cash order by account_id", [])
+        database.query ("select account_id, kind, amount, currency from ov_cash order by account_id", [])
         |> List.choose (readRow database)

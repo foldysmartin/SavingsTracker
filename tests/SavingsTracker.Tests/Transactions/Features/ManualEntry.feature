@@ -106,6 +106,15 @@ Feature: Manual transaction entry
     Then the response status is 409
     And the page reports "This account holds a different currency."
 
+  Scenario: A first transaction in another currency than the account is refused and writes nothing
+    Given a web account named "Manual Euro Account"
+    When I add a transaction to "Manual Euro Account"
+      | kind    | date       | amount | currency |
+      | Deposit | 2025-09-01 | 100.00 | EUR      |
+    Then the response status is 409
+    And the page reports "This account holds a different currency."
+    And the web account "Manual Euro Account" has no transactions
+
   Scenario: A deposit form shows only the fields a deposit uses
     Given a web account named "Manual Deposit Fields Account"
     When I post an invalid manual transaction to "Manual Deposit Fields Account"

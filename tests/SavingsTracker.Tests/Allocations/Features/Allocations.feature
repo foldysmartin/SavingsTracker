@@ -160,6 +160,23 @@ Feature: Allocations
     And the allocation account "Savings" buys 3 of SE0000000001 for 300.00
     Then the allocation bucket Bonds is 300.00 SEK
 
+  Scenario Outline: A category in an existing database keeps its bucket
+    Given an allocation savings account "Savings" in SEK
+    And the allocation security SE0000000001 is stored without allocations listening
+    And the allocation database holds SE0000000001 at 100 SEK with the category code "<category>"
+    And the allocation account "Savings" deposits 300.00
+    When the allocation account "Savings" buys 3 of SE0000000001 for 300.00
+    Then the allocation bucket <category> is 300.00 SEK
+    And the allocation bucket Uncategorised is 0.00 SEK
+
+    Examples:
+      | category |
+      | Cash     |
+      | Bonds    |
+      | Stocks   |
+      | Gold     |
+      | Cta      |
+
   Scenario: Cash in another currency is converted to SEK
     Given the allocation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
     And an allocation current account "Dollars" in USD
@@ -208,6 +225,15 @@ Feature: Allocations
     Then the allocation update fails because no exchange rate snapshot is stored
     And the allocation total is 50.00 SEK
     And the allocation bucket Cash is 50.00 SEK
+
+  Scenario: A position bought and sold in one write needs no exchange rates
+    Given an allocation savings account "Savings" in SEK
+    And the allocation security SE0000000001 has the security type "Common Stock"
+    And the allocation security SE0000000001 is quoted at 10 USD
+    And the allocation security SE0000000001 is stored
+    When the allocation account "Savings" buys and sells 10 of SE0000000001 in one write for 1000.00 each
+    Then the allocation bucket Stocks is 0.00 SEK
+    And the allocation bucket Cash is 0.00 SEK
 
   Scenario: Flows in SEK keep working without a stored rate snapshot
     Given an allocation savings account "Savings" in SEK

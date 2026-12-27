@@ -220,6 +220,13 @@ Feature: Security categories
     When the category security LU0000000001 is resolved
     Then the stored category security LU0000000001 is Stocks
 
+  Scenario: A keyword at the end of a longer word does not match Gold
+    Given the category security LU0000000001 is listed
+    And the category security LU0000000001 has the security type "ETP"
+    And the category security LU0000000001 has the long name "Marigold Equity Fund"
+    When the category security LU0000000001 is resolved
+    Then the stored category security LU0000000001 is Stocks
+
   Scenario: A keyword inside a longer word does not match Cta
     Given the category security LU0000000001 is listed
     And the category security LU0000000001 has the security type "ETP"
