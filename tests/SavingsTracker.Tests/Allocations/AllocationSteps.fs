@@ -140,10 +140,9 @@ type AllocationSteps() =
         | Ok _ -> ()
         | Error error -> failwithf "%s failed: %A" what error
 
-    /// Refreshes the rates from the feed, keeping the snapshot in the given database, then sends
-    /// the new rates to this scenario's subscribers. A day's snapshot is fetched only once per
-    /// database, so a later refresh keeps its snapshot in an empty one.
-    let refreshRates (snapshots: Connection) (usd: string) (sek: string) =
+    /// Refreshes the rates from the feed and sends the message to this scenario's subscribers, which
+    /// read the new rates from the same unit of work.
+    let refreshRates (usd: string) (sek: string) =
         feed.ResetMappings()
 
         feed.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(feedOf usd sek))
@@ -152,21 +151,20 @@ type AllocationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let mutable sent: ExchangeRatesRefreshed option = None
-        let fetching = snapshots.beginTransaction ()
+        let send (database: Database) (message: ExchangeRatesRefreshed) =
+            rateLookups <- 0
+            bus.send (counting database) message
 
-        let keep (_: Database) (rates: ExchangeRatesRefreshed) =
-            sent <- Some rates
-            Ok()
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout send connection with
+        | Ok _ -> ()
+        | Error error -> failwithf "The rates could not be refreshed: %A" error
 
-        match Rates.refreshExchangeRates url keep fetching.Database with
-        | Ok _ -> fetching.commit ()
-        | Error error ->
-            fetching.rollback ()
-            failwithf "The rates could not be refreshed: %A" error
-
-        let message = sent |> Option.defaultWith (fun () -> failwith "The refresh sent no rates.")
-        inWork (fun database -> bus.send database message) |> succeeded "Publishing the new rates"
+    /// Moves the stored rates a day back. A day's rates are downloaded only once, so a scenario needs
+    /// this before a second refresh.
+    let letADayPass () =
+        let work = connection.beginTransaction ()
+        work.Database.execute ("update er_snapshot set on_date = date(on_date, '-1 day')", []) |> ignore
+        work.commit ()
 
     let accountCurrencies = System.Collections.Generic.Dictionary<string, Currency>()
 
@@ -393,16 +391,14 @@ type AllocationSteps() =
                 (decimalOf amount))
         |> succeeded "Setting the cash"
 
+    [<When("the allocation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
     [<Given("the allocation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
-    member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates connection usd sek
+    member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates usd sek
 
     [<When("a later allocation rate refresh quotes USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
     member _.WhenALaterRefreshQuotes(usd: string, sek: string) =
-        let snapshots = Persistence.openConnection (ConnectionString(path + ".later"))
-        let work = snapshots.beginTransaction ()
-        work.Database.execute (Rates.schemaScript, []) |> ignore
-        work.commit ()
-        refreshRates snapshots usd sek
+        letADayPass ()
+        refreshRates usd sek
 
     [<Given("the allocation security (\\S+) is quoted at ([\\d.]+) (USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, price: string, currency: string) =

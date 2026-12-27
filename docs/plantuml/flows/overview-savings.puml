@@ -35,7 +35,8 @@ overview -> SQLite : Save each position's value (ov_*)
 == Exchange rates are refreshed ==
 InMemoryBus -> overview : ExchangeRatesRefreshed
 overview -> SQLite : Read the positions priced in another currency (ov_*)
-note right: The converters come with the event, so Rates is not asked again.
+overview -> Rates : Look up the stored exchange rates once per account currency (exchangeRates)
+note right: Only for the account currencies of those positions.
 overview -> SQLite : Save each position's value (ov_*)
 
 == Home page: GET / ==

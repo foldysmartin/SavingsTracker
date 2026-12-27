@@ -25,7 +25,7 @@ type ValuationSteps() =
     let sources =
         { OpenFigiUrl = securities.Url; YahooUrl = securities.Url }
 
-    let openDatabase () =
+    let connection =
         let path =
             Path.Combine(Path.GetTempPath(), sprintf "savingstracker-valuation-%s.db" (Guid.NewGuid().ToString "N"))
 
@@ -39,7 +39,6 @@ type ValuationSteps() =
         work.commit ()
         opened
 
-    let connection = openDatabase ()
     let bus = InMemoryBus.create ()
 
     do
@@ -77,10 +76,29 @@ type ValuationSteps() =
             usd
             sek
 
-    /// Refreshes the rates from the feed, keeping the snapshot in the given database, then sends
-    /// the new rates to this scenario's subscribers. A day's snapshot is fetched only once per
-    /// database, so a later refresh keeps its snapshot in an empty one.
-    let refreshRates (snapshots: Connection) (usd: string) (sek: string) =
+    /// Hands every statement to the real database and counts the lookups of the stored rates, each of
+    /// which is one query on er_snapshot. Starts the count again.
+    let counting (inner: Database) : Database =
+        rateLookups <- 0
+
+        let countLookup (sql: string) =
+            if sql.Contains "er_snapshot" then
+                rateLookups <- rateLookups + 1
+
+        { new Database with
+            member _.query(sql, parameters) =
+                countLookup sql
+                inner.query (sql, parameters)
+
+            member _.querySingle(sql, parameters) =
+                countLookup sql
+                inner.querySingle (sql, parameters)
+
+            member _.execute(sql, parameters) = inner.execute (sql, parameters) }
+
+    /// Refreshes the rates from the feed and sends the message to this scenario's subscribers, which
+    /// read the new rates from the same unit of work.
+    let refreshRates (usd: string) (sek: string) =
         feed.ResetMappings()
 
         feed.Given(Request.Create().UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody(feedOf usd sek))
@@ -89,27 +107,19 @@ type ValuationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        let mutable sent: ExchangeRatesRefreshed option = None
-        let fetching = snapshots.beginTransaction ()
+        let send (database: Database) (message: ExchangeRatesRefreshed) =
+            bus.send (counting database) message
 
-        let keep (_: Database) (rates: ExchangeRatesRefreshed) =
-            sent <- Some rates
-            Ok()
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout send connection with
+        | Ok _ -> ()
+        | Error error -> failwithf "The rates could not be refreshed: %A" error
 
-        match Rates.refreshExchangeRates url keep fetching.Database with
-        | Ok _ -> fetching.commit ()
-        | Error error ->
-            fetching.rollback ()
-            failwithf "The rates could not be refreshed: %A" error
-
-        let message = sent |> Option.defaultWith (fun () -> failwith "The refresh sent no rates.")
+    /// Moves the stored rates a day back. A day's rates are downloaded only once, so a scenario needs
+    /// this before a second refresh.
+    let letADayPass () =
         let work = connection.beginTransaction ()
-
-        match bus.send work.Database message with
-        | Ok() -> work.commit ()
-        | Error error ->
-            work.rollback ()
-            failwithf "The new rates could not be published: %A" error
+        work.Database.execute ("update er_snapshot set on_date = date(on_date, '-1 day')", []) |> ignore
+        work.commit ()
 
     let accountId =
         AccountId.parse "Valuation" |> Result.defaultWith (fun reason -> failwith reason)
@@ -118,6 +128,7 @@ type ValuationSteps() =
         AccountId.parse "Second Valuation" |> Result.defaultWith (fun reason -> failwith reason)
 
     let mutable accountCurrency = SEK
+    let mutable secondAccountCurrency = SEK
     let mutable nextDay = 1
     let mutable refusal: Result<unit, OverviewError> option = None
 
@@ -140,7 +151,7 @@ type ValuationSteps() =
             failwithf "The account could not be created: %A" error
 
     /// An export with one trade, on a day of its own so no two trades are merged.
-    let exportOf (kind: string) (quantity: int) (isin: string) =
+    let exportOf (currency: Currency) (kind: string) (quantity: int) (isin: string) =
         let day = nextDay
         nextDay <- nextDay + 1
         let amount = if kind = "Köp" then "-100,00" else "100,00"
@@ -151,7 +162,7 @@ type ValuationSteps() =
             kind
             quantity
             amount
-            (Currency.code accountCurrency)
+            (Currency.code currency)
             isin
 
     let oneIn (currency: Currency) =
@@ -170,12 +181,13 @@ type ValuationSteps() =
     let import (target: AccountId) (text: string) =
         Import.parse sources bus connection target text
 
-    let tradeFor (target: AccountId) (kind: string) (quantity: int) (isin: string) =
-        match import target (exportOf kind quantity isin) with
+    let tradeFor (target: AccountId) (currency: Currency) (kind: string) (quantity: int) (isin: string) =
+        match import target (exportOf currency kind quantity isin) with
         | Ok 1 -> ()
         | other -> failwithf "Expected one imported trade but got %A" other
 
-    let trade = tradeFor accountId
+    let trade (kind: string) (quantity: int) (isin: string) =
+        tradeFor accountId accountCurrency kind quantity isin
 
     let positionOf (target: AccountId) (isin: string) : SavingsTracker.Accounts.Security =
         match Overview.read query target with
@@ -206,10 +218,12 @@ type ValuationSteps() =
         securities.QuotesIn(isin, currency)
 
     [<Given("the valuation rates are refreshed with USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
-    member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates connection usd sek
+    member _.GivenTheRatesAreRefreshed(usd: string, sek: string) = refreshRates usd sek
 
     [<When("a later rate refresh quotes USD ([\\d.]+) and SEK ([\\d.]+) to the euro")>]
-    member _.WhenALaterRefreshQuotes(usd: string, sek: string) = refreshRates (openDatabase ()) usd sek
+    member _.WhenALaterRefreshQuotes(usd: string, sek: string) =
+        letADayPass ()
+        refreshRates usd sek
 
     [<Then("the account value of (\\S+) is the stored SEK rates' conversion of its local value")>]
     member _.ThenTheAccountValueIsTheConversion(isin: string) =
@@ -220,11 +234,12 @@ type ValuationSteps() =
 
     [<Given("a second valuation account in (SEK|USD|EUR|GBP)")>]
     member _.GivenASecondValuationAccount(currency: string) =
-        createAccount secondAccountId (currencyOf currency)
+        secondAccountCurrency <- currencyOf currency
+        createAccount secondAccountId secondAccountCurrency
 
     [<When("the second valuation account buys (\\d+) of (\\S+)")>]
     member _.WhenTheSecondAccountBuys(quantity: int, isin: string) =
-        tradeFor secondAccountId "Köp" quantity isin
+        tradeFor secondAccountId secondAccountCurrency "Köp" quantity isin
 
     /// Refreshes one price as the next day's run would, so the security is due again.
     [<When("the price of (\\S+) is refreshed to ([\\d.]+) the next day")>]
@@ -245,32 +260,14 @@ type ValuationSteps() =
             }
 
         let work = connection.beginTransaction ()
-        rateLookups <- 0
 
-        // Counts the lookups of the stored rates, each of which is one query on er_snapshot.
-        let countLookup (sql: string) =
-            if sql.Contains "er_snapshot" then
-                rateLookups <- rateLookups + 1
-
-        let counting =
-            { new Database with
-                member _.query(sql, parameters) =
-                    countLookup sql
-                    work.Database.query (sql, parameters)
-
-                member _.querySingle(sql, parameters) =
-                    countLookup sql
-                    work.Database.querySingle (sql, parameters)
-
-                member _.execute(sql, parameters) = work.Database.execute (sql, parameters) }
-
-        match bus.send counting update with
+        match bus.send (counting work.Database) update with
         | Ok() -> work.commit ()
         | Error error ->
             work.rollback ()
             failwithf "The price could not be published: %A" error
 
-    [<Then("the exchange rates were read (\\d+) times? by the last price publication")>]
+    [<Then("the exchange rates were read (\\d+) times? by the last (?:price publication|rate refresh)")>]
     member _.ThenTheRatesWereReadTimes(count: int) = Assert.Equal(count, rateLookups)
 
     [<Then("the second account's position (\\S+) is worth ([\\d.]+) (SEK|USD|EUR|GBP)")>]

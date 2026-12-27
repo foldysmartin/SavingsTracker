@@ -209,9 +209,17 @@ Feature: Allocations
     And the allocation account "Savings" deposits 1000.00
     And the allocation account "Savings" buys 10 of SE0000000001 for 1000.00
     When a later allocation rate refresh quotes USD 2.00 and SEK 11.00 to the euro
-    Then the allocation bucket Cash is 550.00 SEK
+    Then the exchange rates were read 1 time by the last allocation update
+    And the allocation bucket Cash is 550.00 SEK
     And the allocation bucket Stocks is 550.00 SEK
     And the allocation total is 1100.00 SEK
+
+  Scenario: A rate refresh that changes nothing held reads no exchange rates
+    Given an allocation savings account "Savings" in SEK
+    And the allocation account "Savings" deposits 500.00
+    When the allocation rates are refreshed with USD 1.10 and SEK 11.00 to the euro
+    Then the exchange rates were read 0 times by the last allocation update
+    And the allocation bucket Cash is 500.00 SEK
 
   Scenario: A price in another currency is converted when it changes
     Given the allocation rates are refreshed with USD 1.10 and SEK 11.00 to the euro

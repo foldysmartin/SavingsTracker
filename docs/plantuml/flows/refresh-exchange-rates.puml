@@ -17,24 +17,23 @@ end
 Rates -> SQLite : Read whether today's complete snapshot is stored (er_*)
 note right: When it is, nothing is fetched and no event is sent.
 Rates -> ECB : Get the daily euro reference rates (eurofxref-daily.xml)
+note right: No unit of work is open during the download, so other saves go on.
+Rates -> SQLite : Begin a unit of work and read again whether today's snapshot is stored (er_*)
+note right: When another refresh stored it during the download, roll back and return that one without an event.
 Rates -> SQLite : Save the snapshot and its rates (er_*)
 Rates -> InMemoryBus : Announce the new rates (ExchangeRatesRefreshed)
 note right
-  The event carries a converter into each supported currency.
+  The event carries only the day; subscribers read the new rates in the same unit of work.
   Accounts.Overview revalues positions in other currencies; see overview-savings.
 end note
-alt called by the service
-  service -> SQLite : Commit, or roll back on failure
-else called by the handler
-  handler -> SQLite : Commit, or roll back on failure
-end
-note over service
-  A feed that does not quote every supported currency fails with ParseFailed
-  before anything is stored or sent.
-  FetchFailed, ParseFailed, StorageFailed: roll back. The service logs the failure and waits 24 hours.
-  The handler shows the failure on the rates page with status 500, or "Already up to date."
-  when today's rates were stored.
-  A subscriber that fails is a StorageFailed, so the snapshot is rolled back with it.
+Rates -> SQLite : Commit
+note over Rates
+  FetchFailed or ParseFailed: no unit of work was begun, so nothing is stored or sent.
+  A feed that does not quote every supported currency is a ParseFailed.
+  StorageFailed: a read, a save, a subscriber or the commit failed. Roll back.
+  The service logs the failure and waits 24 hours.
+  The handler shows the failure on the rates page with status 500, and logs a StorageFailed.
+  It shows "Already up to date." when the rates returned are today's.
 end note
 
 == Read the stored rates: GET /rates ==

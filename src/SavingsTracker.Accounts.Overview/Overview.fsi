@@ -89,9 +89,9 @@ module Overview =
     /// commit.
     val updatePrice: database: Database -> update: PriceUpdated -> unit
     /// Revalues the account side of every position priced in another currency than its account,
-    /// with the converters the message carries. Other positions are left as they are. Subscribed
-    /// to ExchangeRatesRefreshed, so it runs in the unit of work that stores the snapshot. Does
-    /// not commit.
+    /// with the latest exchange rates. Other positions are left as they are. Subscribed to
+    /// ExchangeRatesRefreshed, so it runs in the unit of work that stores the snapshot. Does not
+    /// commit.
     val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> unit
     /// Registers a savings account at zero cash in its currency. Subscribed to
     /// SavingsAccountCreated, so a created account is listed before it has any transaction. Does

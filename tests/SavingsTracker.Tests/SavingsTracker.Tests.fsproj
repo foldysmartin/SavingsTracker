@@ -10,6 +10,7 @@
     <Compile Include="AccountIdTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
     <Compile Include="CategoryTableTests.fs" />
+    <Compile Include="RatesDownload.fs" />
     <Compile Include="RatesTests.fs" />
     <Compile Include="SecuritiesTests.fs" />
     <Compile Include="Property/TemporaryDatabase.fs" />

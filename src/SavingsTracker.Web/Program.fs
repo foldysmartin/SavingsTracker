@@ -214,15 +214,19 @@ let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: Xm
 let ratesHandler: HttpHandler =
     fun next ctx -> htmlView (renderRates ctx None) next ctx
 
-/// The number of the refresh the page reports as a failure, if any.
-let private refreshFailure (outcome: Result<ExchangeRates, RefreshError>) : XmlNode option =
-    match outcome with
-    | Ok _ -> None
-    | Error(FetchFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be fetched: %s" reason))
-    | Error(ParseFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be read: %s" reason))
-    | Error(StorageFailed reason) -> Some(Views.Rates.refreshFailed (sprintf "The rates could not be stored: %s" reason))
+/// The banner for a failed refresh. A storage failure is also logged, because the user cannot fix it.
+let private refreshFailure (logger: ILogger) (error: RefreshError) : XmlNode =
+    match error with
+    | FetchFailed reason -> Views.Rates.refreshFailed (sprintf "The rates could not be fetched: %s" reason)
+    | ParseFailed reason -> Views.Rates.refreshFailed (sprintf "The rates could not be read: %s" reason)
+    | StorageFailed reason ->
+        logger.LogError("The exchange rates could not be stored: {Reason}", reason)
+        Views.Rates.refreshFailed (sprintf "The rates could not be stored: %s" reason)
 
-/// Refreshes the rates in one unit of work and re-renders the page with the outcome. A snapshot
+/// How long the download of the exchange rates may take.
+let private ratesDownloadTimeout = TimeSpan.FromSeconds 15.0
+
+/// Refreshes the rates and re-renders the page with the outcome. A snapshot
 /// that was already the day's reports "Already up to date." rather than a second fetch.
 let ratesRefreshHandler: HttpHandler =
     fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
@@ -234,19 +238,14 @@ let ratesRefreshHandler: HttpHandler =
 
         let today = DateOnly.FromDateTime DateTime.Today
 
-        let outcome =
-            UnitOfWorkGuard.run (loggerOf ctx) "Refreshing the exchange rates" database.Connection (fun work ->
-                Rates.refreshExchangeRates url database.Bus.send work.Database)
+        let outcome = Rates.refreshExchangeRates url ratesDownloadTimeout database.Bus.send database.Connection
 
         let banner =
             match outcome with
-            | Committed rates -> if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
-            | Refused error ->
+            | Ok rates -> if rates.OnDate = today then Some Views.Rates.alreadyUpToDate else None
+            | Error error ->
                 ctx.Response.StatusCode <- FailureClass.status Failed
-                refreshFailure (Error error)
-            | Threw ->
-                ctx.Response.StatusCode <- FailureClass.status Failed
-                Some(Views.Rates.refreshFailed "The rates could not be stored.")
+                Some(refreshFailure (loggerOf ctx) error)
 
         htmlView (renderRates ctx banner) next ctx
 
@@ -519,7 +518,7 @@ let private openDatabase (path: string) =
 
     AppDatabase(connection, bus)
 
-/// Refreshes the exchange rates once per day in its own unit of work, logging any failure and
+/// Refreshes the exchange rates once per day, logging any failure and
 /// waiting 24 hours before the next attempt. Registered only by main, so an in-process host used
 /// by tests never starts it.
 type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensions.Configuration.IConfiguration, logger: Microsoft.Extensions.Logging.ILogger<RatesRefreshService>) =
@@ -531,19 +530,10 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
         |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
     let refreshOnce () =
-        let work = database.Connection.beginTransaction ()
-
-        try
-            match Rates.refreshExchangeRates url database.Bus.send work.Database with
-            | Ok rates ->
-                work.commit ()
-                logger.LogInformation("Refreshed exchange rates into {BaseCurrency}.", Currency.code rates.BaseCurrency)
-            | Error error ->
-                work.rollback ()
-                logger.LogWarning("Exchange rates could not be refreshed: {Reason}", sprintf "%A" error)
-        with error ->
-            work.rollback ()
-            logger.LogWarning(error, "Exchange rates could not be refreshed.")
+        match Rates.refreshExchangeRates url ratesDownloadTimeout database.Bus.send database.Connection with
+        | Ok rates ->
+            logger.LogInformation("Refreshed exchange rates into {BaseCurrency}.", Currency.code rates.BaseCurrency)
+        | Error error -> logger.LogWarning("Exchange rates could not be refreshed: {Reason}", sprintf "%A" error)
 
     override _.ExecuteAsync(stoppingToken: System.Threading.CancellationToken) =
         task {

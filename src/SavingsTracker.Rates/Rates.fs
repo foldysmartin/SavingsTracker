@@ -20,11 +20,7 @@ type RefreshError =
     | ParseFailed of reason: string
     | StorageFailed of reason: string
 
-type ExchangeRatesRefreshed =
-    {
-        OnDate: DateOnly
-        Rates: CurrencyTable<ExchangeRates>
-    }
+type ExchangeRatesRefreshed = { OnDate: DateOnly }
 
 module private Sql =
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
@@ -128,34 +124,11 @@ module Rates =
             | _ -> None
 
         try
-            let document = XDocument.Parse payload
-
-            let dated =
-                document.Descendants()
-                |> Seq.filter (fun element -> localName element = "Cube")
-                |> Seq.choose (fun element -> Option.ofObj (element.Attribute(XName.Get "time")))
-                |> Seq.tryHead
-
-            match dated with
-            | None -> Error "the feed carries no dated cube"
-            | Some timeAttribute ->
-                match
-                    DateOnly.TryParseExact(
-                        timeAttribute.Value,
-                        "yyyy-MM-dd",
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.None
-                    )
-                with
-                | false, _ -> Error(sprintf "the feed date is not yyyy-MM-dd: %s" timeAttribute.Value)
-                | true, _ ->
-                    let quotes =
-                        document.Descendants()
-                        |> Seq.filter (fun element -> localName element = "Cube")
-                        |> Seq.choose rateOf
-                        |> List.ofSeq
-
-                    Ok quotes
+            XDocument.Parse(payload).Descendants()
+            |> Seq.filter (fun element -> localName element = "Cube")
+            |> Seq.choose rateOf
+            |> List.ofSeq
+            |> Ok
         with error ->
             Error error.Message
 
@@ -175,10 +148,10 @@ module Rates =
             |> ParseFailed
             |> Error
 
-    let private download (url: string) : Result<string, RefreshError> =
+    let private download (timeout: TimeSpan) (url: string) : Result<string, RefreshError> =
         try
             use client = new HttpClient()
-            client.Timeout <- TimeSpan.FromSeconds 15.0
+            client.Timeout <- timeout
             let response = client.GetAsync(url).GetAwaiter().GetResult()
 
             if not response.IsSuccessStatusCode then
@@ -188,23 +161,58 @@ module Rates =
         with error ->
             Error(FetchFailed error.Message)
 
-    let private store (database: Database) (snapshot: Snapshot) : Result<unit, RefreshError> =
-        try
-            for currency in [ EUR; USD; SEK; GBP ] do
-                database.execute (
-                    """insert into er_snapshot (on_date, quote, rate) values (@date, @quote, @rate)
-                       on conflict (on_date, quote) do update set rate = @rate""",
-                    [
-                        "@date", Sql.value (Sql.dateText snapshot.Day)
-                        "@quote", Sql.value (Currency.code currency)
-                        "@rate", Sql.value (Sql.rateText (CurrencyTable.get currency snapshot.RatesToEuro))
-                    ]
-                )
-                |> ignore
+    let private store (database: Database) (snapshot: Snapshot) : unit =
+        for currency in [ EUR; USD; SEK; GBP ] do
+            database.execute (
+                """insert into er_snapshot (on_date, quote, rate) values (@date, @quote, @rate)
+                   on conflict (on_date, quote) do update set rate = @rate""",
+                [
+                    "@date", Sql.value (Sql.dateText snapshot.Day)
+                    "@quote", Sql.value (Currency.code currency)
+                    "@rate", Sql.value (Sql.rateText (CurrencyTable.get currency snapshot.RatesToEuro))
+                ]
+            )
+            |> ignore
 
-            Ok()
-        with error ->
-            Error(StorageFailed error.Message)
+    /// The latest complete snapshot, when it is the given day's.
+    let private snapshotOf (day: DateOnly) (database: Query) : Snapshot option =
+        latestSnapshot database |> Option.filter (fun stored -> stored.Day = day)
+
+    /// Stores the snapshot, sends the message and commits, in one unit of work. When another refresh
+    /// has stored the day's snapshot meanwhile, returns that one and stores and sends nothing.
+    /// Anything thrown is raised again once the unit of work is rolled back.
+    let private publish
+        (send: Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>)
+        (connection: Connection)
+        (snapshot: Snapshot)
+        : Result<Snapshot, RefreshError> =
+        let work = connection.beginTransaction ()
+
+        // A rollback that fails must not replace the failure being reported.
+        let rollBack () =
+            try
+                work.rollback ()
+            with _ ->
+                ()
+
+        try
+            match snapshotOf snapshot.Day work.Database with
+            | Some stored ->
+                rollBack ()
+                Ok stored
+            | None ->
+                store work.Database snapshot
+
+                match send work.Database { OnDate = snapshot.Day } with
+                | Ok() ->
+                    work.commit ()
+                    Ok snapshot
+                | Error(DatabaseError reason) ->
+                    rollBack ()
+                    Error(StorageFailed reason)
+        with _ ->
+            rollBack ()
+            reraise ()
 
     let exchangeRates (database: Query) (baseCurrency: Currency) : ExchangeRates =
         let snapshot = latestSnapshot database |> Option.defaultValue defaults
@@ -212,24 +220,23 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
+        (timeout: TimeSpan)
         (send: Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>)
-        (database: Database)
+        (connection: Connection)
         : Result<ExchangeRates, RefreshError> =
         let today = DateOnly.FromDateTime DateTime.Today
 
-        let publish (snapshot: Snapshot) =
-            let rates = CurrencyTable.init (ratesInto snapshot)
-
-            match send database { OnDate = snapshot.Day; Rates = rates } with
-            | Ok() -> Ok rates.EUR
-            | Error(DatabaseError reason) -> Error(StorageFailed reason)
-
-        match latestSnapshot database with
-        // The day's snapshot is already stored, so there is nothing to fetch or publish.
-        | Some stored when stored.Day = today -> Ok(ratesInto stored EUR)
-        | _ ->
-            download url
-            |> Result.bind (parseFeed >> Result.mapError ParseFailed)
-            |> Result.bind completeRates
-            |> Result.map (fun rates -> { Day = today; RatesToEuro = rates })
-            |> Result.bind (fun snapshot -> store database snapshot |> Result.bind (fun () -> publish snapshot))
+        // The download and the parsing report their own failures, so what is caught here comes from
+        // the database or from the send.
+        try
+            match snapshotOf today (Connection.readDatabase connection) with
+            // The day's snapshot is already stored, so there is nothing to fetch or publish.
+            | Some stored -> Ok(ratesInto stored EUR)
+            | None ->
+                download timeout url
+                |> Result.bind (parseFeed >> Result.mapError ParseFailed)
+                |> Result.bind completeRates
+                |> Result.bind (fun rates -> publish send connection { Day = today; RatesToEuro = rates })
+                |> Result.map (fun snapshot -> ratesInto snapshot EUR)
+        with error ->
+            Error(StorageFailed error.Message)
