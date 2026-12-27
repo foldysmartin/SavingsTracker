@@ -194,3 +194,11 @@ module FeatureTests =
         [<Theory; MemberData(nameof CredentialsFeature.Scenarios)>]
         member _.``Credentials scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
+
+    type LoginFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.Login.feature"
+
+        [<Theory; MemberData(nameof LoginFeature.Scenarios)>]
+        member _.``Login scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario

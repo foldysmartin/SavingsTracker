@@ -33,7 +33,7 @@ Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Cur
                        Securities, Rates
 Authentication.Credentials (references no other project)
 Web  → InMemoryBus, Messaging, Persistence, Avanza.Import, Rates, Securities,
-       Accounts.Overview, Accounts.Current, Overview.Allocations
+       Accounts.Overview, Accounts.Current, Overview.Allocations, Authentication.Credentials
 ```
 
 - `Messaging` is the bus contract and nothing else: `MessageBus`. It references

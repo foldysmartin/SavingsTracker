@@ -7,6 +7,8 @@ holdings — on its home page.
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
   styled with Tailwind CSS v4. Serves the account list on `/`, and each account's overview and
   import form on `/accounts/{name}` with uploads on `POST /accounts/{name}/import`.
+- `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
+  sign-in attempts.
 - `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
@@ -46,13 +48,45 @@ dotnet test SavingsTracker.slnx
 The build generates `src/SavingsTracker.Web/wwwroot/css/app.css` from
 `src/SavingsTracker.Web/tailwind.input.css`.
 
+## Create the credentials
+
+Every page needs a login, and the app does not start without a username and a password hash. It
+stores only the hash, never the password.
+
+1. Outside the repository, save this script as `hash-password.fsx`:
+
+   ```fsharp
+   #r "nuget: Microsoft.Extensions.Identity.Core, 11.0.1"
+   open Microsoft.AspNetCore.Identity
+   printf "Password: "
+   printfn "%s" (PasswordHasher<string>().HashPassword("", System.Console.ReadLine()))
+   ```
+
+2. Run `dotnet fsi hash-password.fsx`, type the password and copy the hash it prints. The password
+   is visible while you type it.
+3. In the repository, store both values as user secrets, which live outside it:
+
+   ```
+   dotnet user-secrets --project src/SavingsTracker.Web set Authentication:Username '<username>'
+   dotnet user-secrets --project src/SavingsTracker.Web set Authentication:PasswordHash '<hash>'
+   ```
+
+User secrets are read only in the `Development` environment, which `dotnet run` uses. In any other
+environment, set `Authentication__Username` and `Authentication__PasswordHash` as environment
+variables. Never put the values in `appsettings*.json`, which are committed. The settings are read
+once, so restart the app after changing them.
+
 ## Run
 
 ```
 dotnet run --project src/SavingsTracker.Web
 ```
 
-The app serves on <http://localhost:5000>. The home page lists every account that has activity
+The app serves on <http://localhost:5000>. Sign in with the username and password from
+[Create the credentials](#create-the-credentials). A login lasts until 14 days pass without a visit.
+Without usable credentials the app names the setting that is wrong and exits with code 1.
+
+The home page lists every account that has activity
 with its cash and security count. An account's page shows its current cash, a table of holdings
 per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
 transaction export. The outcome of the last import — how many transactions were stored, or the
@@ -61,6 +95,9 @@ new.
 
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.
+The keys that protect the login cookie are kept in `keys/` beside it, so a restart does not sign
+anyone out. They are not encrypted, so only the app's account should be able to read that folder,
+and a custom location must stay outside version control.
 
 ## Watch
 

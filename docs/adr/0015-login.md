@@ -1,0 +1,54 @@
+# 0015 — Login
+
+## Status
+
+Accepted
+
+Adds two exceptions to [0010](0010-giraffe-web-app.md): signing in answers with a redirect, and the
+app keeps a login cookie.
+
+## Context
+
+Every page and form was open to anyone who could reach the port. The app has one user, runs locally
+over plain HTTP, and shows financial data. It needs a login, but no accounts, roles or registration.
+The login should also be easy to remove.
+
+## Decision
+
+One user signs in with a username and a password.
+
+- `Authentication.Credentials` decides whether a sign-in is valid. The web project owns HTTP, the
+  cookie, files and logging. Its login code lives in `Api/Login.fs` and `Views/Login.fs`;
+  `Program.fs` only calls into them.
+- The credentials come from `Authentication:Username` and `Authentication:PasswordHash`. The app
+  stores no password, only a `PasswordHasher` hash. `main` checks the settings before it opens the
+  database. When one is missing or malformed, it names the setting on standard error, never its
+  value, and exits with code 1.
+- `requireSignIn` wraps every route except `/login`, so a new route is protected by default. A
+  signed-out request is redirected to `/login`, and a signed-out POST is not processed. Static files
+  are served before the check and stay public.
+- `POST /login` validates the antiforgery token like every other form. A correct sign-in redirects to
+  `/`. A wrong one renders the form again with status 400 and one message that does not say which field
+  was wrong.
+- A submitted username gets five attempts a minute; further ones get status 429. The count is kept in
+  memory.
+- The login is an ASP.NET Core cookie, `SavingsTracker.Auth`. It lasts 14 days, renewed by visits, and
+  is `HttpOnly` and `SameSite=Lax`. Its `Secure` flag follows the request, because the app is served
+  over plain HTTP. The server keeps no list of logins.
+- The keys that protect the cookie are stored in `keys/` beside the database, under a fixed
+  application name.
+- Refused sign-ins are logged as warnings with the error and the remote address. The submitted
+  username and password are never logged.
+
+## Consequences
+
+- The app does not start until credentials are configured, also in development. `README.md` describes
+  how to create them.
+- A restart does not sign anyone out, but it does reset the attempt counts.
+- The keys are not encrypted on disk. Anyone who can read the folder can forge a login.
+- Attempts are limited per username, so anyone who can reach the app and knows the username can block
+  sign-in for a minute at a time. Existing logins keep working.
+- The web tests sign in through the real form. Their login cookie reads the system clock, so a scenario
+  that breaks the app's clock still reaches the page it tests.
+- Removing the login means deleting the library, the two web files and their tests, and the calls in
+  `Program.fs`.

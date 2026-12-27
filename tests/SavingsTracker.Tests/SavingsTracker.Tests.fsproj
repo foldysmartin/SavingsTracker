@@ -24,6 +24,7 @@
     <Compile Include="Allocations/AllocationSteps.fs" />
     <Compile Include="Authentication/CredentialsSteps.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
+    <Compile Include="Web/LoginSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
     <EmbeddedResource Include="Import/Features/Import.feature">
       <LogicalName>SavingsTracker.Tests.Import.Features.Import.feature</LogicalName>
@@ -72,6 +73,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/Login.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.Login.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/Accounts.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.Accounts.feature</LogicalName>
