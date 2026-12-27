@@ -7,7 +7,8 @@ open SavingsTracker.Persistence
 open SavingsTracker.Savings
 open SavingsTracker.Messaging
 
-/// One row that could not be parsed, with the line it came from.
+/// One row that could not be parsed, or that cannot be imported beside the other rows of its day,
+/// with the line it came from.
 type ParseError =
     {
         /// The 1-based line number in the CSV, counting the header as line 1.
