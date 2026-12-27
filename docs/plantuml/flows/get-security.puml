@@ -29,7 +29,7 @@ Securities -> SQLite : Commit the security
 Securities --> caller : Return the security
 note over Securities
   An unquoted security is stored without a price and sends no PriceUpdated.
-  The bus stores both messages in the same unit of work and delivers them after the commit.
+  How the messages reach their subscribers: see deliver-messages.
   A message that cannot be stored is a StorageFailed and rolls that security back.
 end note
 @enduml

@@ -20,7 +20,7 @@ alt every 24 hours
 else the refresh button is pressed
   handler -> Securities : Refresh the prices of the held ISINs (refreshPrices)
 end
-Securities -> SQLite : Read the stored securities and when each was last checked (se_*)
+Securities -> SQLite : Read the stored securities, their latest price and when each was last checked (se_*)
 note right
   Securities checked today and unquoted ones are skipped.
   The rest go oldest first, each in its own unit of work.
@@ -31,12 +31,11 @@ note right: No unit of work is open during the request, so other saves go on.
 Securities -> SQLite : Begin a unit of work and save the new price and the check date (se_*)
 note right
   Two refreshes can overlap (the button and the daily job). There is one price a day,
-  so the last one to save a changed price decides it, and its message is delivered last.
+  so the last one to save a changed price decides it.
 end note
 Securities -> SqliteBus : Announce the new price (PriceUpdated),\nonly when the price changed
 note right
-  The bus stores the message in the same unit of work and delivers it after the commit.
-  Accounts.Overview subscribes and revalues every account holding the security; see overview-savings.
+  How the message reaches its subscribers: see deliver-messages.
   A message that cannot be stored rolls that security back and is reported as a failure.
 end note
 Securities -> SQLite : Commit the security
