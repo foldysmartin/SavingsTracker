@@ -28,10 +28,12 @@ open SavingsTracker.Web
 
 /// Forwards cookies between requests. TestServer keeps no cookie jar, so without this the
 /// antiforgery cookie would be lost between a GET and the POST that follows it.
-type private CookieHandler(inner: HttpMessageHandler) =
+type private CookieHandler(inner: HttpMessageHandler, startingCookies: CookieContainer) =
     inherit DelegatingHandler(inner)
 
-    let mutable jar = CookieContainer()
+    let mutable jar = startingCookies
+
+    member _.Cookies = jar
 
     /// Drops every cookie, as a browser does when its site data is cleared.
     member _.Forget() = jar <- CookieContainer()
@@ -149,12 +151,9 @@ type StartingSession =
     /// Without a login. The login reads the scenario's clock, as every other part of the app does.
     | SignedOut
 
-/// Builds the web application in process over a data folder of its own, so a scenario's writes and
-/// its rate limiter state are both isolated.
-type WebFixture(session: StartingSession) =
-    let dataFolder =
-        IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s" (Guid.NewGuid().ToString "N"))
-
+/// Builds the web application in process over the given data folder. ``changedSettings`` replace or
+/// add to the fixture's own settings, and ``startingCookies`` are what the visitor's browser holds.
+type WebFixture private (session: StartingSession, dataFolder: string, changedSettings: (string * string) list, startingCookies: CookieContainer) =
     let databasePath = IO.Path.Combine(dataFolder, "savingstracker.db")
 
     let connection, bus =
@@ -206,6 +205,9 @@ type WebFixture(session: StartingSession) =
         settings.["Authentication:Username"] <- TestCredentials.username
         settings.["Authentication:PasswordHash"] <- TestCredentials.passwordHash
 
+        for key, value in changedSettings do
+            settings.[key] <- value
+
         builder.Configuration.AddInMemoryCollection(settings) |> ignore
 
         builder.WebHost.UseTestServer() |> ignore
@@ -233,7 +235,7 @@ type WebFixture(session: StartingSession) =
         app.StartAsync().GetAwaiter().GetResult() |> ignore
         app
 
-    let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler())
+    let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler(), startingCookies)
 
     let client =
         let client = new HttpClient(cookieHandler)
@@ -289,6 +291,19 @@ type WebFixture(session: StartingSession) =
 
     let mutable lastPage = ""
     let mutable lastStatus = 0
+
+    /// Uses a data folder of its own, so a scenario's writes and its rate limiter state are both
+    /// isolated.
+    new(session: StartingSession) =
+        let dataFolder =
+            IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s" (Guid.NewGuid().ToString "N"))
+
+        WebFixture(session, dataFolder, [], CookieContainer())
+
+    /// The app started again over the same data folder with the changed settings, visited by the same
+    /// browser.
+    member _.Restarted(changedSettings: (string * string) list) =
+        WebFixture(SignedOut, dataFolder, changedSettings, cookieHandler.Cookies)
 
     /// The folder that holds the database and the files kept beside it.
     member _.DataFolder = dataFolder

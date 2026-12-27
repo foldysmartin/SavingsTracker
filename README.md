@@ -96,8 +96,8 @@ new.
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.
 The keys that protect the login cookie are kept in `keys/` beside it, so a restart does not sign
-anyone out. They are not encrypted, so only the app's account should be able to read that folder,
-and a custom location must stay outside version control.
+anyone out unless the credentials changed. They are not encrypted, so only the app's account
+should be able to read that folder, and a custom location must stay outside version control.
 
 ## Watch
 

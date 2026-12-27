@@ -413,6 +413,9 @@ let webApp: HttpHandler =
 
         Api.Login.requireSignIn
         >=> choose [
+            GET >=> route "/logout" >=> Csrf.generateCsrfToken >=> Api.Login.logoutPageHandler
+            POST >=> route "/logout" >=> Csrf.validateCsrfToken >=> Api.Login.signOutHandler
+
             route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
 
             POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
