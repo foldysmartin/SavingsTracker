@@ -304,7 +304,8 @@ module Transactions =
         )
 
     /// The kind marker of the row that brings an account into existence.
-    let private creationKind = "AccountCreated"
+    [<Literal>]
+    let private CreationKind = "AccountCreated"
 
     /// The version the creation row occupies, which is the version of a new account.
     let private creationVersion = 1
@@ -314,7 +315,7 @@ module Transactions =
     let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
         database.querySingle (
             "select currency from tx_transaction where account_id = @id and kind = @kind",
-            [ "@id", value (accountName accountId); "@kind", value creationKind ]
+            [ "@id", value (accountName accountId); "@kind", value CreationKind ]
         )
         |> Option.map (Row.text "currency" >> Units.currency)
 
@@ -334,7 +335,7 @@ module Transactions =
                 [
                     "@account", value (accountName accountId)
                     "@date", value (Units.dateText (DateOnly.FromDateTime DateTime.Today))
-                    "@kind", value creationKind
+                    "@kind", value CreationKind
                     "@currency", value (Currency.code currency)
                     "@version", value creationVersion
                 ]
@@ -472,7 +473,7 @@ module Transactions =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee
                    from tx_transaction where account_id = @id and kind <> @creation order by id""",
-                [ "@id", value (accountName accountId); "@creation", value creationKind ]
+                [ "@id", value (accountName accountId); "@creation", value CreationKind ]
             )
             |> List.map (fun row ->
                 {
