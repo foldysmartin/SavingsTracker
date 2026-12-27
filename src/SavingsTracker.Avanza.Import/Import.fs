@@ -329,6 +329,23 @@ module private Merge =
         amounts
         |> List.fold (fun total next -> total |> Result.bind (fun value -> Money.add value next)) (Ok(zero currency))
 
+    /// The most rows the export writes for one redemption.
+    let private rowsPerRedemption = 2
+
+    /// More rows than one redemption has could be several redemptions, and nothing in the export
+    /// says which rows belong together, so an operator has to enter them.
+    let private tooManyRedemptionRows (isin: Isin) (firstExtra: ParsedRow) : ImportError =
+        ParseFailed [
+            {
+                Line = firstExtra.Line
+                Reason =
+                    sprintf
+                        "%s has more than two redemption rows on %s, so they must be entered by hand."
+                        (Isin.value isin)
+                        (firstExtra.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            }
+        ]
+
     let private mergeGroup (rows: ParsedRow list) : Result<Transaction, ImportError> =
         let head = List.head rows
         let currency = Money.currency head.Amount
@@ -378,8 +395,9 @@ module private Merge =
                     FeeField, (fun row -> row.Fee |> Option.map Money.value |> Option.defaultValue 0m |> string)
                 ]
 
-            match fields |> List.tryFind disagreeing with
-            | Some(field, _) ->
+            match List.tryItem rowsPerRedemption rows, List.tryFind disagreeing fields with
+            | Some firstExtra, _ -> Error(tooManyRedemptionRows head.Isin.Value firstExtra)
+            | None, Some(field, _) ->
                 let name =
                     match field with
                     | QuantityField -> "Antal"
@@ -388,7 +406,7 @@ module private Merge =
                     | FeeField -> "Courtage"
 
                 Error(RedemptionDisagreement(head.Isin.Value, head.Date, name))
-            | None ->
+            | None, None ->
                 // A row without a price has price zero, so the highest price is the one carried.
                 let price = rows |> List.map (fun row -> row.Price) |> List.max
 

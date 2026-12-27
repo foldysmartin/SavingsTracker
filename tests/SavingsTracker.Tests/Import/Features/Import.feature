@@ -350,6 +350,78 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     And it has quantity 20, price 22.00, proceeds 440.00 and fee 10.00
 
+  Scenario: Four redemption rows of one security on one day are refused
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the parse errors are on lines 5
+    And the reason names "US87901J1051 has more than two redemption rows on 2026-03-24"
+    And no transactions are stored
+
+  Scenario: Three redemption rows that disagree are refused for their number
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      2026-03-24;Inlösen;-12;22;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the parse errors are on lines 5
+    And the reason names "US87901J1051 has more than two redemption rows on 2026-03-24"
+    And no transactions are stored
+
+  Scenario: A redemption on a single row is one sell
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;220,00;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 2 inserted
+    And the sell has quantity 10, price 22.00 and proceeds 220.00
+
+  Scenario: Two securities redeemed on the same day are both imported
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US29446M1027
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US29446M1027
+      2026-03-24;Inlösen;-10;22;;SEK;;US29446M1027
+      """
+    When I import the file
+    Then the import reports 4 inserted
+
+  Scenario: One security redeemed on two days is imported twice
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-20;Köp;20;20,00;-400,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      2026-03-25;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-25;Inlösen;-10;22;;SEK;;US87901J1051
+      """
+    When I import the file
+    Then the import reports 3 inserted
+
   Scenario: A redemption row without a currency takes it from the other row
     Given a fresh account
     And the CSV

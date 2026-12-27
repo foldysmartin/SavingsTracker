@@ -53,6 +53,20 @@ Feature: Home page
     And the page reports "Import failed."
     And the page reports "ADR fee without a dividend for US1104481072 on 2026-11-16"
 
+  Scenario: More than two redemption rows on one day are reported in English
+    Given a web account named "Avanza" exists and its page has been opened
+    When I post the CSV file
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      2026-03-24;Inlösen;;22;220,00;SEK;;US87901J1051
+      2026-03-24;Inlösen;-10;22;;SEK;;US87901J1051
+      """
+    Then the response status is 400
+    And the page reports "Import failed."
+    And the page reports "Line 4: US87901J1051 has more than two redemption rows on 2026-03-24, so they must be entered by hand."
+
   Scenario: An import names every security that cannot be resolved
     Given a web account named "Unresolved Import" exists and its page has been opened
     And the security US88160R1014 cannot be found
