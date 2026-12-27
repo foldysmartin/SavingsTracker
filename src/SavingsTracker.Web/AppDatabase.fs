@@ -1,5 +1,8 @@
 namespace SavingsTracker.Web
 
+open System.IO
+open Microsoft.Extensions.Configuration
+open Microsoft.Extensions.Hosting
 open Microsoft.Extensions.Logging
 open SavingsTracker.Persistence
 open SavingsTracker.Messaging
@@ -11,6 +14,23 @@ type AppDatabase(connection: Connection, bus: MessageBus) =
     member _.Connection = connection
     /// The bus that keeps the overview in step with written transactions.
     member _.Bus = bus
+
+/// Where the SQLite file and the files kept beside it live.
+module DatabaseFile =
+    /// The path from Storage:DatabasePath, defaulting to data/savingstracker.db. A relative path is
+    /// taken from the content root.
+    let path (configuration: IConfiguration) (environment: IHostEnvironment) : string =
+        let configured =
+            configuration["Storage:DatabasePath"] |> Option.ofObj |> Option.defaultValue "data/savingstracker.db"
+
+        Path.Combine(environment.ContentRootPath, configured)
+
+    /// The folder that holds the database.
+    let folder (configuration: IConfiguration) (environment: IHostEnvironment) : string =
+        path configuration environment
+        |> Path.GetDirectoryName
+        |> Option.ofObj
+        |> Option.defaultValue environment.ContentRootPath
 
 /// How a guarded unit of work ended.
 type Saved<'value, 'error> =

@@ -18,12 +18,7 @@ open SavingsTracker.Rates
 open SavingsTracker.InMemoryBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
-
-/// The antiforgery token a page renders, taken from the items Csrf.generateCsrfToken fills.
-let private csrfToken (ctx: Microsoft.AspNetCore.Http.HttpContext) =
-    match ctx.Items.TryGetValue "CsrfToken" with
-    | true, (:? string as token) -> token
-    | _ -> ""
+open SavingsTracker.Web.RequestContext
 
 /// A plain 404 that writes no body. Giraffe's RequestErrors.NOT_FOUND negotiates a response,
 /// which needs AddGiraffe and so fails in a host that only registers the services this app uses.
@@ -31,10 +26,6 @@ let private notFound: HttpHandler =
     fun (_: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         ctx.Response.StatusCode <- 404
         System.Threading.Tasks.Task.FromResult(Some ctx)
-
-/// The logger a handler reports its failures to.
-let private loggerOf (ctx: Microsoft.AspNetCore.Http.HttpContext) : ILogger =
-    ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger "SavingsTracker.Web"
 
 /// Whether the account has ever been created, which every write path requires.
 let private accountExists (database: AppDatabase) (accountId: AccountId) =
@@ -413,24 +404,31 @@ let cashHandler (rawName: string) : HttpHandler =
 /// The route that imports an export into one account.
 let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/import"
 
-/// The application's Giraffe pipeline. Public so the test project can host it in process.
+/// The application's Giraffe pipeline. Every route except the login page sits behind the sign-in
+/// requirement, so a new route is protected by default. Public so the test project can host it in process.
 let webApp: HttpHandler =
     choose [
-        route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
+        GET >=> route "/login" >=> Csrf.generateCsrfToken >=> Api.Login.loginPageHandler
+        POST >=> route "/login" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> Api.Login.signInHandler
 
-        POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
-        POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
-        POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
-        POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
+        Api.Login.requireSignIn
+        >=> choose [
+            route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
 
-        GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
-        POST >=> routef categoryRoute (fun (rawIsin: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
-        GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
-        POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
-        GET >=> routef transactionsRoute transactionsHandler
-        GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
-        POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
-        POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
+            POST >=> route "/current" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
+            POST >=> route "/savings" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
+            POST >=> route "/prices/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
+            POST >=> routef cashRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
+
+            GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
+            POST >=> routef categoryRoute (fun (rawIsin: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
+            GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
+            POST >=> route "/rates/refresh" >=> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
+            GET >=> routef transactionsRoute transactionsHandler
+            GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
+            POST >=> routef transactionsRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
+            POST >=> routef importRoute (fun (rawName: string) -> Csrf.validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
+        ]
     ]
 
 /// The limiter for one client on one endpoint, or none for a path that is not rate limited.
@@ -483,7 +481,8 @@ let private securitySources (configuration: Microsoft.Extensions.Configuration.I
     }
 
 /// Registers the services the request pipeline reads.
-let configureServices (services: IServiceCollection) (database: AppDatabase) =
+let configureServices (services: IServiceCollection) (database: AppDatabase) (login: Api.LoginSettings) =
+    Api.Login.configureServices services login
     services.AddSingleton database |> ignore
     services.AddSingleton<TimeProvider>(TimeProvider.System) |> ignore
 
@@ -501,23 +500,10 @@ let configureServices (services: IServiceCollection) (database: AppDatabase) =
                 limiterFor ctx))
     |> ignore
 
-/// Configures the ASP.NET Core pipeline around webApp.
+/// Configures the ASP.NET Core pipeline around webApp. Static files are served before the login is
+/// read, so they stay public.
 let configureApp (app: IApplicationBuilder) =
-    app.UseStaticFiles().UseRateLimiter().UseGiraffe webApp |> ignore
-
-/// The path the SQLite file lives at, defaulting to data/savingstracker.db under the content
-/// root. Creates the directory if it is absent.
-let private databasePath (builder: WebApplicationBuilder) =
-    let configured =
-        builder.Configuration.["Storage:DatabasePath"] |> Option.ofObj |> Option.defaultValue "data/savingstracker.db"
-
-    let path = Path.Combine(builder.Environment.ContentRootPath, configured)
-
-    match Path.GetDirectoryName path |> Option.ofObj with
-    | Some directory when not (String.IsNullOrEmpty directory) -> Directory.CreateDirectory directory |> ignore
-    | _ -> ()
-
-    path
+    app.UseStaticFiles().UseRateLimiter().UseAuthentication().UseGiraffe webApp |> ignore
 
 /// Opens the database, applies every module's schema, and subscribes the read models so they
 /// change inside the unit of work that sent the message.
@@ -600,12 +586,12 @@ type PricesRefreshService(database: AppDatabase, clock: TimeProvider, sources: S
                     refreshOnce ()
         }
 
-[<EntryPoint>]
-let main args =
-    let builder = WebApplication.CreateBuilder args
-    let database = openDatabase (databasePath builder)
+/// Opens the database and serves the app until it is stopped.
+let private run (builder: WebApplicationBuilder) (login: Api.LoginSettings) =
+    Directory.CreateDirectory(DatabaseFile.folder builder.Configuration builder.Environment) |> ignore
+    let database = openDatabase (DatabaseFile.path builder.Configuration builder.Environment)
 
-    configureServices builder.Services database
+    configureServices builder.Services database login
     builder.Services.AddAntiforgery() |> ignore
     builder.Services.AddHostedService<RatesRefreshService>() |> ignore
     builder.Services.AddHostedService<PricesRefreshService>() |> ignore
@@ -616,4 +602,14 @@ let main args =
 
     app.Run()
 
-    0
+[<EntryPoint>]
+let main args =
+    let builder = WebApplication.CreateBuilder args
+
+    match Api.Login.loadSettings builder.Configuration builder.Environment with
+    | Ok login ->
+        run builder login
+        0
+    | Error problems ->
+        problems |> List.iter (eprintfn "%s")
+        1

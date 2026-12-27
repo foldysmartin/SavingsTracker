@@ -22,3 +22,4 @@ not changed; changing a decision still requires a new ADR that supersedes the ol
 | [0011](0011-tests-via-public-surface-not-internals.md) | Tests use the public surface | Accepted |
 | [0013](0013-quality-gates-and-test-databases.md) | Quality gates and test databases | Accepted |
 | [0014](0014-mutation-build-warning-exemption.md) | Warning exemption for the mutation build | Accepted |
+| [0015](0015-login.md) | Login | Accepted |

@@ -8,6 +8,7 @@ open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 open global.Xunit
+open Microsoft.AspNetCore.Authentication.Cookies
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.TestHost
@@ -30,7 +31,10 @@ open SavingsTracker.Web
 type private CookieHandler(inner: HttpMessageHandler) =
     inherit DelegatingHandler(inner)
 
-    let jar = CookieContainer()
+    let mutable jar = CookieContainer()
+
+    /// Drops every cookie, as a browser does when its site data is cleared.
+    member _.Forget() = jar <- CookieContainer()
 
     override this.SendAsync(request: HttpRequestMessage, cancellationToken: CancellationToken) =
         let uri = request.RequestUri
@@ -129,14 +133,33 @@ type private ShiftedClock() =
 
         TimeProvider.System.GetUtcNow().AddDays(float days)
 
-/// Builds the web application in process over a database of its own, so a scenario's writes and
-/// its rate limiter state are both isolated.
-type WebFixture() =
-    let connection, bus =
-        let path =
-            IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s.db" (Guid.NewGuid().ToString "N"))
+/// The made-up credentials the test host is configured with.
+module TestCredentials =
+    let username = "test-saver"
+    let password = "correct horse battery"
 
-        let opened = Persistence.openConnection (ConnectionString path)
+    /// The password's hash, precomputed with the script in README.md.
+    let passwordHash = "AQAAAAIAAYagAAAAEJLPqQZpp61vWChOklZsaJ0y8Nn1qj7/RV6Ur/xZk3YXkDwDd9sbr5Po2aSluuo8sg=="
+
+/// How a fixture's visitor starts out.
+type StartingSession =
+    /// Signed in through the login form. The login reads the system clock instead of the scenario's,
+    /// so that a scenario whose clock fails still reaches the page it tests.
+    | SignedIn
+    /// Without a login. The login reads the scenario's clock, as every other part of the app does.
+    | SignedOut
+
+/// Builds the web application in process over a data folder of its own, so a scenario's writes and
+/// its rate limiter state are both isolated.
+type WebFixture(session: StartingSession) =
+    let dataFolder =
+        IO.Path.Combine(IO.Path.GetTempPath(), sprintf "savingstracker-web-%s" (Guid.NewGuid().ToString "N"))
+
+    let databasePath = IO.Path.Combine(dataFolder, "savingstracker.db")
+
+    let connection, bus =
+        IO.Directory.CreateDirectory dataFolder |> ignore
+        let opened = Persistence.openConnection (ConnectionString databasePath)
         let bus = InMemoryBus.create ()
 
         Subscriptions.register bus
@@ -162,7 +185,13 @@ type WebFixture() =
     let logs = new CapturingLoggerProvider()
 
     let application =
-        let builder = WebApplication.CreateBuilder()
+        let builder =
+            WebApplication.CreateBuilder(
+                WebApplicationOptions(
+                    EnvironmentName = "Development",
+                    WebRootPath = IO.Path.Combine(__SOURCE_DIRECTORY__, "../../../src/SavingsTracker.Web/wwwroot")
+                )
+            )
 
         builder.Logging.AddProvider logs |> ignore
 
@@ -173,12 +202,30 @@ type WebFixture() =
 
         settings.["Securities:OpenFigiUrl"] <- securities.Url
         settings.["Securities:YahooUrl"] <- securities.Url
+        settings.["Storage:DatabasePath"] <- databasePath
+        settings.["Authentication:Username"] <- TestCredentials.username
+        settings.["Authentication:PasswordHash"] <- TestCredentials.passwordHash
 
         builder.Configuration.AddInMemoryCollection(settings) |> ignore
 
         builder.WebHost.UseTestServer() |> ignore
-        Program.configureServices builder.Services database
+
+        let login =
+            Api.Login.loadSettings builder.Configuration builder.Environment
+            |> Result.defaultWith (fun problems -> failwithf "The login settings are unusable: %A" problems)
+
+        Program.configureServices builder.Services database login
         builder.Services.AddSingleton<TimeProvider>(clock) |> ignore
+
+        match session with
+        | SignedIn ->
+            builder.Services.Configure<CookieAuthenticationOptions>(
+                CookieAuthenticationDefaults.AuthenticationScheme,
+                fun (options: CookieAuthenticationOptions) -> options.TimeProvider <- TimeProvider.System
+            )
+            |> ignore
+        | SignedOut -> ()
+
         builder.Services.AddAntiforgery() |> ignore
 
         let app = builder.Build()
@@ -186,16 +233,71 @@ type WebFixture() =
         app.StartAsync().GetAwaiter().GetResult() |> ignore
         app
 
+    let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler())
+
     let client =
-        let cookieHandler = new CookieHandler(application.GetTestServer().CreateHandler())
         let client = new HttpClient(cookieHandler)
         client.BaseAddress <- Uri "http://localhost/"
         client.Timeout <- TimeSpan.FromSeconds 30.0
         client
 
+    let tokenOf (html: string) =
+        let matched = Regex.Match(html, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")
+
+        if matched.Success then
+            matched.Groups.[1].Value
+        else
+            failwithf "The page carries no antiforgery token. It rendered: %s" (html.Substring(0, min 400 html.Length))
+
+    let postForm (path: string) (fields: (string * string) list) : Task<HttpResponseMessage> =
+        task {
+            use content = new FormUrlEncodedContent(fields |> List.map (fun (name, value) -> Collections.Generic.KeyValuePair(name, value)))
+            return! client.PostAsync(path, content)
+        }
+
+    let postFile (path: string) (fieldName: string) (fileName: string) (text: string) (fields: (string * string) list) : Task<HttpResponseMessage> =
+        task {
+            use content = new MultipartFormDataContent()
+
+            for (name, value) in fields do
+                content.Add(new StringContent(value), name)
+
+            content.Add(new StringContent(text), fieldName, fileName)
+            return! client.PostAsync(path, content)
+        }
+
+    /// Submits the login form with the configured credentials.
+    let signIn () =
+        task {
+            let! page = client.GetStringAsync "/login"
+
+            let! response =
+                postForm "/login" [
+                    "__RequestVerificationToken", tokenOf page
+                    "username", TestCredentials.username
+                    "password", TestCredentials.password
+                ]
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode)
+        }
+        |> _.GetAwaiter().GetResult()
+
+    do
+        match session with
+        | SignedIn -> signIn ()
+        | SignedOut -> ()
+
     let mutable lastPage = ""
     let mutable lastStatus = 0
-    let mutable lastLocation = ""
+
+    /// The folder that holds the database and the files kept beside it.
+    member _.DataFolder = dataFolder
+
+    /// Signs in through the login form with the configured credentials.
+    member _.SignIn() = signIn ()
+
+    /// Drops the visitor's cookies, which ends the login in that browser.
+    member _.ForgetCookies() = cookieHandler.Forget()
 
     member _.Database = database
 
@@ -248,23 +350,15 @@ type WebFixture() =
         with get () = lastStatus
         and set value = lastStatus <- value
 
-    member _.LastLocation
-        with get () = lastLocation
-        and set value = lastLocation <- value
+    /// Fetches a path without following redirects and returns the whole response.
+    member _.GetForResponse(path: string) : Task<HttpResponseMessage> = client.GetAsync path
 
-    /// Fetches a path without following redirects, returning the status, body and location header.
-    member _.GetWithLocation(path: string) =
-        task {
-            let! response = client.GetAsync path
-            let! html = response.Content.ReadAsStringAsync()
+    /// Posts a form and returns the whole response.
+    member _.PostForResponse(path: string, fields: (string * string) list) : Task<HttpResponseMessage> = postForm path fields
 
-            let location =
-                match response.Headers.Location with
-                | null -> ""
-                | value -> value.ToString()
-
-            return int response.StatusCode, html, location
-        }
+    /// Posts a multipart form carrying one file and returns the whole response.
+    member _.PostFileForResponse(path: string, fieldName: string, fileName: string, text: string, fields: (string * string) list) : Task<HttpResponseMessage> =
+        postFile path fieldName fileName text fields
 
     /// Fetches a path and returns the status and body.
     member _.Get(path: string) =
@@ -278,9 +372,7 @@ type WebFixture() =
     /// sees the POST's own response.
     member _.PostForm(path: string, fields: (string * string) list) =
         task {
-            use content = new FormUrlEncodedContent(fields |> List.map (fun (name, value) -> Collections.Generic.KeyValuePair(name, value)))
-            let request = new HttpRequestMessage(HttpMethod.Post, path, Content = content)
-            let! response = client.SendAsync request
+            let! response = postForm path fields
             let! html = response.Content.ReadAsStringAsync()
             return int response.StatusCode, html
         }
@@ -288,32 +380,18 @@ type WebFixture() =
     /// Posts a multipart form carrying one file and returns the status and body.
     member _.PostFile(path: string, fieldName: string, fileName: string, text: string, fields: (string * string) list) =
         task {
-            use content = new MultipartFormDataContent()
-
-            for (name, value) in fields do
-                content.Add(new StringContent(value), name)
-
-            content.Add(new StringContent(text), fieldName, fileName)
-
-            let request = new HttpRequestMessage(HttpMethod.Post, path, Content = content)
-            let! response = client.SendAsync request
+            let! response = postFile path fieldName fileName text fields
             let! html = response.Content.ReadAsStringAsync()
             return int response.StatusCode, html
         }
 
     /// The antiforgery token the given page carries, or a failure when it has none.
-    member _.TokenOf(html: string) =
-        let matched = Regex.Match(html, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")
-
-        if matched.Success then
-            matched.Groups.[1].Value
-        else
-            failwithf "The page carries no antiforgery token. It rendered: %s" (html.Substring(0, min 400 html.Length))
+    member _.TokenOf(html: string) = tokenOf html
 
 /// Steps for the web features. TickSpec builds this once per scenario, so each scenario gets a
 /// fresh application.
 type TestHostSteps() =
-    let web = new WebFixture()
+    let web = WebFixture SignedIn
 
     let mutable accountId =
         AccountId.parse "Account Steps" |> Result.defaultWith (fun reason -> failwith reason)
