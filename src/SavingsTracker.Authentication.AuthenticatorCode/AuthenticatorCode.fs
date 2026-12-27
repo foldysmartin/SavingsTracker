@@ -53,12 +53,15 @@ module AuthenticatorCode =
         if Array.contains -1 digits then
             None
         else
-            digits
-            |> Array.collect bitsOf
-            |> Array.chunkBySize bitsPerByte
-            |> Array.filter (fun bits -> bits.Length = bitsPerByte)
-            |> Array.map byteOf
-            |> Some
+            let bits = Array.collect bitsOf digits
+            let wholeBytes, leftover = Array.splitAt (bits.Length - bits.Length % bitsPerByte) bits
+
+            // Base32 fills up its last digit with zeros. Anything else after the last whole byte means
+            // that characters are missing.
+            if leftover.Length >= bitsPerBase32Digit || Array.contains 1 leftover then
+                None
+            else
+                wholeBytes |> Array.chunkBySize bitsPerByte |> Array.map byteOf |> Some
 
     let load (configuration: IConfiguration) : Result<AuthenticatorSecret, SecretError> =
         match

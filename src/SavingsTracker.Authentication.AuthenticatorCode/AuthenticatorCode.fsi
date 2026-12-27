@@ -11,7 +11,8 @@ type AuthenticatorSecret
 type SecretError =
     /// Authentication:AuthenticatorSecret is absent or blank.
     | MissingSecret
-    /// Authentication:AuthenticatorSecret is not Base32, or decodes to fewer than 16 bytes.
+    /// Authentication:AuthenticatorSecret is not Base32, does not end on a whole byte, or decodes to
+    /// fewer than 16 bytes.
     | MalformedSecret
 
 /// The ways an authenticator code can be refused.
@@ -26,7 +27,8 @@ type CodeError =
 
 module AuthenticatorCode =
     /// Reads Authentication:AuthenticatorSecret as Base32. Case, spaces and trailing padding are
-    /// ignored, and so are bits left over after the last whole byte.
+    /// ignored. A secret with a missing last character is usually refused, but not always: some
+    /// shortened secrets are valid Base32.
     val load: configuration: IConfiguration -> Result<AuthenticatorSecret, SecretError>
 
     /// Checks a six-digit time-based code (RFC 6238, HMAC-SHA1, 30-second steps) and accepts it at most

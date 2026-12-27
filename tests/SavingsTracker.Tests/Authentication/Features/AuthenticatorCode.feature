@@ -29,14 +29,40 @@ Feature: Authenticator code
       | ====                              |
 
   Scenario: A secret of fifteen bytes is refused
-    Given the authenticator secret is "GEZDGNBVGY3TQOJQGEZDGNBVG"
+    Given the authenticator secret is "GEZDGNBVGY3TQOJQGEZDGNBV"
     When the authenticator secret is loaded
     Then the authenticator secret is refused with MalformedSecret
 
-  Scenario: A secret of sixteen bytes is accepted
-    Given the authenticator secret is "GEZDGNBVGY3TQOJQGEZDGNBVGY======"
+  Scenario Outline: A secret of a length no Base32 text has is refused
+    Given the authenticator secret is "<secret>"
+    When the authenticator secret is loaded
+    Then the authenticator secret is refused with MalformedSecret
+
+    Examples:
+      | secret                            |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGYA       |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGY3TQA    |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQA |
+
+  Scenario Outline: A secret that ends in the middle of a byte is refused
+    Given the authenticator secret is "<secret>"
+    When the authenticator secret is loaded
+    Then the authenticator secret is refused with MalformedSecret
+
+    Examples:
+      | secret                          |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJ |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGZ      |
+
+  Scenario Outline: A secret of at least sixteen bytes is accepted
+    Given the authenticator secret is "<secret>"
     When the authenticator secret is loaded
     Then the authenticator secret is accepted
+
+    Examples:
+      | secret                           |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGY====== |
+      | GEZDGNBVGY3TQOJQGEZDGNBVGY3Q==== |
 
   Scenario Outline: The way the secret is written does not matter
     Given the authenticator secret is "<secret>"
