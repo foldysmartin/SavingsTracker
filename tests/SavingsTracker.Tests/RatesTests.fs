@@ -110,7 +110,7 @@ module RatesTests =
     /// Refreshes once from a feed answering with the payload.
     let private refreshWith send (payload: string) (connection: Connection) =
         use feed = feedOf payload
-        Rates.refreshExchangeRates (urlOf feed) send connection
+        Rates.refreshExchangeRates (urlOf feed) RatesDownload.generousTimeout send connection
 
     let private refreshFrom (payload: string) (connection: Connection) =
         refreshWith (fun _ _ -> Ok()) payload connection
@@ -282,7 +282,7 @@ module RatesTests =
         let connection, cleanup = tempDatabase ()
 
         try
-            match Rates.refreshExchangeRates "http://127.0.0.1:1/" (fun _ _ -> Ok()) connection with
+            match Rates.refreshExchangeRates "http://127.0.0.1:1/" RatesDownload.generousTimeout (fun _ _ -> Ok()) connection with
             | Error(FetchFailed reason) -> Assert.NotEmpty reason
             | Ok _ -> failwith "Expected the refresh to fail."
             | Error error -> failwithf "Expected FetchFailed but got: %A" error
@@ -380,7 +380,7 @@ module RatesTests =
             execute connection "drop table er_snapshot"
             use feed = feedOf eurofxref
 
-            Rates.refreshExchangeRates (urlOf feed) (fun _ _ -> Ok()) connection
+            Rates.refreshExchangeRates (urlOf feed) RatesDownload.generousTimeout (fun _ _ -> Ok()) connection
             |> assertStorageFailed "no such table: er_snapshot"
 
             Assert.Empty feed.LogEntries
@@ -444,7 +444,7 @@ module RatesTests =
             let yesterday = (DateOnly.FromDateTime DateTime.Today).AddDays -1
 
             let refresh =
-                Task.Run(fun () -> Rates.refreshExchangeRates feed.Url (fun _ _ -> Ok()) connection)
+                Task.Run(fun () -> Rates.refreshExchangeRates feed.Url RatesDownload.generousTimeout (fun _ _ -> Ok()) connection)
 
             feed.WaitForRequests()
             storeSnapshot connection yesterday completeQuotes
@@ -456,6 +456,36 @@ module RatesTests =
             match finished refresh with
             | Ok rates -> Assert.Equal(DateOnly.FromDateTime DateTime.Today, rates.OnDate)
             | Error error -> failwithf "Expected the refresh to succeed but got: %A" error
+        finally
+            cleanup ()
+
+    [<Fact>]
+    let ``a feed that does not answer within the timeout is a failed fetch and stores and sends nothing`` () =
+        let connection, cleanup = tempDatabase ()
+
+        try
+            use feed = new HeldFeed(1)
+            let sent = ref 0
+
+            let send _ _ =
+                sent.Value <- sent.Value + 1
+                Ok()
+
+            let shortTimeout = TimeSpan.FromMilliseconds 200.0
+
+            let refresh =
+                Task.Run(fun () -> Rates.refreshExchangeRates feed.Url shortTimeout send connection)
+
+            // Far more than the timeout, and far less than the feed holds its response back.
+            Assert.True(refresh.Wait(TimeSpan.FromSeconds 5.0), "The refresh ignored the timeout.")
+
+            match refresh.Result with
+            | Error(FetchFailed reason) -> Assert.NotEmpty reason
+            | Ok _ -> failwith "Expected the refresh to fail."
+            | Error error -> failwithf "Expected FetchFailed but got: %A" error
+
+            Assert.Empty(storedRates connection)
+            Assert.Equal(0, sent.Value)
         finally
             cleanup ()
 
@@ -472,7 +502,7 @@ module RatesTests =
                 Ok()
 
             let refreshes =
-                [ for _ in 1..2 -> Task.Run(fun () -> Rates.refreshExchangeRates feed.Url send connection) ]
+                [ for _ in 1..2 -> Task.Run(fun () -> Rates.refreshExchangeRates feed.Url RatesDownload.generousTimeout send connection) ]
 
             // Both have found no rates for today and are downloading.
             feed.WaitForRequests()
@@ -588,7 +618,7 @@ module RatesTests =
                 Ok()
 
             let writing = connection.beginTransaction ()
-            let outcome = Rates.refreshExchangeRates (urlOf feed) send connection
+            let outcome = Rates.refreshExchangeRates (urlOf feed) RatesDownload.generousTimeout send connection
             writing.rollback ()
 
             match outcome with

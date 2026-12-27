@@ -155,7 +155,7 @@ type AllocationSteps() =
             rateLookups <- 0
             bus.send (counting database) message
 
-        match Rates.refreshExchangeRates url send connection with
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout send connection with
         | Ok _ -> ()
         | Error error -> failwithf "The rates could not be refreshed: %A" error
 

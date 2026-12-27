@@ -43,9 +43,11 @@ module Rates =
     /// nothing is stored or sent. A failed read, write, send or commit is StorageFailed, and nothing
     /// is stored. When the latest stored snapshot with a rate for every supported currency is
     /// already today's, returns it without fetching or sending. When another refresh stored today's
-    /// during the fetch, returns that one without storing or sending.
+    /// during the fetch, returns that one without storing or sending. timeout is how long the
+    /// download may take before it fails with FetchFailed.
     val refreshExchangeRates:
         url: string ->
+        timeout: TimeSpan ->
         send: (Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>) ->
         connection: Connection ->
             Result<ExchangeRates, RefreshError>

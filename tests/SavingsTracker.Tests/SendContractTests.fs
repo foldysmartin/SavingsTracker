@@ -204,7 +204,7 @@ module SendContractTests =
         let url = feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
         let bus = failing ()
-        let outcome = Rates.refreshExchangeRates url (bus :> MessageBus).send file.Connection
+        let outcome = Rates.refreshExchangeRates url RatesDownload.generousTimeout (bus :> MessageBus).send file.Connection
 
         // ExchangeRates holds a function, so only the error can be compared.
         Assert.Equal(Error(RefreshError.StorageFailed "disk full"), Result.map ignore outcome)

@@ -223,6 +223,9 @@ let private refreshFailure (logger: ILogger) (error: RefreshError) : XmlNode =
         logger.LogError("The exchange rates could not be stored: {Reason}", reason)
         Views.Rates.refreshFailed (sprintf "The rates could not be stored: %s" reason)
 
+/// How long the download of the exchange rates may take.
+let private ratesDownloadTimeout = TimeSpan.FromSeconds 15.0
+
 /// Refreshes the rates and re-renders the page with the outcome. A snapshot
 /// that was already the day's reports "Already up to date." rather than a second fetch.
 let ratesRefreshHandler: HttpHandler =
@@ -235,7 +238,7 @@ let ratesRefreshHandler: HttpHandler =
 
         let today = DateOnly.FromDateTime DateTime.Today
 
-        let outcome = Rates.refreshExchangeRates url database.Bus.send database.Connection
+        let outcome = Rates.refreshExchangeRates url ratesDownloadTimeout database.Bus.send database.Connection
 
         let banner =
             match outcome with
@@ -524,7 +527,7 @@ type RatesRefreshService(database: AppDatabase, configuration: Microsoft.Extensi
         |> Option.defaultValue "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
     let refreshOnce () =
-        match Rates.refreshExchangeRates url database.Bus.send database.Connection with
+        match Rates.refreshExchangeRates url ratesDownloadTimeout database.Bus.send database.Connection with
         | Ok rates ->
             logger.LogInformation("Refreshed exchange rates into {BaseCurrency}.", Currency.code rates.BaseCurrency)
         | Error error -> logger.LogWarning("Exchange rates could not be refreshed: {Reason}", sprintf "%A" error)

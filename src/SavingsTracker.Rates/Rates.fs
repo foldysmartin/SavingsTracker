@@ -148,10 +148,10 @@ module Rates =
             |> ParseFailed
             |> Error
 
-    let private download (url: string) : Result<string, RefreshError> =
+    let private download (timeout: TimeSpan) (url: string) : Result<string, RefreshError> =
         try
             use client = new HttpClient()
-            client.Timeout <- TimeSpan.FromSeconds 15.0
+            client.Timeout <- timeout
             let response = client.GetAsync(url).GetAwaiter().GetResult()
 
             if not response.IsSuccessStatusCode then
@@ -220,6 +220,7 @@ module Rates =
 
     let refreshExchangeRates
         (url: string)
+        (timeout: TimeSpan)
         (send: Database -> ExchangeRatesRefreshed -> Result<unit, DatabaseError>)
         (connection: Connection)
         : Result<ExchangeRates, RefreshError> =
@@ -232,7 +233,7 @@ module Rates =
             // The day's snapshot is already stored, so there is nothing to fetch or publish.
             | Some stored -> Ok(ratesInto stored EUR)
             | None ->
-                download url
+                download timeout url
                 |> Result.bind (parseFeed >> Result.mapError ParseFailed)
                 |> Result.bind completeRates
                 |> Result.bind (fun rates -> publish send connection { Day = today; RatesToEuro = rates })
