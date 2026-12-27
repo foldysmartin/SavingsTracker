@@ -20,7 +20,7 @@ alt every 24 hours
 else the refresh button is pressed
   handler -> Securities : Refresh the prices of the held ISINs (refreshPrices)
 end
-Securities -> SQLite : Read the stored securities, their latest price and when each was last checked (se_*)
+Securities -> SQLite : Read the stored securities and when each was last checked (se_*)
 note right
   Securities checked today and unquoted ones are skipped.
   The rest go oldest first, each in its own unit of work.
@@ -28,11 +28,13 @@ note right
 end note
 Securities -> Yahoo : Get the latest price for each due security (Yahoo /v8/finance/chart)
 note right: No unit of work is open during the request, so other saves go on.
-Securities -> SQLite : Begin a unit of work and save the new price and the check date (se_*)
+Securities -> SQLite : Begin a unit of work and read the latest stored price (se_*)
 note right
-  Two refreshes can overlap (the button and the daily job). There is one price a day,
-  so the last one to save a changed price decides it.
+  Another refresh may have stored a price during the request (the button and the daily job
+  can overlap). A price equal to the latest one is unchanged. A different one replaces
+  the day's price, so the refresh that saves last decides it.
 end note
+Securities -> SQLite : Save the check date and, when it changed, the new price (se_*)
 Securities -> SqliteBus : Announce the new price (PriceUpdated),\nonly when the price changed
 note right
   How the message reaches its subscribers: see deliver-messages.

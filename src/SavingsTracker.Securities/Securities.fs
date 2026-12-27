@@ -621,7 +621,6 @@ module Securities =
             ExchangeCode: string
             Currency: Currency
             CheckedOn: DateOnly
-            Price: Price
         }
 
     /// A stored security as a refresh sees it: one with a price to refresh, or one without a quote.
@@ -631,18 +630,15 @@ module Securities =
 
     let private storedQuote (connection: Connection) (isin: Isin) : Stored option =
         (Connection.readDatabase connection).querySingle (
-            """select s.ticker, s.exch_code, s.currency, s.checked_on,
-                      (select p.price from se_price p where p.isin = s.isin order by p.on_date desc limit 1) as price
-               from se_security s
-               where s.isin = @isin""",
+            "select ticker, exch_code, currency, checked_on from se_security where isin = @isin",
             [ "@isin", Sql.value (Isin.value isin) ]
         )
         |> Option.bind (fun row ->
             match Sql.optionalText "currency" row with
             | None -> Some(NeverQuoted isin)
             | Some currencyText ->
-                match Currency.parse currencyText, Price.parse (Sql.text "price" row) with
-                | Ok currency, Ok price ->
+                match Currency.parse currencyText with
+                | Ok currency ->
                     Some(
                         Refreshable
                             {
@@ -651,13 +647,13 @@ module Securities =
                                 ExchangeCode = Sql.text "exch_code" row
                                 Currency = currency
                                 CheckedOn = Sql.date (Sql.text "checked_on" row)
-                                Price = price
                             }
                     )
-                | _ -> None)
+                | Error _ -> None)
 
     /// Records a fetched price: moves checked_on to today and, when the price changed, writes the
-    /// price row and announces it, all in one unit of work. Returns whether the price changed.
+    /// price row and announces it, all in one unit of work. Returns whether the price changed. The
+    /// comparison is made here, because another refresh may have stored a price during the download.
     let private recordQuote
         (bus: MessageBus)
         (connection: Connection)
@@ -673,6 +669,13 @@ module Securities =
             with _ ->
                 ()
 
+        let isLatestStored () : bool =
+            work.Database.querySingle (
+                "select price from se_price where isin = @isin order by on_date desc limit 1",
+                [ "@isin", Sql.value (Isin.value stored.Isin) ]
+            )
+            |> Option.exists (fun row -> Sql.text "price" row = Sql.priceText price)
+
         try
             work.Database.execute (
                 "update se_security set checked_on = @today where isin = @isin",
@@ -680,7 +683,7 @@ module Securities =
             )
             |> ignore
 
-            if price = stored.Price then
+            if isLatestStored () then
                 work.commit ()
                 Ok false
             else
