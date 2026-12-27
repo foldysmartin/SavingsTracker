@@ -214,17 +214,12 @@ let pricesRefreshHandler: HttpHandler =
             ctx.Response.StatusCode <- FailureClass.status Failed
             htmlView (renderAccounts ctx (Some(Views.Banner.failure "The prices could not be refreshed."))) next ctx
 
-/// Renders the rates page from the stored snapshot, with an optional banner above the table.
+/// Renders the rates page from the latest rates, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
 
-    // The schema script stores default rates, so there is always a snapshot to show.
-    let rates =
-        Rates.exchangeRates query EUR
-        |> Result.defaultWith (fun error -> failwithf "The stored exchange rates could not be read: %A" error)
-
-    Views.Rates.ratesPage rates (csrfToken ctx) banner
+    Views.Rates.ratesPage (Rates.exchangeRates query EUR) (csrfToken ctx) banner
 
 /// Shows the stored exchange rates and the refresh form.
 let ratesHandler: HttpHandler =
@@ -544,22 +539,33 @@ let private openDatabase (path: string) =
     bus.subscribe<CashUpdate, OverviewError> (fun database update ->
         Overview.updateCurrent database update)
 
-    bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
+    bus.subscribe<PriceUpdated, unit> (fun database update ->
+        Overview.updatePrice database update
+        Ok())
 
-    bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates -> Overview.updateRates database rates)
+    bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
+        Overview.updateRates database rates
+        Ok())
 
-    bus.subscribe<TransactionsWritten, AllocationError> (fun database written ->
-        Allocations.updateSavings database written)
+    bus.subscribe<TransactionsWritten, unit> (fun database written ->
+        Allocations.updateSavings database written
+        Ok())
 
-    bus.subscribe<CashUpdate, AllocationError> (fun database update -> Allocations.updateCurrent database update)
+    bus.subscribe<CashUpdate, unit> (fun database update ->
+        Allocations.updateCurrent database update
+        Ok())
 
-    bus.subscribe<PriceUpdated, AllocationError> (fun database update -> Allocations.updatePrice database update)
+    bus.subscribe<PriceUpdated, unit> (fun database update ->
+        Allocations.updatePrice database update
+        Ok())
 
-    bus.subscribe<SecurityCategorised, AllocationError> (fun database categorised ->
-        Allocations.updateCategory database categorised)
+    bus.subscribe<SecurityCategorised, unit> (fun database categorised ->
+        Allocations.updateCategory database categorised
+        Ok())
 
-    bus.subscribe<ExchangeRatesRefreshed, AllocationError> (fun database rates ->
-        Allocations.updateRates database rates)
+    bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
+        Allocations.updateRates database rates
+        Ok())
 
     let work = connection.beginTransaction ()
     work.Database.execute (Transactions.schemaScript, []) |> ignore

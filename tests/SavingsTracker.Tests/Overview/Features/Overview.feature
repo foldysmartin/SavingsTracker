@@ -188,14 +188,13 @@ Feature: Account overview
     Then the position IE00B77D4428 is worth 1000.00 SEK locally and 1000.00 SEK to the account
     And the valuation account holds 1 position
 
-  Scenario: A new price for a sold position needs no exchange rates
+  Scenario: A new price for a sold position leaves it worth nothing
     Given a valuation account in SEK
     And the valuation security US0378331005 has no quote
     When the valuation account buys 10 of US0378331005
     And the valuation account sells 10 of US0378331005
     And a new price of 120 USD is published for US0378331005
     Then the position US0378331005 is worth 0.00 USD locally and 0.00 SEK to the account
-    And no exchange rate snapshot is stored
 
   Scenario: New exchange rates revalue the positions in other currencies
     Given a valuation account in SEK

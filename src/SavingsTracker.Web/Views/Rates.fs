@@ -11,13 +11,10 @@ module Rates =
     /// The currencies the page lists, in the order it shows them.
     let private currencies = [ EUR; USD; GBP; SEK ]
 
-    /// One row: the currency's code and its rate against the base, or a dash when the snapshot has
-    /// no rate for it.
+    /// One row: the currency's code and its rate against the base.
     let private rateRow (rates: ExchangeRates) (currency: Currency) : XmlNode =
-        let rateText =
-            match rates.Convert(Money.parse currency "1.00" |> Result.defaultWith (fun reason -> invalidOp reason)) with
-            | Ok converted -> (Money.value converted).ToString("N2", CultureInfo.InvariantCulture)
-            | Error _ -> "—"
+        let unit = Money.parse currency "1.00" |> Result.defaultWith (fun reason -> invalidOp reason)
+        let rateText = (rates.Convert unit |> Money.value).ToString("N2", CultureInfo.InvariantCulture)
 
         tr [ _class "border-b border-gray-200" ] [
             td [ _class "py-2 pr-4 font-semibold" ] [ str (Currency.code currency) ]
@@ -34,7 +31,7 @@ module Rates =
             str "Already up to date."
         ]
 
-    /// Renders the rates page from the stored snapshot. ``banner`` sits above the table.
+    /// Renders the rates page from the given rates. ``banner`` sits above the table.
     let ratesPage (rates: ExchangeRates) (token: string) (banner: XmlNode option) : XmlNode =
         let refreshedLine =
             p [ _class "mb-6 text-sm text-gray-600" ] [

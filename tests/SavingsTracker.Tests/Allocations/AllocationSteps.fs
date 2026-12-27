@@ -48,18 +48,25 @@ type AllocationSteps() =
 
         work.commit ()
 
-        bus.subscribe<TransactionsWritten, AllocationError> (fun database written ->
-            Allocations.updateSavings database written)
+        bus.subscribe<TransactionsWritten, unit> (fun database written ->
+            Allocations.updateSavings database written
+            Ok())
 
-        bus.subscribe<CashUpdate, AllocationError> (fun database update -> Allocations.updateCurrent database update)
+        bus.subscribe<CashUpdate, unit> (fun database update ->
+            Allocations.updateCurrent database update
+            Ok())
 
-        bus.subscribe<PriceUpdated, AllocationError> (fun database update -> Allocations.updatePrice database update)
+        bus.subscribe<PriceUpdated, unit> (fun database update ->
+            Allocations.updatePrice database update
+            Ok())
 
-        bus.subscribe<SecurityCategorised, AllocationError> (fun database categorised ->
-            Allocations.updateCategory database categorised)
+        bus.subscribe<SecurityCategorised, unit> (fun database categorised ->
+            Allocations.updateCategory database categorised
+            Ok())
 
-        bus.subscribe<ExchangeRatesRefreshed, AllocationError> (fun database rates ->
-            Allocations.updateRates database rates)
+        bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
+            Allocations.updateRates database rates
+            Ok())
 
     let query = Connection.readDatabase connection
     let feed = WireMockServer.Start()
@@ -98,11 +105,11 @@ type AllocationSteps() =
     /// How many times the last unit of work read the stored exchange rate snapshots.
     let mutable rateLookups = 0
 
-    /// Hands every statement to the real database and counts the lookups of the latest rate
-    /// snapshot, each of which starts by asking for the newest snapshot date.
+    /// Hands every statement to the real database and counts the lookups of the stored
+    /// rates, each of which is one query on er_snapshot.
     let counting (inner: Database) : Database =
         let countLookup (sql: string) =
-            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+            if sql.Contains "er_snapshot" then
                 rateLookups <- rateLookups + 1
 
         { new Database with

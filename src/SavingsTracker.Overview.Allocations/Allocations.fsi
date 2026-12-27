@@ -27,11 +27,6 @@ type Allocation =
         Total: Money
     }
 
-/// The ways updating the allocation can fail.
-type AllocationError =
-    /// A conversion into SEK has no rate to use.
-    | ExchangeRate of ExchangeRateError
-
 module Allocations =
     /// The SQL that creates the al_ tables when absent. Idempotent.
     val schemaScript: string
@@ -44,30 +39,27 @@ module Allocations =
     /// rounded half away from zero to two decimals; it is zero without a price or without shares.
     /// A security this module has no price or category for yet counts as uncategorised and is
     /// valued at zero until they arrive. Amounts in another currency than SEK are converted with the
-    /// latest stored exchange rates. ExchangeRate when there is no rate to use; the caller rolls
-    /// back. Does not commit.
-    val updateSavings: database: Database -> written: TransactionsWritten -> Result<unit, AllocationError>
+    /// latest exchange rates. Does not commit.
+    val updateSavings: database: Database -> written: TransactionsWritten -> unit
 
     /// Sets the account's cash to the absolute amount the update carries and values it in SEK.
-    /// An amount in another currency than SEK is converted with the latest stored exchange rates.
-    /// ExchangeRate when there is no rate to use; the caller rolls back. Does not commit.
-    val updateCurrent: database: Database -> update: CashUpdate -> Result<unit, AllocationError>
+    /// An amount in another currency than SEK is converted with the latest exchange rates. Does not
+    /// commit.
+    val updateCurrent: database: Database -> update: CashUpdate -> unit
 
     /// Revalues every cash row and position held in another currency than SEK with the converter
-    /// into SEK the message carries. Rows in SEK are left as they are. ExchangeRate when the
-    /// converter has no rate to use; the caller rolls back. Does not commit.
-    val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> Result<unit, AllocationError>
+    /// into SEK the message carries. Rows in SEK are left as they are. Does not commit.
+    val updateRates: database: Database -> rates: ExchangeRatesRefreshed -> unit
 
     /// Stores the security's new price, whether or not any account holds it, and revalues every
     /// position holding it. A security with no price is worth nothing. A price in another
-    /// currency than SEK is converted with the latest stored exchange rates. ExchangeRate when
-    /// there is no rate to use; the caller rolls back. Does not commit.
-    val updatePrice: database: Database -> update: PriceUpdated -> Result<unit, AllocationError>
+    /// currency than SEK is converted with the latest exchange rates. Does not commit.
+    val updatePrice: database: Database -> update: PriceUpdated -> unit
 
     /// Stores the security's category, whether or not any account holds it. Positions need no
     /// revaluation: the category only decides which bucket their value falls into when the
     /// allocation is read. Does not commit.
-    val updateCategory: database: Database -> categorised: SecurityCategorised -> Result<unit, AllocationError>
+    val updateCategory: database: Database -> categorised: SecurityCategorised -> unit
 
     /// Reads the allocation: each position's value in its category's bucket, and a position whose
     /// security has no stored category in Uncategorised, all cash in the Cash bucket, and the total

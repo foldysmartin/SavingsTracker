@@ -49,10 +49,13 @@ type ValuationSteps() =
         bus.subscribe<SavingsAccountCreated, OverviewError> (fun database created ->
             Overview.registerSavingsAccount database created.AccountId created.Currency)
 
-        bus.subscribe<PriceUpdated, OverviewError> (fun database update -> Overview.updatePrice database update)
+        bus.subscribe<PriceUpdated, unit> (fun database update ->
+            Overview.updatePrice database update
+            Ok())
 
-        bus.subscribe<ExchangeRatesRefreshed, OverviewError> (fun database rates ->
-            Overview.updateRates database rates)
+        bus.subscribe<ExchangeRatesRefreshed, unit> (fun database rates ->
+            Overview.updateRates database rates
+            Ok())
 
     let query = Connection.readDatabase connection
     let mutable rateLookups = 0
@@ -212,10 +215,8 @@ type ValuationSteps() =
     member _.ThenTheAccountValueIsTheConversion(isin: string) =
         let value = (positionOf accountId isin).CurrentValue
 
-        let converted =
-            Rates.exchangeRates query SEK |> Result.bind (fun rates -> rates.Convert value.InSecurityCurrency)
-
-        Assert.Equal(Ok value.InAccountCurrency, converted)
+        let converted = (Rates.exchangeRates query SEK).Convert value.InSecurityCurrency
+        Assert.Equal(value.InAccountCurrency, converted)
 
     [<Given("a second valuation account in (SEK|USD|EUR|GBP)")>]
     member _.GivenASecondValuationAccount(currency: string) =
@@ -246,10 +247,9 @@ type ValuationSteps() =
         let work = connection.beginTransaction ()
         rateLookups <- 0
 
-        // Counts the lookups of the latest rate snapshot, each of which starts by asking for the
-        // newest snapshot date.
+        // Counts the lookups of the stored rates, each of which is one query on er_snapshot.
         let countLookup (sql: string) =
-            if sql.Contains "max(on_date)" && sql.Contains "er_snapshot" then
+            if sql.Contains "er_snapshot" then
                 rateLookups <- rateLookups + 1
 
         let counting =

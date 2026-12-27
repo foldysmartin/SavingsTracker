@@ -23,8 +23,6 @@ type Allocation =
         Total: Money
     }
 
-type AllocationError = ExchangeRate of ExchangeRateError
-
 module Allocations =
     let schemaScript: string =
         let assembly = Assembly.GetExecutingAssembly()
@@ -101,50 +99,40 @@ module Allocations =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    /// A converter into SEK with the latest stored exchange rates. The rates are read when the
-    /// first amount is converted and reused for every later one, so one update reads them at most
-    /// once and an update that converts nothing needs no stored rates.
-    let private storedRates (database: Query) : Money -> Result<Money, ExchangeRateError> =
+    /// A converter into SEK with the latest exchange rates. The rates are read when the first amount
+    /// is converted and reused for every later one, so one update reads them at most once.
+    let private latestRates (database: Query) : Money -> Money =
         let rates = lazy (Rates.exchangeRates database SEK)
-        fun amount -> rates.Value |> Result.bind (fun converter -> converter.Convert amount)
+        fun amount -> rates.Value.Convert amount
 
     /// The SEK worth of an amount in minor units of the given currency, rounded half away from
-    /// zero to two decimals. An amount in SEK needs no rate.
-    let private sekOf
-        (convert: Money -> Result<Money, ExchangeRateError>)
-        (currency: Currency)
-        (minor: int64)
-        : Result<int64, AllocationError> =
+    /// zero to two decimals. An amount in SEK is not converted.
+    let private sekOf (convert: Money -> Money) (currency: Currency) (minor: int64) : int64 =
         match currency with
-        | SEK -> Ok minor
-        | other ->
-            convert (moneyOfMinor minor other)
-            |> Result.map (fun converted -> minorOf (Math.Round(Money.value converted, 2, MidpointRounding.AwayFromZero)))
-            |> Result.mapError ExchangeRate
+        | SEK -> minor
+        | other -> convert (moneyOfMinor minor other) |> Money.value |> minorOf
 
     /// Stores an account's cash and its worth in SEK.
     let private saveCash
-        (convert: Money -> Result<Money, ExchangeRateError>)
+        (convert: Money -> Money)
         (database: Database)
         (name: string)
         (currency: Currency)
         (minor: int64)
-        =
-        sekOf convert currency minor
-        |> Result.map (fun worth ->
-            database.execute (
-                """insert into al_cash (account_id, amount, currency, value_sek)
-                   values (@id, @amount, @currency, @worth)
-                   on conflict (account_id) do update set
-                       amount = @amount, currency = @currency, value_sek = @worth""",
-                [
-                    "@id", boxed name
-                    "@amount", boxed minor
-                    "@currency", boxed (Currency.code currency)
-                    "@worth", boxed worth
-                ]
-            )
-            |> ignore)
+        : unit =
+        database.execute (
+            """insert into al_cash (account_id, amount, currency, value_sek)
+               values (@id, @amount, @currency, @worth)
+               on conflict (account_id) do update set
+                   amount = @amount, currency = @currency, value_sek = @worth""",
+            [
+                "@id", boxed name
+                "@amount", boxed minor
+                "@currency", boxed (Currency.code currency)
+                "@worth", boxed (sekOf convert currency minor)
+            ]
+        )
+        |> ignore
 
     /// The shares a transaction adds to or removes from a security, if it moves any.
     let private quantityEffect (transaction: Transaction) =
@@ -163,13 +151,13 @@ module Allocations =
         | Error reason -> invalidOp reason
 
     /// Values one position from its shares and its security's price. A position with no shares or
-    /// no price is worth nothing and needs no rate.
+    /// no price is worth nothing.
     let private revalue
-        (convert: Money -> Result<Money, ExchangeRateError>)
+        (convert: Money -> Money)
         (database: Database)
         (name: string)
         (isin: string)
-        : Result<unit, AllocationError> =
+        : unit =
         let key = [ "@id", boxed name; "@isin", boxed isin ]
 
         let owned =
@@ -187,24 +175,18 @@ module Allocations =
 
         let worth =
             match priced with
-            | Some(price, currency) when owned > 0L ->
+            | Some(price, currency) ->
                 sekOf convert currency (minorOf (Math.Round(decimal owned * price, 2, MidpointRounding.AwayFromZero)))
-            | _ -> Ok 0L
+            | None -> 0L
 
-        worth
-        |> Result.map (fun minor ->
-            database.execute (
-                "update al_position set value_sek = @worth where account_id = @id and isin = @isin",
-                key @ [ "@worth", boxed minor ]
-            )
-            |> ignore)
+        database.execute (
+            "update al_position set value_sek = @worth where account_id = @id and isin = @isin",
+            key @ [ "@worth", boxed worth ]
+        )
+        |> ignore
 
-    /// Values each position in turn, stopping at the first that cannot be valued.
-    let private revalueEach convert (database: Database) (positions: (string * string) list) =
-        positions
-        |> List.fold
-            (fun valued (name, isin) -> valued |> Result.bind (fun () -> revalue convert database name isin))
-            (Ok())
+    let private revalueEach convert (database: Database) (positions: (string * string) list) : unit =
+        positions |> List.iter (fun (name, isin) -> revalue convert database name isin)
 
     /// Adds the shares a transaction moves to the account's position, creating it when absent.
     let private moveShares (database: Database) (name: string) (isin: Isin) (shares: int) =
@@ -215,9 +197,9 @@ module Allocations =
         )
         |> ignore
 
-    let updateSavings (database: Database) (written: TransactionsWritten) : Result<unit, AllocationError> =
+    let updateSavings (database: Database) (written: TransactionsWritten) : unit =
         match written.Transactions with
-        | [] -> Ok()
+        | [] -> ()
         | first :: _ ->
             let name = AccountId.value written.AccountId
             let currency = currencyOf first
@@ -236,23 +218,23 @@ module Allocations =
             for isin, shares in touched do
                 moveShares database name isin shares
 
-            let convert = storedRates database
+            let convert = latestRates database
 
             saveCash convert database name currency (stored + minorOf delta)
-            |> Result.bind (fun () ->
-                touched
-                |> List.map (fun (isin, _) -> name, Isin.value isin)
-                |> revalueEach convert database)
 
-    let updateCurrent (database: Database) (update: CashUpdate) : Result<unit, AllocationError> =
+            touched
+            |> List.map (fun (isin, _) -> name, Isin.value isin)
+            |> revalueEach convert database
+
+    let updateCurrent (database: Database) (update: CashUpdate) : unit =
         saveCash
-            (storedRates database)
+            (latestRates database)
             database
             (AccountId.value update.AccountId)
             (Money.currency update.Cash)
             (minorOf (Money.value update.Cash))
 
-    let updatePrice (database: Database) (update: PriceUpdated) : Result<unit, AllocationError> =
+    let updatePrice (database: Database) (update: PriceUpdated) : unit =
         let isin = Isin.value update.Isin
 
         database.execute (
@@ -268,7 +250,7 @@ module Allocations =
 
         database.query ("select account_id from al_position where isin = @isin order by account_id", [ "@isin", boxed isin ])
         |> List.map (fun row -> Row.text "account_id" row, isin)
-        |> revalueEach (storedRates database) database
+        |> revalueEach (latestRates database) database
 
     /// The code a category is stored as.
     let private categoryCode (category: Category) : string =
@@ -283,35 +265,28 @@ module Allocations =
     let private categoryOfCode (code: string) : Category option =
         [ Cash; Bonds; Stocks; Gold; Cta ] |> List.tryFind (fun category -> categoryCode category = code)
 
-    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : Result<unit, AllocationError> =
+    let updateRates (database: Database) (rates: ExchangeRatesRefreshed) : unit =
         let convert (amount: Money) = (CurrencyTable.get SEK rates.Rates).Convert amount
 
-        let cash =
-            database.query ("select account_id, amount, currency from al_cash where currency <> 'SEK' order by account_id", [])
-            |> List.fold
-                (fun valued row ->
-                    valued
-                    |> Result.bind (fun () ->
-                        saveCash
-                            convert
-                            database
-                            (Row.text "account_id" row)
-                            (currencyOfText (Row.text "currency" row))
-                            (Row.long "amount" row)))
-                (Ok())
+        database.query ("select account_id, amount, currency from al_cash where currency <> 'SEK' order by account_id", [])
+        |> List.iter (fun row ->
+            saveCash
+                convert
+                database
+                (Row.text "account_id" row)
+                (currencyOfText (Row.text "currency" row))
+                (Row.long "amount" row))
 
-        cash
-        |> Result.bind (fun () ->
-            database.query (
-                """select p.account_id as account_id, p.isin as isin
-                   from al_position p join al_security s on s.isin = p.isin
-                   where s.price_currency <> 'SEK' order by p.account_id, p.isin""",
-                []
-            )
-            |> List.map (fun row -> Row.text "account_id" row, Row.text "isin" row)
-            |> revalueEach convert database)
+        database.query (
+            """select p.account_id as account_id, p.isin as isin
+               from al_position p join al_security s on s.isin = p.isin
+               where s.price_currency <> 'SEK' order by p.account_id, p.isin""",
+            []
+        )
+        |> List.map (fun row -> Row.text "account_id" row, Row.text "isin" row)
+        |> revalueEach convert database
 
-    let updateCategory (database: Database) (categorised: SecurityCategorised) : Result<unit, AllocationError> =
+    let updateCategory (database: Database) (categorised: SecurityCategorised) : unit =
         database.execute (
             """insert into al_security (isin, category) values (@isin, @category)
                on conflict (isin) do update set category = @category""",
@@ -321,8 +296,6 @@ module Allocations =
             ]
         )
         |> ignore
-
-        Ok()
 
     let read (database: Query) : Allocation =
         let cash =

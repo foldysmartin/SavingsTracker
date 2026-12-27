@@ -143,7 +143,6 @@ module ValueTypeProperties =
 
         let stored =
             Rates.exchangeRates (Connection.readDatabase database.Connection) (Money.currency money)
-            |> Result.defaultWith (fun error -> failwithf "%A" error)
 
-        // The date shows that the generated rates were read, not the defaults the schema stores.
-        stored.OnDate = DateOnly(2026, 11, 27) && stored.Convert money = Ok money
+        // The date shows that the generated rates were read, not the default rates.
+        stored.OnDate = DateOnly(2026, 11, 27) && stored.Convert money = money
