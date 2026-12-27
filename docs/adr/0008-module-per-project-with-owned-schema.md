@@ -26,7 +26,6 @@ Shared ← Persistence ← Accounts.Current
                      ← Rates
                      ← Messaging ← Securities ← Savings.Transactions
                      ← Messaging ← Avanza.Import
-                     ← Messaging ← InMemoryBus
                      ← Messaging ← SqliteBus
 Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                     Securities, Rates
@@ -34,7 +33,7 @@ Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Cur
                        Securities, Rates
 Authentication.Credentials (references no other project)
 Authentication.AuthenticatorCode (references no other project)
-Web  → InMemoryBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securities,
+Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securities,
        Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations,
        Authentication.Credentials, Authentication.AuthenticatorCode
 ```
@@ -42,11 +41,12 @@ Web  → InMemoryBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Secu
 - `Messaging` is the bus contract and nothing else: `MessageBus`. It references
   `Persistence` because a send carries the database handle the change was written through, and
   reports a `DatabaseError` when the message cannot be stored.
-- `InMemoryBus` is one implementation of that contract, with no domain references. The
+- `SqliteBus` implements that contract, with no domain references. It stores each message in its
+  own table, with prefix `mq_`, and delivers it later ([0012](0012-durable-messaging.md)). The
   composition root — the web app and the tests — constructs the bus and owns every
   subscription, so nothing below the edge knows which handlers exist.
 - `Avanza.Import` takes a `MessageBus` and publishes what it wrote; it does not reference
-  `InMemoryBus`. `Savings.Transactions`, `Accounts.Current` and `Rates` take the bus's `send` as a
+  `SqliteBus`. `Savings.Transactions`, `Accounts.Current` and `Rates` take the bus's `send` as a
   function and do not reference `Messaging`. A failed send surfaces as an error of the module
   itself, such as `TransactionError.MessageNotStored`, and the owner of the unit of work rolls it
   back.
@@ -70,7 +70,7 @@ Web  → InMemoryBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Secu
   (`Connection.readDatabase`), which has no `execute`. The import opens, commits and rolls
   back its own units of work.
 - Each module's SQL mentions only tables carrying its own prefix. `Shared`, `Persistence`,
-  `Messaging`, `InMemoryBus`, `Avanza.Import`, `Authentication.Credentials` and
+  `Messaging`, `Avanza.Import`, `Authentication.Credentials` and
   `Authentication.AuthenticatorCode` contain no table references at all.
 - The schema rule is enforced by `tests/SavingsTracker.ArchitectureTests`, which scans every
   library project's compiled and embedded SQL against a hardcoded ownership map. A project
@@ -82,8 +82,8 @@ Web  → InMemoryBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Secu
 - The public surface of each concern is its `.fsi` file, and its data boundary is its table
   prefix; both are readable without reading the implementations.
 - Wiring lives at the edges: the web app opens one connection string, runs the schema scripts
-  in a unit of work, subscribes the overview and allocation updates once at startup, and hands
-  the bus and the connection to the import. Tests do the same against one shared temp-file
+  in a unit of work, subscribes the overview and allocation updates once at startup, runs the
+  delivery of messages, and hands the bus and the connection to the import. Tests do the same against one shared temp-file
   database.
 - A concern that genuinely needs another module's tables will surface as an architecture-test
   failure, which is the point: the shortcut is visible, not silent.

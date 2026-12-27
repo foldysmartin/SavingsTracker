@@ -30,9 +30,6 @@ One SQLite database file for the app, and one shared temporary file per test pro
   are ISO `yyyy-MM-dd` `TEXT`; currencies are the three-letter code.
 - Transactions are stored once per trading event with a unique index over account, date, kind,
   and ISIN; duplicates are rejected there rather than by a pre-check.
-- An import's writes — its transactions and the overview update they cause — share one
-  database transaction, so the two can never disagree. Tests observe this by beginning
-  transactions explicitly; the app leaves none pending between requests.
 
 ## Consequences
 

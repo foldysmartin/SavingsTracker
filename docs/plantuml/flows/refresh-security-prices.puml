@@ -7,7 +7,7 @@ participant "Accounts.Overview" as overview
 participant Securities
 database SQLite
 participant Yahoo <<external>>
-participant InMemoryBus
+participant SqliteBus
 
 alt every 24 hours
   service -> overview : List the accounts to find the held ISINs
@@ -26,19 +26,20 @@ note right
   The rest go oldest first, each in its own unit of work.
 end note
 Securities -> Yahoo : Get the latest price for each due security (Yahoo /v8/finance/chart)
-Securities -> SQLite : Save the new price and the check date (se_*)
-Securities -> InMemoryBus : Announce the new price (PriceUpdated),\nonly when the price changed
+note right: No unit of work is open during the request, so other saves go on.
+Securities -> SQLite : Begin a unit of work and save the new price and the check date (se_*)
+Securities -> SqliteBus : Announce the new price (PriceUpdated),\nonly when the price changed
 note right
-  Accounts.Overview subscribes and revalues every account holding the security in the same unit of work;
-  see overview-savings.
-  A subscriber that fails rolls that security back and is reported as a failure.
+  The bus stores the message in the same unit of work and delivers it after the commit.
+  Accounts.Overview subscribes and revalues every account holding the security; see overview-savings.
+  A message that cannot be stored rolls that security back and is reported as a failure.
 end note
 Securities -> SQLite : Commit the security
 Securities --> handler : Return the report (to the handler or the service)
 note over handler
   Shows the accounts list again with a banner: the counts, the throttling and each failure,
   or "Already up to date." when nothing was due. The status is 200, or 500 for
-  any failure, for throttling, or for an exception.
+  any failure, for throttling, or for an exception. The page does not wait for the subscribers.
 end note
 note over Securities
   The first 429 stops the run and the rest are reported as not attempted.

@@ -17,17 +17,27 @@ imp -> Securities : Resolve each distinct ISIN (resolveMany)
 note right: How a security is resolved: see get-security.
 imp -> SQLite : Begin unit of work A
 imp -> tx : Apply the parsed transactions
+note right: Each transaction written raises the account's version by one.
 alt duplicates found
   imp -> SQLite : Roll back unit of work A
   imp -> SQLite : Begin unit of work B
   imp -> tx : Apply the transactions that are not duplicates
   imp -> SQLite : Commit unit of work B
+else no duplicates
+  imp -> SQLite : Commit unit of work A
 end
-handler -> overview : Read the account overview
+imp --> handler : Return the number of transactions written
+handler -> tx : Read the account's version after the import (read)
+handler -> overview : Read the account until the overview has that version
+note right
+  For at most 2 seconds. When the overview is still behind, the page says that the totals are
+  still updating (200), and an error is logged with both versions.
+  An import that wrote nothing skips both reads.
+end note
 note over handler
   Stored failures reported on the page with a status: Oversell · VersionConflict ·
   CurrencyMismatch · duplicates after one retry (409). A security the services do not
-  know (400). A security service that failed,
-  a failing or throwing subscriber, rolled back (500).
+  know (400). A security service that failed, or transactions or a message that could not
+  be stored, rolled back (500).
 end note
 @enduml

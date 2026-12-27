@@ -35,7 +35,7 @@ Feature: Savings accounts are created explicitly
     When I create a savings account in the currency "NOK" named "Savings Currency Refused"
     Then the response status is 400
     And the page reports "unsupported currency: NOK"
-    And the accounts list has no account named "Savings Currency Refused"
+    And the account "Savings Currency Refused" is not stored
 
   Scenario: Creating an account that exists is a conflict
     Given a savings account named "Savings Twice"
@@ -47,23 +47,26 @@ Feature: Savings accounts are created explicitly
     When I create a savings account named "Savings Answered"
     Then the response status is 200
 
-  Scenario: A failing subscriber is a failed save
-    # Own database: its failing subscriber would receive the messages of other tests.
+  Scenario: An account whose message cannot be stored is a failed save
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a subscriber of created savings accounts fails
-    When I create a savings account named "Savings Subscriber Fails"
+    And no SavingsAccountCreated message can be stored
+    When I create a savings account named "Savings Unsent"
     Then the response status is 500
     And the page reports "The account could not be created."
-    And the accounts list has no account named "Savings Subscriber Fails"
+    And the application logged the error "The message SavingsAccountCreated could not be stored:"
+    And the account "Savings Unsent" is not stored
 
-  Scenario: A throwing subscriber is a failed save and the app stays usable
-    # Own database: its throwing subscriber would receive the messages of other tests.
+  Scenario: An account the database cannot write is a failed save and the app stays usable
+    # Own database: its broken storage would fail the saves of other tests.
     Given a database of its own
-    And a subscriber of created savings accounts throws
-    When I create a savings account named "Savings Subscriber Throws"
+    And the database cannot write savings accounts
+    When I create a savings account named "Savings Unwritten"
     Then the response status is 500
     And the page reports "The account could not be created."
-    And the application logged the error "The subscriber threw."
-    And the accounts list has no account named "Savings Subscriber Throws"
-    When I open the accounts list
-    Then the page reports "No accounts yet."
+    And the application logged the error "broken_disk"
+    And the account "Savings Unwritten" is not stored
+    When the database works again
+    And I create a savings account named "Savings Unwritten"
+    Then the response status is 200
+    And the page reports "Savings Unwritten"

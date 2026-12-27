@@ -47,36 +47,14 @@ module Numbered =
 
         bus
 
-    let private column (name: string) (sql: string) (file: TemporaryDatabase) : string list =
-        (Connection.readDatabase file.Connection).query (sql, []) |> List.map (fun row -> string row.[name])
-
     /// The notes the handlers committed, oldest first.
-    let effects = column "note" "select note from effect order by id"
+    let effects (file: TemporaryDatabase) : string list =
+        (Connection.readDatabase file.Connection).query ("select note from effect order by id", [])
+        |> List.map (fun row -> string row.["note"])
 
-    let pendingPayloads = column "payload" "select payload from mq_message where error is null order by id"
+    let pendingPayloads (file: TemporaryDatabase) = MessageQueue.pendingPayloads file.Connection
 
-    /// The errors of the messages set aside, oldest first.
-    let errors = column "error" "select error from mq_message where error is not null and failed_at is not null order by id"
-
-/// A bus delivering messages in the background. Disposing it stops the delivery and waits for its end.
-type RunningBus(bus: SqliteBus) =
-    let stopping = new CancellationTokenSource()
-    let delivery = bus.run stopping.Token
-
-    /// Waits until every message in the file is delivered or set aside, or the delivery has ended with an
-    /// error, which it throws. Handler writes commit with the removal of the message, so all effects can
-    /// be read afterwards.
-    member _.UntilHandled(file: TemporaryDatabase) : unit =
-        Waiting.until "no message is pending" (fun () ->
-            delivery.IsCompleted || List.isEmpty (Numbered.pendingPayloads file))
-
-        if delivery.IsCompleted then delivery.GetAwaiter().GetResult()
-
-    interface IDisposable with
-        member _.Dispose() =
-            stopping.Cancel()
-            delivery.WaitAsync(Waiting.limit).GetAwaiter().GetResult()
-            stopping.Dispose()
+    let errors (file: TemporaryDatabase) = MessageQueue.errors file.Connection
 
 /// Two message types whose short name is the same.
 module First =
@@ -154,7 +132,7 @@ module SqliteBusTests =
 
         publish bus file.Connection [ 1; 2 ]
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>(
             [ "first 1"; "second 1"; "third 1"; "first 2"; "second 2"; "third 2" ],
@@ -172,7 +150,7 @@ module SqliteBusTests =
 
         for number in 1..5 do
             publish bus file.Connection [ number ]
-            running.UntilHandled file
+            running.UntilHandled file.Connection
 
         // A page waits two seconds for one message, and this allows as long for each of them.
         Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds 10.0, sprintf "five messages took %O" elapsed.Elapsed)
@@ -183,14 +161,14 @@ module SqliteBusTests =
         let bus = recordingBus file.Connection
         use running = new RunningBus(bus)
         publish bus file.Connection [ 1 ]
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         bus.subscribe<Numbered, string> (fun database _ ->
             record database "late"
             Ok())
 
         publish bus file.Connection [ 2 ]
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>([ "1"; "2"; "late" ], effects file)
 
@@ -209,7 +187,7 @@ module SqliteBusTests =
 
         publish bus file.Connection [ 1; 2 ]
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>([ "2"; "last 2" ], effects file)
         Assert.Single(errors file)
@@ -257,7 +235,7 @@ module SqliteBusTests =
 
         publish bus file.Connection [ 1; 2 ]
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("rolled back", Assert.Single(errors file))
@@ -273,7 +251,7 @@ module SqliteBusTests =
         publish bus file.Connection [ 2 ]
 
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("Renamed", Assert.Single(errors file))
@@ -298,7 +276,7 @@ module SqliteBusTests =
         publish bus file.Connection [ 2 ]
 
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         Assert.Equal<string list>([ "2" ], effects file)
         Assert.Contains("payload", Assert.Single(errors file))
@@ -323,7 +301,7 @@ module SqliteBusTests =
         let bus = recordingBus file.Connection
         let running = new RunningBus(bus)
         publish bus file.Connection [ 1 ]
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         (running :> IDisposable).Dispose()
         publish bus file.Connection [ 2 ]
@@ -371,7 +349,7 @@ module SqliteBusTests =
         work.Database.execute ("insert into parent (id) values (1)", []) |> ignore
         work.commit ()
         use running = new RunningBus(bus)
-        running.UntilHandled file
+        running.UntilHandled file.Connection
         Assert.Equal<string list>([ "1" ], effects file)
 
     [<Fact>]
@@ -400,7 +378,7 @@ module SqliteBusTests =
             |]
 
         Assert.True(Task.WaitAll(threads, Waiting.limit), "the publishers did not finish")
-        running.UntilHandled file
+        running.UntilHandled file.Connection
 
         let published =
             (Connection.readDatabase file.Connection).query ("select number from published order by id", [])
@@ -429,7 +407,7 @@ module SqliteBusTests =
         let bus = recordingBus crashed.Connection
         use running = new RunningBus(bus)
         publish bus crashed.Connection [ 2 ]
-        running.UntilHandled crashed
+        running.UntilHandled crashed.Connection
         Assert.Equal<string list>([ "1"; "2" ], effects crashed)
         Assert.Empty(errors crashed)
 
@@ -450,7 +428,7 @@ module SqliteBusTests =
         Assert.True(handling.SignalAndWait Waiting.limit, "the handler was not called")
         use during = crashCopy file
         Assert.True(handling.SignalAndWait Waiting.limit, "the handler did not go on")
-        running.UntilHandled file
+        running.UntilHandled file.Connection
         use after = crashCopy file
 
         Assert.Single(pendingPayloads before) |> ignore
@@ -512,7 +490,7 @@ module SqliteBusBusyTests =
             // The lock does not stop reads, so a worker that gave up on it has found the first message.
             timeouts.UntilOn 2
             lock.rollback ()
-            running.UntilHandled file
+            running.UntilHandled file.Connection
         )
 
         // Checked once both have stopped: the slower one may still hold on to the message it found.
@@ -541,7 +519,7 @@ module SqliteBusLockTests =
         timeouts.UntilOn 1
         work.commit ()
 
-        running.UntilHandled file
+        running.UntilHandled file.Connection
         Assert.Equal<string list>([ "1" ], effects file)
         Assert.Empty(errors file)
 

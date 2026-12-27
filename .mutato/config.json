@@ -6,7 +6,6 @@
     "src/SavingsTracker.Authentication.AuthenticatorCode/SavingsTracker.Authentication.AuthenticatorCode.fsproj",
     "src/SavingsTracker.Authentication.Credentials/SavingsTracker.Authentication.Credentials.fsproj",
     "src/SavingsTracker.Avanza.Import/SavingsTracker.Avanza.Import.fsproj",
-    "src/SavingsTracker.InMemoryBus/SavingsTracker.InMemoryBus.fsproj",
     "src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj",
     "src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj",
     "src/SavingsTracker.Persistence/SavingsTracker.Persistence.fsproj",

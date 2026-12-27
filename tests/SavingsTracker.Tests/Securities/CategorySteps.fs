@@ -1,13 +1,13 @@
 namespace SavingsTracker.Tests
 
 open System
-open System.IO
 open global.Xunit
 open TickSpec
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
-open SavingsTracker.InMemoryBus
+open SavingsTracker.SqliteBus
 open SavingsTracker.Securities
+open SavingsTracker.Tests.Property
 
 /// Steps for security categories. Every scenario gets a database of its own.
 type CategorySteps() =
@@ -15,17 +15,9 @@ type CategorySteps() =
 
     let sources = SecurityServices.sourcesAt stub.Url
 
-    let connection =
-        let path =
-            Path.Combine(Path.GetTempPath(), sprintf "savingstracker-categories-%s.db" (Guid.NewGuid().ToString "N"))
-
-        let opened = Persistence.openConnection (ConnectionString path)
-        let work = opened.beginTransaction ()
-        work.Database.execute (Securities.schemaScript, []) |> ignore
-        work.commit ()
-        opened
-
-    let bus = InMemoryBus.create ()
+    let file = new TemporaryDatabase([ Securities.schemaScript; SqliteBus.schemaScript ])
+    let connection = file.Connection
+    let bus = SqliteBus.create connection
     let events = System.Collections.Generic.List<string>()
 
     do
@@ -36,6 +28,13 @@ type CategorySteps() =
         bus.subscribe<SecurityCategorised, string> (fun _ categorised ->
             events.Add(sprintf "SecurityCategorised %s %A" (Isin.value categorised.Isin) categorised.Category)
             Ok())
+
+    let delivery = new RunningBus(bus)
+
+    /// What the subscribers received, once every message has been handled.
+    let received () =
+        delivery.UntilHandled connection
+        List.ofSeq events
 
     let mutable change: Result<unit, CategoryError> option = None
 
@@ -88,19 +87,21 @@ type CategorySteps() =
         | None -> failwithf "Expected %s to be stored" isin
 
     [<Then("the category events are none")>]
-    member _.ThenNoEvents() = Assert.Empty events
+    member _.ThenNoEvents() = Assert.Empty(received ())
 
     [<Then("the category events are (\".+)")>]
     member _.ThenTheEventsAre(listed: string) =
         let expected = listed.Split(',') |> Array.map (fun item -> item.Trim().Trim('"')) |> List.ofArray
-        Assert.Equal<string list>(expected, List.ofSeq events)
+        Assert.Equal<string list>(expected, received ())
 
     [<When("the category events are cleared")>]
-    member _.WhenTheEventsAreCleared() = events.Clear()
+    member _.WhenTheEventsAreCleared() =
+        received () |> ignore
+        events.Clear()
 
-    [<Given("a category subscriber refuses every category")>]
-    member _.GivenASubscriberRefuses() =
-        bus.subscribe<SecurityCategorised, string> (fun _ _ -> Error "refused")
+    [<Given("category messages cannot be stored")>]
+    member _.GivenNoCategoryMessageCanBeStored() =
+        StorageFault.refuseMessages connection "SecurityCategorised"
 
     [<When("the category security (\\S+) fails to resolve because its category cannot be sent")>]
     member _.WhenTheSecurityFailsToResolve(isin: string) =
@@ -115,9 +116,9 @@ type CategorySteps() =
         Assert.Equal(None, Securities.read (Connection.readDatabase connection) (isinOf isin))
 
     [<Given("the category security (\\S+) is already stored")>]
-    member _.GivenTheSecurityIsStored(isin: string) =
+    member this.GivenTheSecurityIsStored(isin: string) =
         match Securities.resolve sources bus connection (isinOf isin) with
-        | Ok _ -> events.Clear()
+        | Ok _ -> this.WhenTheEventsAreCleared()
         | Error error -> failwithf "Expected the security to resolve but got %A" error
 
     [<When("the category security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
@@ -174,3 +175,8 @@ type CategorySteps() =
                 sprintf "%s %s %s" (Isin.value security.Isin) kind category)
 
         Assert.Equal<string list>(expected, actual)
+
+    interface IDisposable with
+        member _.Dispose() =
+            (delivery :> IDisposable).Dispose()
+            (file :> IDisposable).Dispose()

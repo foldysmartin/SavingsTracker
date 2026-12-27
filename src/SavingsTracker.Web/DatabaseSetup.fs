@@ -6,6 +6,7 @@ open SavingsTracker.Persistence
 open SavingsTracker.Rates
 open SavingsTracker.Savings
 open SavingsTracker.Securities
+open SavingsTracker.SqliteBus
 
 /// Prepares a database for the modules the app is composed of. A new module's schema script is
 /// added here.
@@ -22,6 +23,7 @@ module DatabaseSetup =
                 Securities.schemaScript
                 Current.schemaScript
                 Allocations.schemaScript
+                SqliteBus.schemaScript
             ] do
             work.Database.execute (script, []) |> ignore
 

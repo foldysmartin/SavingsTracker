@@ -4,16 +4,19 @@ autonumber
 participant "Giraffe handlers" as handler
 participant "Accounts.Current" as current
 database SQLite
-participant InMemoryBus
+participant SqliteBus
 
 == Create the account ==
 handler -> current : Create the account with its name and currency (POST /current)
 current -> SQLite : Save the current account (ca_*)
-current -> InMemoryBus : Announce the new account (CurrentAccountCreated)
+current -> SqliteBus : Announce the new account (CurrentAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  The account list is shown with a banner and a status: invalid name or currency (400) ·
-  AlreadyExists (409) · MessageNotStored or a subscriber that threw, rolled back (500).
+  When saved, the page first waits until Accounts.Overview has version 1 of the account, for at most
+  2 seconds. After that it shows the account list, saying that the totals are still updating (200),
+  and an error is logged with both versions.
+  On a failure the account list is shown with a banner and a status: invalid name or currency (400) ·
+  AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
 end note
 
 == Set the cash ==
@@ -22,17 +25,27 @@ note right
   The amount and the account version the page showed are parsed
   before the unit of work starts.
 end note
-current -> SQLite : Advance the account's version if it is still the posted one, and save the cash amount (ca_*)
-current -> InMemoryBus : Announce the cash update (CashUpdate)
+current -> SQLite : Raise the account's version if it is still the posted one (ca_*)
+note right
+  Any other stored version means the account changed after the page was shown:
+  VersionConflict, rolled back, and nothing is saved or sent (409).
+end note
+current -> SQLite : Save the cash amount (ca_*)
+current -> SqliteBus : Announce the cash update (CashUpdate)
 note right: Always sent, with no check for an unchanged amount.
 handler -> SQLite : Commit, or roll back on failure
 note over handler
-  The account page is shown with a banner and a status: an amount or version that is not a number (400) ·
-  UnknownAccount (404) · VersionConflict (409) · MessageNotStored or a subscriber that threw, rolled back (500).
+  When saved, the page first waits until Accounts.Overview has the saved version, for at most
+  2 seconds. After that it says that the totals are still updating (200),
+  and an error is logged with both versions.
+  On a failure the account page is shown with a banner and a status: an amount or version that is not a number (400) ·
+  UnknownAccount (404) · VersionConflict (409) ·
+  the cash or its message could not be stored, rolled back (500).
 end note
 
-note over InMemoryBus
-  Accounts.Overview subscribes to both events and saves the account and its cash
+note over SqliteBus
+  Stores each message in the sender's unit of work and delivers it after the commit.
+  Accounts.Overview subscribes to both events and saves the account, its version and its cash
   in its own tables; it is not drawn here.
 end note
 @enduml

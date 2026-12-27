@@ -1,0 +1,53 @@
+@startuml deliver-messages
+title Store and deliver messages
+autonumber
+participant "Any sender" as sender
+participant MessageDeliveryService as service
+participant SqliteBus
+participant "Any subscriber" as subscriber
+database SQLite
+
+== A message is sent ==
+sender -> SqliteBus : Send the message (send)
+SqliteBus -> SQLite : Save the message (mq_*)
+note right
+  The message is saved in the sender's unit of work. The sender commits it together with its own change,
+  or rolls back both when the message cannot be stored (DatabaseError).
+end note
+
+== The messages are delivered ==
+service -> SqliteBus : Deliver messages for as long as the app runs (run)
+note right
+  On a thread of its own. It starts with the messages an earlier run of the app left behind.
+end note
+loop one message at a time, oldest first
+  SqliteBus -> SQLite : Read the oldest message that is not set aside (mq_*)
+  note right: When there is none, the bus looks again after 10 milliseconds.
+  SqliteBus -> SQLite : Begin a unit of work and read that message again (mq_*)
+  note right
+    Another bus on the same file may have delivered it in the meantime.
+    While the database is locked, the bus keeps trying.
+  end note
+  SqliteBus -> subscriber : Deliver the message to each subscriber, in the order they were registered
+  note right: Subscribers save their own data in the unit of work of the bus.
+  alt every subscriber succeeds
+    SqliteBus -> SQLite : Remove the message and commit, together with what the subscribers saved
+  else a subscriber fails, the message has no subscriber, or it cannot be read
+    SqliteBus -> SQLite : Roll back what the subscribers saved
+    SqliteBus -> SQLite : Save the error with the message, which sets it aside (mq_*)
+    note right
+      The sender's change stands. The message is not tried again and has to be repaired by hand.
+      Delivery goes on with the next message.
+    end note
+  end
+end
+note over service
+  When the delivery itself fails, for example on a full disk, the message stays where it is.
+  The service logs the error and starts the delivery again after one second.
+end note
+
+note over sender, subscriber
+  Which subscribers get which message is registered once, when the app starts (Subscriptions.register).
+  What each module sends or does with a message is in that module's own diagram.
+end note
+@enduml

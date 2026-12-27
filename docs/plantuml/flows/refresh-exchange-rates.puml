@@ -6,7 +6,7 @@ participant "Giraffe handlers\n(rates page)" as handler
 participant Rates
 database SQLite
 participant ECB <<external>>
-participant InMemoryBus
+participant SqliteBus
 
 == Refresh the rates ==
 alt every 24 hours
@@ -21,20 +21,22 @@ note right: No unit of work is open during the download, so other saves go on.
 Rates -> SQLite : Begin a unit of work and read again whether today's snapshot is stored (er_*)
 note right: When another refresh stored it during the download, roll back and return that one without an event.
 Rates -> SQLite : Save the snapshot and its rates (er_*)
-Rates -> InMemoryBus : Announce the new rates (ExchangeRatesRefreshed)
+Rates -> SqliteBus : Announce the new rates (ExchangeRatesRefreshed)
 note right
-  The event carries only the day; subscribers read the new rates in the same unit of work.
+  The bus stores the message in the same unit of work and delivers it after the commit.
+  The event carries only the day; subscribers read the stored rates.
   Accounts.Overview revalues positions in other currencies; see overview-savings.
 end note
 Rates -> SQLite : Commit
 note over Rates
   FetchFailed or ParseFailed: no unit of work was begun, so nothing is stored or sent.
   A feed that does not quote every supported currency, or quotes one at zero or less, is a ParseFailed.
-  StorageFailed: a read, a save, a subscriber or the commit failed. Roll back.
+  StorageFailed: a read, a save, storing the message or the commit failed. Roll back.
   The service logs the failure and waits 24 hours.
   The handler shows the failure on the rates page with status 500, and logs a StorageFailed.
   It reads the stored rates before the refresh (exchangeRates). When they were already today's it
   shows "Already up to date.", otherwise "The rates were refreshed."
+  The page does not wait for the subscribers.
 end note
 
 == Read the stored rates: GET /rates ==
