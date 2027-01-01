@@ -96,6 +96,12 @@ module ValueTypeProperties =
         )
 
     [<Theory>]
+    [<InlineData("-1", "quantity must not be negative but was -1")>]
+    [<InlineData("1.5", "quantity is not a whole number: 1.5")>]
+    let ``a quantity that is negative or not whole is refused with the reason`` (text: string, reason: string) =
+        Assert.Equal(Error reason, Quantity.parse text)
+
+    [<Theory>]
     [<InlineData("", "ISIN is blank")>]
     [<InlineData("            ", "ISIN is blank")>]
     [<InlineData("US037833100", "ISIN must be 12 characters but was 11: US037833100")>]
