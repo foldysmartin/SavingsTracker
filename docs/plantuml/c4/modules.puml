@@ -1,0 +1,48 @@
+@startuml modules
+!include <C4/C4_Component>
+title Module dependencies (C4 component level)
+LAYOUT_TOP_DOWN()
+
+Component(web, "Web", "Giraffe", "Pages, forms, subscriptions and schema setup")
+
+Boundary(read, "Read models") {
+  Component(users, "Users", "F# library, us_", "The users who own accounts")
+  Component(overview, "Accounts.Overview", "F# library, ov_", "Cash and positions per account")
+  Component(allocations, "Overview.Allocations", "F# library, al_", "Value per category in SEK")
+}
+Boundary(write, "Write modules") {
+  Component(import, "Avanza.Import", "F# library", "Reads Avanza exports")
+  Component(current, "Accounts.Current", "F# library, ca_", "Cash of current accounts")
+  Component(tx, "Savings.Transactions", "F# library, tx_", "Transactions of savings accounts")
+  Component(securities, "Securities", "F# library, se_", "Securities, prices and categories")
+  Component(rates, "Rates", "F# library, er_", "Exchange rates")
+}
+Boundary(msg, "Messaging") {
+  Component(bus, "SqliteBus", "F# library, mq_", "Stores and delivers messages")
+  Component(messaging, "Messaging", "F# library", "The bus contract")
+}
+
+Rel(web, users, "")
+Rel(web, overview, "")
+Rel(web, allocations, "")
+Rel(web, import, "")
+Rel(web, bus, "")
+Rel(users, tx, "SavingsAccountCreated")
+Rel(users, current, "CurrentAccountCreated")
+Rel(overview, tx, "")
+Rel(overview, current, "")
+Rel(overview, securities, "")
+Rel(overview, rates, "")
+Rel(allocations, tx, "")
+Rel(allocations, current, "")
+Rel(allocations, securities, "")
+Rel(allocations, rates, "")
+Rel(import, tx, "")
+Rel(import, securities, "")
+Rel(import, messaging, "")
+Rel(tx, securities, "")
+Rel(securities, messaging, "")
+Rel(bus, messaging, "")
+caption Left out: Shared and Persistence (see foundations), the two Authentication modules (only Web uses them), and the references\nfrom Web to Accounts.Current, Savings.Transactions, Securities, Rates and Messaging.
+SHOW_LEGEND()
+@enduml

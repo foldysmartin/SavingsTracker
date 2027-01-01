@@ -13,7 +13,8 @@
     "src/SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj",
     "src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj",
     "src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj",
-    "src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj"
+    "src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj",
+    "src/SavingsTracker.Users/SavingsTracker.Users.fsproj"
   ],
   "test-projects": [
     "tests/SavingsTracker.Tests/SavingsTracker.Tests.fsproj"

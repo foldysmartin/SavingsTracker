@@ -16,6 +16,7 @@ holdings — on its home page.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
 - `src/SavingsTracker.Accounts.Current` — stores the cash a current account holds.
+- `src/SavingsTracker.Users` — keeps the list of users who own accounts.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Until a complete snapshot is stored, it converts
@@ -165,5 +166,6 @@ stylesheet.
 ## Documentation
 
 - `docs/adr/` — architecture decision records.
+- `docs/plantuml/` — flow diagrams, and C4 diagrams of the module dependencies.
 - `AGENTS.md` — stack summary, commands, and working conventions.
 - `temp/` — gitignored scratch space; nothing there is committed.

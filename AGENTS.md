@@ -22,7 +22,7 @@ changes, delete the ADR text that is no longer valid instead of marking it super
   without credentials, and only `Development` starts without an authenticator secret
   ([ADR 0015](docs/adr/0015-login.md), setup in [`README.md`](README.md#create-the-credentials)).
 - **Libraries:** F# on `net11.0` under `src/` (import, savings, accounts, securities, the
-  allocations overview, credentials, authenticator codes, messages, persistence, shared
+  allocations overview, users, credentials, authenticator codes, messages, persistence, shared
   primitives), each with a paired `.fsi` contract and one owned concern
   ([ADR 0008](docs/adr/0008-module-per-project-with-owned-schema.md)).
 - **Database:** one SQLite file for the app, one shared temp file for tests; each module owns
@@ -100,4 +100,5 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
   [`docs/plantuml/flows/`](docs/plantuml/flows/). Each has one focus module and draws its calls one
   level deep. Rules: [`docs/plantuml/README.md`](docs/plantuml/README.md). After changing a route,
   a bus subscription, or the daily rates job, update the diagram and run
-  `docs/plantuml/render.sh`.
+  `docs/plantuml/render.sh`. The C4 diagrams under [`docs/plantuml/c4/`](docs/plantuml/c4/) show the
+  references between the projects, so change them with every changed `ProjectReference`.

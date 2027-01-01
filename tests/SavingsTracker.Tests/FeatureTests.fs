@@ -67,6 +67,13 @@ module FeatureTests =
         member _.``Account list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type UsersFeature() =
+        static member Scenarios: seq<obj[]> = theories "SavingsTracker.Tests.Users.Features.Users.feature"
+
+        [<Theory; MemberData(nameof UsersFeature.Scenarios)>]
+        member _.``User scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type OversellingFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Transactions.Features.Overselling.feature"

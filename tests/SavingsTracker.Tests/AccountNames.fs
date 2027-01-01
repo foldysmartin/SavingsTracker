@@ -27,6 +27,9 @@ type AccountNames() =
         let user, account = TestAccount.parts name
         typedUser user, account
 
+    /// The user a feature's name stands for in this scenario.
+    member _.UserOf(user: string) : User = TestAccount.userNamed (typedUser user)
+
     /// The account a feature's name stands for in this scenario.
     member this.AccountOf(name: string) : AccountId =
         let accountId = this.Typed name ||> TestAccount.ownedBy

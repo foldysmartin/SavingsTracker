@@ -1,6 +1,7 @@
-# Flow diagrams
+# Diagrams
 
-How this repository draws its user-facing flows, and the rules a diagram must follow.
+How this repository draws its user-facing flows and the dependencies between its modules, and the rules
+a diagram must follow.
 
 ## What a flow diagram is
 
@@ -67,13 +68,31 @@ documentation of behaviour that already exists. They never describe planned work
 |---|---|
 | New route in `Program.webApp` | a new file, or extend the owning flow |
 | New bus subscription in `Subscriptions.register` | a new section in the subscriber's diagram; the sender's diagram already ends at the bus |
+| Changed `ProjectReference` in a `.fsproj` under `src/` | the C4 diagrams: see [C4 diagrams](#c4-diagrams) |
 | New call from the focus to another module | add that call, one level deep |
 | Route or module removed | reduce, then delete the file and its SVG together |
 | Label or endpoint path renamed | edit the label; keep the steps |
 
+## C4 diagrams
+
+Two C4 component diagrams under [`c4/`](c4/) show which project references which.
+
+| Diagram | Shows |
+|---|---|
+| `modules` | the references between the modules, grouped into read models, write modules and messaging |
+| `foundations` | the references to `Shared` and `Persistence`, and which modules have tables of their own |
+
+- A changed project reference means a changed diagram: every `ProjectReference` in the `.fsproj` files
+  under `src/` is either drawn in one of the two or named in its caption as left out.
+- An arrow points from the project that has the reference to the one it references. Its label, when it
+  has one, says what the reference is for, such as the message a read model follows.
+- A new module is added to `foundations` too, with its table prefix or "no tables".
+- The dependencies themselves are decided in
+  [ADR 0008](../adr/0008-module-per-project-with-owned-schema.md).
+
 ## Rendering
 
-[`render.sh`](render.sh) renders every `flows/*.puml` into `svg/<slug>.svg`. Run it after editing a
+[`render.sh`](render.sh) renders every `flows/*.puml` and `c4/*.puml` into `svg/<slug>.svg`. Run it after editing a
 diagram and commit the regenerated SVG with the source.
 
 The script uses PlantUML's built-in Smetana layout, so no Graphviz install is needed.
@@ -91,6 +110,7 @@ One diagram per focus module, with its entry points as sections.
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
 | `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
+| `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
