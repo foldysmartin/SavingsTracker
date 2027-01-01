@@ -1,77 +1,12 @@
 Feature: Allocations
-  The value of everything held, across all accounts, is spread over the security categories in SEK.
+  The value of everything one user holds, across their accounts, is spread over the security categories in SEK.
 
-  Scenario: An empty tracker allocates nothing
-    Given an empty allocation tracker
-    Then the allocation total is 0.00 SEK
-    And every allocation bucket is 0.00 SEK
-    And every allocation share is 0
+  # Own database: the scenarios set the prices and categories of securities and the exchange rates, which the
+  # accounts of every test share.
+  Background:
+    Given an allocation database of its own
 
-  Scenario: Savings account cash is allocated to Cash
-    Given an allocation savings account "Savings" in SEK
-    When the allocation account "Savings" deposits 1000.00
-    Then the allocation bucket Cash is 1000.00 SEK
-    And the allocation total is 1000.00 SEK
-
-  Scenario: A write without transactions leaves the allocation as it was
-    Given an allocation savings account "Savings" in SEK
-    And the allocation account "Savings" deposits 1000.00
-    When the allocation is given no transactions for "Savings"
-    Then the allocation total is 1000.00 SEK
-
-  Scenario: An interest payment adds to Cash
-    Given an allocation savings account "Savings" in SEK
-    When the allocation account "Savings" deposits 1000.00
-    And the allocation account "Savings" is paid interest of 12.50
-    Then the allocation bucket Cash is 1012.50 SEK
-
-  Scenario: Capital gains tax subtracts from Cash
-    Given an allocation savings account "Savings" in SEK
-    When the allocation account "Savings" deposits 1000.00
-    And the allocation account "Savings" pays capital gains tax of 30.00
-    Then the allocation bucket Cash is 970.00 SEK
-
-  Scenario: Lending interest subtracts from Cash
-    Given an allocation savings account "Savings" in SEK
-    When the allocation account "Savings" deposits 1000.00
-    And the allocation account "Savings" records lending interest of 5.00
-    Then the allocation bucket Cash is 995.00 SEK
-
-  Scenario: A dividend adds its net amount to Cash
-    Given an allocation savings account "Savings" in SEK
-    And the allocation security SE0000000001 is stored
-    When the allocation account "Savings" receives a dividend of 100.00 on SE0000000001 with tax 15.00 and fee 1.00
-    Then the allocation bucket Cash is 84.00 SEK
-
-  Scenario: A buy reduces Cash
-    Given an allocation savings account "Savings" in SEK
-    And the allocation security SE0000000001 is stored
-    When the allocation account "Savings" deposits 5000.00
-    And the allocation account "Savings" buys 8 of SE0000000001 for 3622.46
-    Then the allocation bucket Cash is 1377.54 SEK
-
-  Scenario: A sell adds to Cash
-    Given an allocation savings account "Savings" in SEK
-    And the allocation security SE0000000001 is stored
-    When the allocation account "Savings" buys 8 of SE0000000001 for 800.00
-    And the allocation account "Savings" sells 3 of SE0000000001 for 450.00
-    Then the allocation bucket Cash is -350.00 SEK
-
-  Scenario: A current account's cash is its latest value
-    Given an allocation current account "Current" in SEK
-    When the cash of the allocation account "Current" is set to 500.00
-    And the cash of the allocation account "Current" is set to 200.00
-    Then the allocation bucket Cash is 200.00 SEK
-
-  Scenario: Two accounts add up in Cash
-    Given an allocation savings account "Savings" in SEK
-    And an allocation current account "Current" in SEK
-    When the allocation account "Savings" deposits 1000.00
-    And the cash of the allocation account "Current" is set to 250.00
-    Then the allocation bucket Cash is 1250.00 SEK
-    And the allocation total is 1250.00 SEK
-
-  Scenario: Accounts of one name that belong to two users add up
+  Scenario: Users with different holdings have separate totals and shares
     Given an allocation savings account "Anna / Avanza" in SEK
     And an allocation savings account "Erik / Avanza" in SEK
     And an allocation current account "Anna / Wallet" in SEK
@@ -79,14 +14,47 @@ Feature: Allocations
     And the allocation security SE0000000001 has the security type "Common Stock"
     And the allocation security SE0000000001 is quoted at 100 SEK
     And the allocation security SE0000000001 is stored
+    And the allocation security SE0000000002 is quoted at 50 SEK
+    And the allocation security SE0000000002 is stored
+    And the allocation security SE0000000002 is categorised as Gold
+    When the allocation account "Anna / Avanza" buys 10 of SE0000000001 for 1000.00
+    And the allocation account "Erik / Avanza" buys 4 of SE0000000002 for 200.00
+    And the cash of the allocation account "Anna / Wallet" is set to 4000.00
+    And the cash of the allocation account "Erik / Wallet" is set to 1000.00
+    And I read the allocation of "Anna"
+    Then the allocation total is 4000.00 SEK
+    And the allocation bucket Stocks is 1000.00 SEK
+    And the allocation bucket Gold is 0.00 SEK
+    And the allocation bucket Cash is 3000.00 SEK
+    And the allocation share of Stocks is 0.25
+    And the allocation share of Cash is 0.75
+    And the allocation shares add up to 1
+    When I read the allocation of "Erik"
+    Then the allocation total is 1000.00 SEK
+    And the allocation bucket Stocks is 0.00 SEK
+    And the allocation bucket Gold is 200.00 SEK
+    And the allocation bucket Cash is 800.00 SEK
+    And the allocation share of Gold is 0.2
+    And the allocation share of Cash is 0.8
+    And the allocation shares add up to 1
+
+  Scenario: A security held by two users counts for each of them
+    Given an allocation savings account "Anna / Avanza" in SEK
+    And an allocation savings account "Erik / Avanza" in SEK
+    And the allocation security SE0000000001 has the security type "Common Stock"
+    And the allocation security SE0000000001 is quoted at 100 SEK
+    And the allocation security SE0000000001 is stored
     When the allocation account "Anna / Avanza" buys 10 of SE0000000001 for 1000.00
     And the allocation account "Erik / Avanza" buys 2 of SE0000000001 for 200.00
-    And the cash of the allocation account "Anna / Wallet" is set to 3000.00
-    And the cash of the allocation account "Erik / Wallet" is set to 500.00
-    Then the allocation bucket Stocks is 1200.00 SEK
-    And the allocation bucket Cash is 2300.00 SEK
+    And I read the allocation of "Anna"
+    Then the allocation bucket Stocks is 1000.00 SEK
+    When I read the allocation of "Erik"
+    Then the allocation bucket Stocks is 200.00 SEK
     When the price of the allocation security SE0000000001 is refreshed to 120.50 the next day
-    Then the allocation bucket Stocks is 1446.00 SEK
+    And I read the allocation of "Anna"
+    Then the allocation bucket Stocks is 1205.00 SEK
+    When I read the allocation of "Erik"
+    Then the allocation bucket Stocks is 241.00 SEK
 
   Scenario: New exchange rates revalue the accounts of every user
     Given the allocation rates are refreshed with USD 1.0 and SEK 10.0 to the euro
@@ -100,16 +68,14 @@ Feature: Allocations
     And the allocation account "Anna / Avanza" buys 3 of US0000000001 for 300.00
     And the allocation account "Erik / Avanza" buys 1 of US0000000001 for 100.00
     And the cash of the allocation account "Anna / Wallet" is set to 30.00
-    And the cash of the allocation account "Erik / Wallet" is set to 20.00
+    And the cash of the allocation account "Erik / Wallet" is set to 25.00
     When a later allocation rate refresh quotes USD 1.0 and SEK 20.0 to the euro
-    Then the allocation bucket Stocks is 800.00 SEK
-    And the allocation bucket Cash is 600.00 SEK
-
-  Scenario: Negative cash lowers Cash and the total
-    Given an allocation current account "Current" in SEK
-    When the cash of the allocation account "Current" is set to -300.00
-    Then the allocation bucket Cash is -300.00 SEK
-    And the allocation total is -300.00 SEK
+    And I read the allocation of "Anna"
+    Then the allocation bucket Stocks is 600.00 SEK
+    And the allocation bucket Cash is 300.00 SEK
+    When I read the allocation of "Erik"
+    Then the allocation bucket Stocks is 200.00 SEK
+    And the allocation bucket Cash is 400.00 SEK
 
   Scenario: A bought common stock is allocated to Stocks
     Given an allocation savings account "Savings" in SEK

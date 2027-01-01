@@ -54,10 +54,11 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
 - `Accounts.Overview` references `Accounts.Current` to subscribe to `CurrentAccountCreated` and
   `CashUpdate`, and `Securities` and `Rates` to value positions; record types stay in the module
   that owns them rather than in `Shared`.
-- `Overview.Allocations` is a second read model, over all accounts per security category in SEK,
-  with table prefix `al_`. It references the same modules as `Accounts.Overview`, does not
-  reference `Messaging`, and is independent of `Accounts.Overview`: it keeps its own quantities,
-  prices, categories and cash, and never reads `ov_` tables. It reads and writes only `al_`.
+- `Overview.Allocations` is a second read model: what one user holds across their accounts, per
+  security category in SEK, with table prefix `al_`. There is no allocation over all users.
+  It references the same modules as `Accounts.Overview`, does not reference `Messaging`, and is
+  independent of `Accounts.Overview`: it keeps its own quantities, prices, categories and cash, and
+  never reads `ov_` tables. It reads and writes only `al_`.
 - `Users` is a third read model: the users who own accounts, with table prefix `us_`. It references
   `Savings.Transactions` and `Accounts.Current` to subscribe to `SavingsAccountCreated` and
   `CurrentAccountCreated`, and does not reference `Messaging`. It keeps the list of users out of the

@@ -155,23 +155,24 @@ let accountPageHandler: string * string -> HttpHandler =
             else
                 notFound next ctx
 
-/// Lists one user's accounts. A blank user, or one without accounts, is a missing page.
+/// Shows one user's allocation and accounts. A blank user, or one without accounts, is a missing page.
 let userPageHandler (rawUser: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         match NormalizedName.parse rawUser with
         | Error _ -> notFound next ctx
         | Ok user ->
             let database = ctx.GetService<AppDatabase>()
+            let query = Connection.readDatabase database.Connection
 
-            match Overview.list (Connection.readDatabase database.Connection) user with
+            match Overview.list query user with
             | [] -> notFound next ctx
-            | accounts -> htmlView (Views.UserAccounts.userPage user accounts) next ctx
+            | accounts -> htmlView (Views.UserAccounts.userPage user (Allocations.read query user) accounts) next ctx
 
 /// Renders the home page, with an optional banner and the reason a form on it was refused, if any.
 let private renderHome (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
-    Views.Home.homePage (csrfToken ctx) (Users.list query) (Allocations.read query) banner error
+    Views.Home.homePage (csrfToken ctx) (Users.list query) banner error
 
 /// The version every account has when it is created.
 let private createdVersion = 1

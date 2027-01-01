@@ -48,15 +48,16 @@ allocations -> Rates : Look up the stored exchange rates once (exchangeRates)
 note right: Only when something is held in another currency than SEK; the one lookup serves every conversion.
 allocations -> SQLite : Save their worth in SEK (al_*)
 
-== The home page reads the allocation ==
-handler -> allocations : Read the allocation (GET /, Allocations.read)
-allocations -> SQLite : Read the stored cash, positions and categories (al_*)
-allocations -> allocations : Place each value in its category's bucket and work out each share of the total
+== User page: GET /accounts/{user} ==
+handler -> allocations : Read the user's allocation (Allocations.read)
+allocations -> SQLite : Read the worth of the user's cash and positions, and the categories (al_*)
+allocations -> allocations : Place each value in its category's bucket and work out each share of the user's total
 allocations --> handler : Return the value and share of each category, Uncategorised and the total
 handler -> handler : Format each value as an amount and each share as a percentage with one decimal
 note over handler
   The read goes through Connection.readDatabase: no unit of work and no events.
   The page lists Stocks, Bonds, Gold, CTA and Cash, then Uncategorised only when its value is not zero, then the total.
-  The users on the same page are read by Users: see users.
+  The accounts on the same page are listed by Accounts.Overview: see overview-savings.
+  For a blank user, or one without accounts, the handler responds with 404 and does not read the allocation.
 end note
 @enduml

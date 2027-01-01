@@ -46,6 +46,7 @@ overview -> SQLite : Read the user's accounts and their positions (ov_*)
 overview --> handler : Return the accounts
 note right
   The handler responds with 404 when the user is blank or has no accounts.
+  The page also shows the user's allocation: see allocations-update.
   The home page links to this page for every user: see users.
   A price refresh also lists the accounts of every user: see refresh-security-prices.
 end note

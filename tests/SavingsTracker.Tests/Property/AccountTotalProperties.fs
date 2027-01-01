@@ -144,8 +144,8 @@ module AccountTotalProperties =
                     Securities.categorise fixture.Bus.send database isin chosen)
                 |> required
 
-    // Each case has a database of its own: the allocation adds up every account, so in the shared
-    // one the accounts of other tests would be counted too.
+    // Each case has a database of its own: it gives the traded securities prices and categories, which
+    // the accounts of every test share.
     [<Property(MaxTest = 20)>]
     let ``allocation values add up to the overview's values when every price is in SEK``
         (listings: Listings)
@@ -180,7 +180,7 @@ module AccountTotalProperties =
                 | _ -> worthOf (Some category))
 
         // The allocation follows a message together with the overview, which has caught up by now.
-        let allocation = Allocations.read fixture.ReadDatabase
+        let allocation = Allocations.read fixture.ReadDatabase (TestAccount.userNamed TestAccount.defaultUser)
         let valueOf (holding: Holding) = Money.value holding.Value
         let actual = CategoryTable.init (fun category -> CategoryTable.get category allocation.Categories |> valueOf)
 
