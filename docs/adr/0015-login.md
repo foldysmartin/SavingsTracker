@@ -15,8 +15,7 @@ The login should also be easy to remove.
 
 ## Decision
 
-One user signs in with a username, a password and a six-digit code from an authenticator app. The user
-of an account is a label and not a login, so whoever is signed in sees the accounts of every user.
+One user signs in with a username, a password and a six-digit code from an authenticator app.
 
 - `Authentication.Credentials` checks the username and password, and
   `Authentication.AuthenticatorCode` checks the code. The web project owns HTTP, the cookie, files and
