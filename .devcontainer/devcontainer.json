@@ -9,14 +9,25 @@
     "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
   },
+  "initializeCommand": "mkdir -p \"$HOME/.claude/skills\" \"$HOME/.claude/rules\" && touch \"$HOME/.claude/CLAUDE.md\"",
   "mounts": [
-    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.claude,target=/home/vscode/.claude,type=bind"
+    "source=claude-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
+    "source=${localEnv:HOME}/.claude/skills,target=/home/vscode/.claude/skills,type=bind,readonly",
+    "source=${localEnv:HOME}/.claude/rules,target=/home/vscode/.claude/rules,type=bind,readonly",
+    "source=${localEnv:HOME}/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly",
+    "source=${localEnv:STACKED_PR_CLAUDE_HISTORY},target=/home/vscode/.claude/projects/-workspaces-${localWorkspaceFolderBasename},type=bind"
   ],
   "forwardPorts": [5000],
   "remoteEnv": {
-    "GH_TOKEN": "${localEnv:STACKED_PR_BOT_TOKEN}",
     "STACKED_PR_SANDBOX": "1",
-    "STACKED_PR_BOT_LOGIN": "martinfoldys-bot",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "GH_TOKEN": "${localEnv:STACKED_PR_BOT_TOKEN}",
+    "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN}",
+    "STACKED_PR_BOT_LOGIN": "${localEnv:STACKED_PR_BOT_LOGIN}",
+    "GIT_AUTHOR_NAME": "${localEnv:GIT_AUTHOR_NAME}",
+    "GIT_AUTHOR_EMAIL": "${localEnv:GIT_AUTHOR_EMAIL}",
+    "GIT_COMMITTER_NAME": "${localEnv:GIT_COMMITTER_NAME}",
+    "GIT_COMMITTER_EMAIL": "${localEnv:GIT_COMMITTER_EMAIL}",
     "SSH_AUTH_SOCK": "",
     "LUNAROUTE_API_KEY": "${localEnv:LUNAROUTE_API_KEY}",
     "ANTHROPIC_BASE_URL": "${localEnv:ANTHROPIC_BASE_URL}",
@@ -29,6 +40,10 @@
   },
   "customizations": {
     "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "Ionide.Ionide-fsharp"
+      ],
       "settings": {
         "git.terminalAuthentication": false,
         "github.gitAuthentication": false

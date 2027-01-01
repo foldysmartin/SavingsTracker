@@ -3,14 +3,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ -n "${GH_TOKEN:-}" ]; then
-  echo "[post-create] Signing git in as the bot..."
-  gh auth setup-git
-  git config --global user.name "$STACKED_PR_BOT_LOGIN"
-  git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
-else
-  echo "[post-create] STACKED_PR_BOT_TOKEN is not set on the host; git cannot push."
-fi
+# Docker creates the volume and the parent of the history mount as root.
+sudo chown vscode:vscode /home/vscode/.claude /home/vscode/.claude/projects
+git config --global credential.https://github.com.helper '!gh auth git-credential'
 
 if [ -f SavingsTracker.slnx ]; then
   echo "[post-create] Restoring and building solution..."
