@@ -40,8 +40,8 @@ type LoginSteps(scenario: ScenarioDatabase) =
     /// The app, started by the first step that needs it, so an earlier step can choose the database.
     let mutable host = lazy (scenario.StoppingAtEnd(new WebFixture(SignedOut, scenario.Tracker)))
 
-    let savingsAccount = "/accounts/Nest%20Egg"
-    let currentAccount = "/accounts/Wallet"
+    let savingsAccount = AccountPages.named "Nest Egg"
+    let currentAccount = AccountPages.named "Wallet"
     let heldSecurity = "US0378331005"
 
     let mutable answer: Answer option = None

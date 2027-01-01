@@ -69,7 +69,7 @@ let private followSave (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: 
             (loggerOf ctx)
                 .LogError(
                     "The overview of {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
-                    AccountId.value accountId,
+                    AccountAddress.title accountId,
                     savedVersion,
                     version |> Option.map string |> Option.defaultValue "none"
                 )
@@ -100,7 +100,7 @@ let importHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawName with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -121,7 +121,7 @@ let importHandler: string -> HttpHandler =
                             try
                                 SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
                             with error ->
-                                (loggerOf ctx).LogError(error, "Importing into {Account} failed.", AccountId.value target)
+                                (loggerOf ctx).LogError(error, "Importing into {Account} failed.", AccountAddress.title target)
                                 Error [ SavingsTracker.Avanza.Import.ImportError.Storage "The import could not be saved." ]
 
                         match parsed with
@@ -143,7 +143,7 @@ let importHandler: string -> HttpHandler =
 let accountPageHandler: string -> HttpHandler =
     fun rawName ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match AccountId.parse rawName with
+        match AccountAddress.parse rawName with
         | Error _ -> notFound next ctx
         | Ok opened ->
             let database = ctx.GetService<AppDatabase>()
@@ -185,14 +185,14 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                 let accounts = Overview.list query
                 htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts (Allocations.read query) None (Some error)) next ctx
 
-            match AccountId.parse (text "name") with
+            match AccountAddress.parse (text "name") with
             | Error reason -> return! listed InvalidInput reason
             | Ok accountId ->
                 match Currency.parse (text "currency") with
                 | Error reason -> return! listed InvalidInput reason
                 | Ok currency ->
                     let outcome =
-                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountId.value accountId)) database.Connection (fun work ->
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountAddress.title accountId)) database.Connection (fun work ->
                             match kind with
                             | SavingsAccount ->
                                 match Transactions.create database.Bus.send work.Database accountId currency with
@@ -368,7 +368,7 @@ let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string,
 let manualEntryHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawName with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -403,7 +403,7 @@ let manualEntryHandler (rawName: string) : HttpHandler =
 /// because an account name cannot contain a slash but the log path has one.
 let transactionsHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match AccountId.parse rawName with
+        match AccountAddress.parse rawName with
         | Error _ -> notFound next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
@@ -422,7 +422,7 @@ let private cashRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHan
 let cashHandler (rawName: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawName with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -452,7 +452,7 @@ let cashHandler (rawName: string) : HttpHandler =
                 | _, (false, _) -> return! failed InvalidInput "Enter an amount." [ "amount", "Enter an amount." ]
                 | (true, expectedVersion), (true, amount) ->
                     let outcome =
-                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountId.value target)) database.Connection (fun work ->
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountAddress.title target)) database.Connection (fun work ->
                             Current.updateCashAccount database.Bus.send work.Database target expectedVersion amount)
 
                     match outcome with

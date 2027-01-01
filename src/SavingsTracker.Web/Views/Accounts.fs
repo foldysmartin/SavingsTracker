@@ -5,11 +5,12 @@ open SavingsTracker.Accounts
 open SavingsTracker.Securities
 open SavingsTracker.Overview
 open SavingsTracker.Shared
+open SavingsTracker.Web
 
 /// The list of accounts that have activity.
 module Accounts =
-    /// The name an account is addressed by.
-    let private accountName account =
+    /// What the account is addressed by.
+    let private accountIdOf account =
         match account with
         | Account.Current current -> current.AccountId
         | Account.Savings savings -> savings.AccountId
@@ -49,13 +50,13 @@ module Accounts =
 
     /// One row of the list: the account's name, kind, cash, security count and total value.
     let private accountRow (account: Account) : XmlNode =
-        let name = AccountId.value (accountName account)
+        let accountId = accountIdOf account
 
         tr [ _class "border-b border-gray-200" ] [
             td [ _class "py-2 pr-4" ] [
-                a [ _href (sprintf "/accounts/%s" (System.Uri.EscapeDataString name))
+                a [ _href (AccountAddress.path accountId)
                     _class "font-semibold underline" ] [
-                    str name
+                    str (AccountAddress.title accountId)
                 ]
             ]
             td [ _class "py-2 pr-4" ] [ str (kindText account) ]

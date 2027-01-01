@@ -69,7 +69,7 @@ type AccountConcurrencyTests(app: SharedApplication) =
     let newAccountId () = Valid.accountId (Guid.NewGuid().ToString "N")
 
     let pathOf (accountId: AccountId) (action: string) =
-        sprintf "/accounts/%s/%s" (AccountId.value accountId) action
+        AccountPages.addressOf accountId + "/" + action
 
     let newSavingsAccount () : AccountId =
         let accountId = newAccountId ()

@@ -68,3 +68,24 @@ Feature: Account overview
     And the row "US0378331005" shows "100.00 USD" under "Value (local)"
     And the row "IE00B77D4428" shows "100.00" under "Value"
     And the row "IE00B77D4428" shows "" under "Value (local)"
+
+  Scenario Outline: A name with special characters can be created, opened and followed to its transactions
+    When I create a savings account named "<name>"
+    Then the response status is 200
+    And the page is titled "<name>"
+    When I open the accounts list
+    And I follow the link "<name>"
+    Then the response status is 200
+    And the page is titled "<name>"
+    When I follow the link "Transactions"
+    Then the response status is 200
+    And the page is titled "<name> transactions"
+    When I open the account page for "<name>"
+    Then the response status is 200
+    And the page is titled "<name>"
+
+    Examples:
+      | name         |
+      | Rainy Days   |
+      | North/South  |
+      | Spöket       |

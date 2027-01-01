@@ -36,6 +36,7 @@
     <Compile Include="Allocations/AllocationSteps.fs" />
     <Compile Include="Authentication/CredentialsSteps.fs" />
     <Compile Include="Authentication/AuthenticatorCodeSteps.fs" />
+    <Compile Include="Web/AccountPages.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="Web/LoginSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />

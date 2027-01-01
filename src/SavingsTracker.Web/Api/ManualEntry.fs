@@ -92,7 +92,7 @@ module ManualEntry =
         let currencyText = chosenCurrency posted
 
         form [ _method "post"
-               _action (sprintf "/accounts/%s/transactions" (Uri.EscapeDataString(AccountId.value accountId)))
+               _action (AccountAddress.transactionsPath accountId)
                _class "mt-10 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4" ] [
             h2 [ _class "text-lg font-semibold text-gray-900" ] [ str "Add transaction" ]
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
@@ -221,5 +221,5 @@ module ManualEntry =
             resolveSecurity sources database transaction
             |> Result.bind (fun () -> apply logger database accountId transaction)
         with error ->
-            logger.LogError(error, "Storing a transaction for {Account} failed.", AccountId.value accountId)
+            logger.LogError(error, "Storing a transaction for {Account} failed.", AccountAddress.title accountId)
             Error(Failed, "The transaction could not be saved.")
