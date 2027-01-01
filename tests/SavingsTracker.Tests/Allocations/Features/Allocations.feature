@@ -200,12 +200,13 @@ Feature: Allocations
     And the allocation account "Savings" buys 3 of SE0000000001 for 300.00
     Then the allocation bucket Bonds is 300.00 SEK
 
+  # The shares are worth more than they cost, so the bucket Cash also has another value before the buy.
   Scenario Outline: A category in an existing database keeps its bucket
     Given an allocation savings account "Savings" in SEK
     And the allocation security SE0000000001 is stored without allocations listening
     And the allocation database holds SE0000000001 at 100 SEK with the category code "<category>"
-    And the allocation account "Savings" deposits 300.00
-    When the allocation account "Savings" buys 3 of SE0000000001 for 300.00
+    And the allocation account "Savings" deposits 200.00
+    When the allocation account "Savings" buys 3 of SE0000000001 for 200.00
     Then the allocation bucket <category> is 300.00 SEK
     And the allocation bucket Uncategorised is 0.00 SEK
 

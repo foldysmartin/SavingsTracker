@@ -64,6 +64,11 @@ module ValueTypeProperties =
     let ``text that once threw is refused as money`` (text: string) =
         Assert.True(Money.parse SEK text |> Result.isError)
 
+    [<Fact>]
+    let ``a decimal comma is read as a decimal point`` () =
+        Assert.Equal(Ok 1234.5m, Money.parse SEK "1234,5" |> Result.map Money.value)
+        Assert.Equal(Ok 1234.5m, Price.parse "1234,5" |> Result.map Price.value)
+
     // Amounts are stored as 64-bit minor units, so these are the largest that fit and the first that do not.
 
     [<Theory>]
