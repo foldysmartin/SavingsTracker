@@ -488,6 +488,19 @@ Feature: AVANZA transaction import
     Then the import reports 2 inserted
     And the sell has quantity 10, price 22.00 and proceeds 2044.01
 
+  Scenario: A blank currency is taken from the first row that has one
+    Given a fresh account
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2026-03-24;Köp;1;10,00;-10,00;;;US87901J1051
+      2026-03-24;Köp;1;10,00;-10,00;SEK;;US87901J1051
+      2026-03-24;Köp;1;10,00;-10,00;USD;;US87901J1051
+      """
+    When I import the file
+    Then the import fails because the account holds SEK and not USD
+    And no transactions are stored
+
   Scenario: A blank currency is not taken from a row of another kind, date or security
     Given a fresh account
     And the CSV

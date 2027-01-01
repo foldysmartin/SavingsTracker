@@ -257,3 +257,10 @@ Feature: Account overview
     And the position US0378331005 is worth 1200.00 USD locally and 12000.00 SEK to the account
     And the second account's position US0378331005 is worth 6000.00 SEK
 
+  Scenario: A new price in the currency of the account reads no exchange rates
+    Given a valuation account in USD
+    And the valuation security US0378331005 is quoted at 100 USD
+    When the valuation account buys 10 of US0378331005
+    And a new price of 120 USD is published for US0378331005
+    Then the position US0378331005 is worth 1200.00 USD locally and 1200.00 USD to the account
+    And the exchange rates were read 0 times by the last price publication
