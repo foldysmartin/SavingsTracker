@@ -167,6 +167,5 @@ stylesheet.
 ## Documentation
 
 - `docs/adr/` — architecture decision records.
-- `docs/plantuml/` — flow diagrams, and C4 diagrams of the module dependencies.
 - `AGENTS.md` — stack summary, commands, and working conventions.
 - `temp/` — gitignored scratch space; nothing there is committed.

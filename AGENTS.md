@@ -100,5 +100,4 @@ No `Tests:` line and no required body. Commits are only created when explicitly 
   [`docs/plantuml/flows/`](docs/plantuml/flows/). Each has one focus module and draws its calls one
   level deep. Rules: [`docs/plantuml/README.md`](docs/plantuml/README.md). After changing a route,
   a bus subscription, or the daily rates job, update the diagram and run
-  `docs/plantuml/render.sh`. The C4 diagrams under [`docs/plantuml/c4/`](docs/plantuml/c4/) show the
-  references between the projects, so change them with every changed `ProjectReference`.
+  `docs/plantuml/render.sh`.

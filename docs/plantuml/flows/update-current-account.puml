@@ -46,6 +46,6 @@ end note
 note over SqliteBus
   Stores each message in the sender's unit of work and delivers it after the commit.
   Accounts.Overview subscribes to both events and saves the account, its version and its cash
-  in its own tables; it is not drawn here. Users subscribes to the new account and saves its user: see users.
+  in its own tables; it is not drawn here.
 end note
 @enduml

@@ -39,8 +39,6 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
        Authentication.Credentials, Authentication.AuthenticatorCode
 ```
 
-The same dependencies are drawn in [`docs/plantuml/c4/`](../plantuml/c4/).
-
 - `Messaging` is the bus contract and nothing else: `MessageBus`. It references
   `Persistence` because a send carries the database handle the change was written through, and
   reports a `DatabaseError` when the message cannot be stored.
