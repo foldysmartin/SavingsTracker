@@ -1,5 +1,5 @@
 Feature: Account list
-  Every created account is listed with its kind, in account id order.
+  Every created account is listed with its kind, ordered by user and then by account name.
 
   Scenario: A created account is listed before it has any transaction
     Given an account named "Overview Empty Account"
@@ -11,11 +11,17 @@ Feature: Account list
     When I list the accounts
     Then the account list holds "Overview One Account"
 
-  Scenario: Accounts are ordered by id
+  Scenario: The accounts of one user are ordered by name
     Given an account named "Overview Zebra" with a deposit of 100.00 on 2025-09-01
     And an account named "Overview Alpha" with a deposit of 200.00 on 2025-09-01
     When I list the accounts
     Then the account list holds "Overview Alpha" before "Overview Zebra"
+
+  Scenario: Accounts are ordered by user before name
+    Given an account named "Erik / Alpha"
+    And an account named "Anna / Zebra"
+    When I list the accounts
+    Then the account list holds "Anna / Zebra" before "Erik / Alpha"
 
   Scenario: Each account reports its own cash and securities
     Given an account named "Overview Counted" with a deposit of 500.00 on 2025-09-01

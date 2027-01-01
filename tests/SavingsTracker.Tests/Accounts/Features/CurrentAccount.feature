@@ -28,8 +28,8 @@ Feature: Current accounts
     Given a savings account named "Current Mixed Savings"
     And a current account named "Current Mixed Current"
     When I open the accounts list
-    Then the page reports "Current Mixed Savings"
-    And the page reports "Current Mixed Current"
+    Then the row "Current Mixed Savings" shows "Savings" under "Kind"
+    And the row "Current Mixed Current" shows "Current" under "Kind"
 
   Scenario: Cash above the 32-bit minor unit range is stored exactly
     Given a current account named "Current Large Account"
@@ -43,7 +43,7 @@ Feature: Current accounts
   Scenario: A blank name is refused as invalid input
     When I create a current account named " "
     Then the response status is 400
-    And the page reports "account id is blank"
+    And the page reports "account name is blank"
 
   Scenario: An unsupported currency is refused as invalid input
     When I create a current account in the currency "NOK" named "Current Currency Refused"

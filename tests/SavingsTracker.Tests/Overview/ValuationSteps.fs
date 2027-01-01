@@ -95,11 +95,8 @@ type ValuationSteps() =
         work.Database.execute ("update er_snapshot set on_date = date(on_date, '-1 day')", []) |> ignore
         work.commit ()
 
-    let accountId =
-        AccountId.parse "Valuation" |> Result.defaultWith (fun reason -> failwith reason)
-
-    let secondAccountId =
-        AccountId.parse "Second Valuation" |> Result.defaultWith (fun reason -> failwith reason)
+    let accountId = TestAccount.named "Valuation"
+    let secondAccountId = TestAccount.named "Second Valuation"
 
     let mutable accountCurrency = SEK
     let mutable secondAccountCurrency = SEK
@@ -297,7 +294,10 @@ type ValuationSteps() =
     member _.ThenTheAccountIsStoredWithTheKind(kind: string) =
         Waiting.eventually (fun () ->
             let stored =
-                query.query ("select kind from ov_cash where account_id = @id", [ "@id", AccountId.value accountId :> obj ])
+                query.query (
+                    "select kind from ov_cash where user_name = @user and account_name = @account",
+                    TestAccount.parameters accountId
+                )
                 |> List.map (fun row -> string row.["kind"])
 
             Assert.Equal<string list>([ kind ], stored))

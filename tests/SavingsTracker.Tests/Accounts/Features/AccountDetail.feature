@@ -72,20 +72,19 @@ Feature: Account overview
   Scenario Outline: A name with special characters can be created, opened and followed to its transactions
     When I create a savings account named "<name>"
     Then the response status is 200
-    And the page is titled "<name>"
-    When I open the accounts list
-    And I follow the link "<name>"
+    And the page is titled "Saver – <name>"
+    When I open "<name>" from the accounts list
     Then the response status is 200
-    And the page is titled "<name>"
+    And the page is titled "Saver – <name>"
     When I follow the link "Transactions"
     Then the response status is 200
-    And the page is titled "<name> transactions"
+    And the page is titled "Saver – <name> transactions"
     When I open the account page for "<name>"
     Then the response status is 200
-    And the page is titled "<name>"
+    And the page is titled "Saver – <name>"
 
     Examples:
       | name         |
       | Rainy Days   |
-      | North/South  |
+      | North/south  |
       | Spöket       |

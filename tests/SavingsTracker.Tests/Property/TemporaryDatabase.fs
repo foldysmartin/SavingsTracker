@@ -6,6 +6,7 @@ open global.Xunit
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
 open SavingsTracker.Accounts
+open SavingsTracker.Tests
 
 /// A SQLite file of its own with the given schemas applied, deleted when disposed.
 type TemporaryDatabase(schemaScripts: string list) =
@@ -113,7 +114,7 @@ module UnitOfWorkTests =
     [<Fact>]
     let ``a current account's cash is stored in minor units`` () =
         use file = new TemporaryDatabase([ Current.schemaScript ])
-        let accountId = AccountId.parse "Cash" |> Result.defaultWith (fun reason -> failwith reason)
+        let accountId = TestAccount.named "Cash"
         let work = file.Connection.beginTransaction ()
 
         Current.create (fun _ _ -> Ok()) work.Database accountId SEK |> Result.isOk |> Assert.True

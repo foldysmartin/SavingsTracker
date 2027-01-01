@@ -29,7 +29,7 @@ Feature: Savings accounts are created explicitly
   Scenario: A blank name is refused as invalid input
     When I create a savings account named " "
     Then the response status is 400
-    And the page reports "account id is blank"
+    And the page reports "account name is blank"
 
   Scenario: An unsupported currency is refused as invalid input
     When I create a savings account in the currency "NOK" named "Savings Currency Refused"

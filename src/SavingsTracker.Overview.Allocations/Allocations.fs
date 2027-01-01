@@ -50,6 +50,13 @@ module Allocations =
         | null -> (DBNull.Value :> obj)
         | value -> value
 
+    /// The parameters @user and @account, which together name one account.
+    let private accountParameters (accountId: AccountId) : (string * obj) list =
+        [
+            "@user", User.value accountId.User :> obj
+            "@account", AccountName.value accountId.Account :> obj
+        ]
+
     module private Row =
         let text name (row: Row) =
             match Map.tryFind name row with
@@ -71,6 +78,13 @@ module Allocations =
             | Some(:? DBNull)
             | None -> failwithf "The result row has no %s value" name
             | Some value -> Convert.ToInt64(value, CultureInfo.InvariantCulture)
+
+    /// The account a stored row belongs to.
+    let private accountOf (row: Row) : AccountId =
+        {
+            User = User.parse (Row.text "user_name" row) |> Result.defaultWith invalidOp
+            Account = AccountName.parse (Row.text "account_name" row) |> Result.defaultWith invalidOp
+        }
 
     /// The cash a transaction adds. Amounts are magnitudes, so the direction comes from the case.
     let private cashEffect (transaction: Transaction) =
@@ -116,17 +130,17 @@ module Allocations =
     let private saveCash
         (convert: Money -> Money)
         (database: Database)
-        (name: string)
+        (accountId: AccountId)
         (currency: Currency)
         (minor: int64)
         : unit =
         database.execute (
-            """insert into al_cash (account_id, amount, currency, value_sek)
-               values (@id, @amount, @currency, @worth)
-               on conflict (account_id) do update set
+            """insert into al_cash (user_name, account_name, amount, currency, value_sek)
+               values (@user, @account, @amount, @currency, @worth)
+               on conflict (user_name, account_name) do update set
                    amount = @amount, currency = @currency, value_sek = @worth""",
-            [
-                "@id", boxed name
+            accountParameters accountId
+            @ [
                 "@amount", boxed minor
                 "@currency", boxed (Currency.code currency)
                 "@worth", boxed (sekOf convert currency minor)
@@ -155,13 +169,16 @@ module Allocations =
     let private revalue
         (convert: Money -> Money)
         (database: Database)
-        (name: string)
+        (accountId: AccountId)
         (isin: string)
         : unit =
-        let key = [ "@id", boxed name; "@isin", boxed isin ]
+        let key = accountParameters accountId @ [ "@isin", boxed isin ]
 
         let owned =
-            database.querySingle ("select owned from al_position where account_id = @id and isin = @isin", key)
+            database.querySingle (
+                "select owned from al_position where user_name = @user and account_name = @account and isin = @isin",
+                key
+            )
             |> Option.get
             |> Row.long "owned"
 
@@ -180,20 +197,21 @@ module Allocations =
             | None -> 0L
 
         database.execute (
-            "update al_position set value_sek = @worth where account_id = @id and isin = @isin",
+            "update al_position set value_sek = @worth where user_name = @user and account_name = @account and isin = @isin",
             key @ [ "@worth", boxed worth ]
         )
         |> ignore
 
-    let private revalueEach convert (database: Database) (positions: (string * string) list) : unit =
-        positions |> List.iter (fun (name, isin) -> revalue convert database name isin)
+    let private revalueEach convert (database: Database) (positions: (AccountId * string) list) : unit =
+        positions |> List.iter (fun (accountId, isin) -> revalue convert database accountId isin)
 
     /// Adds the shares a transaction moves to the account's position, creating it when absent.
-    let private moveShares (database: Database) (name: string) (isin: Isin) (shares: int) =
+    let private moveShares (database: Database) (accountId: AccountId) (isin: Isin) (shares: int) =
         database.execute (
-            """insert into al_position (account_id, isin, owned, value_sek) values (@id, @isin, @owned, 0)
-               on conflict (account_id, isin) do update set owned = owned + @owned""",
-            [ "@id", boxed name; "@isin", boxed (Isin.value isin); "@owned", boxed shares ]
+            """insert into al_position (user_name, account_name, isin, owned, value_sek)
+               values (@user, @account, @isin, @owned, 0)
+               on conflict (user_name, account_name, isin) do update set owned = owned + @owned""",
+            accountParameters accountId @ [ "@isin", boxed (Isin.value isin); "@owned", boxed shares ]
         )
         |> ignore
 
@@ -201,11 +219,14 @@ module Allocations =
         match written.Transactions with
         | [] -> ()
         | first :: _ ->
-            let name = AccountId.value written.AccountId
+            let accountId = written.AccountId
             let currency = currencyOf first
 
             let stored =
-                database.querySingle ("select amount from al_cash where account_id = @id", [ "@id", boxed name ])
+                database.querySingle (
+                    "select amount from al_cash where user_name = @user and account_name = @account",
+                    accountParameters accountId
+                )
                 |> Option.map (Row.long "amount")
                 |> Option.defaultValue 0L
 
@@ -216,21 +237,21 @@ module Allocations =
                 |> List.choose quantityEffect
 
             for isin, shares in touched do
-                moveShares database name isin shares
+                moveShares database accountId isin shares
 
             let convert = latestRates database
 
-            saveCash convert database name currency (stored + minorOf delta)
+            saveCash convert database accountId currency (stored + minorOf delta)
 
             touched
-            |> List.map (fun (isin, _) -> name, Isin.value isin)
+            |> List.map (fun (isin, _) -> accountId, Isin.value isin)
             |> revalueEach convert database
 
     let updateCurrent (database: Database) (update: CashUpdate) : unit =
         saveCash
             (latestRates database)
             database
-            (AccountId.value update.AccountId)
+            update.AccountId
             (Money.currency update.Cash)
             (minorOf (Money.value update.Cash))
 
@@ -248,8 +269,11 @@ module Allocations =
         )
         |> ignore
 
-        database.query ("select account_id from al_position where isin = @isin order by account_id", [ "@isin", boxed isin ])
-        |> List.map (fun row -> Row.text "account_id" row, isin)
+        database.query (
+            "select user_name, account_name from al_position where isin = @isin order by user_name, account_name",
+            [ "@isin", boxed isin ]
+        )
+        |> List.map (fun row -> accountOf row, isin)
         |> revalueEach (latestRates database) database
 
     /// The code a category is stored as.
@@ -271,22 +295,26 @@ module Allocations =
     let updateRates (database: Database) (_: ExchangeRatesRefreshed) : unit =
         let convert = latestRates database
 
-        database.query ("select account_id, amount, currency from al_cash where currency <> 'SEK' order by account_id", [])
+        database.query (
+            """select user_name, account_name, amount, currency from al_cash
+               where currency <> 'SEK' order by user_name, account_name""",
+            []
+        )
         |> List.iter (fun row ->
             saveCash
                 convert
                 database
-                (Row.text "account_id" row)
+                (accountOf row)
                 (currencyOfText (Row.text "currency" row))
                 (Row.long "amount" row))
 
         database.query (
-            """select p.account_id as account_id, p.isin as isin
+            """select p.user_name as user_name, p.account_name as account_name, p.isin as isin
                from al_position p join al_security s on s.isin = p.isin
-               where s.price_currency <> 'SEK' order by p.account_id, p.isin""",
+               where s.price_currency <> 'SEK' order by p.user_name, p.account_name, p.isin""",
             []
         )
-        |> List.map (fun row -> Row.text "account_id" row, Row.text "isin" row)
+        |> List.map (fun row -> accountOf row, Row.text "isin" row)
         |> revalueEach convert database
 
     let updateCategory (database: Database) (categorised: SecurityCategorised) : unit =

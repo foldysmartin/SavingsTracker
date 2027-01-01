@@ -6,13 +6,13 @@ Feature: Pages after a save
   Scenario: A new savings account is shown at once
     When I create a savings account named "Follow Savings"
     Then the response status is 200
-    And the page is titled "Follow Savings"
+    And the page is titled "Saver – Follow Savings"
     And the page reports "0.00 SEK"
 
   Scenario: A new current account is shown at once
     When I create a current account named "Follow Current"
     Then the response status is 200
-    And the page is titled "Follow Current"
+    And the page is titled "Saver – Follow Current"
     And the page reports "0.00 SEK"
 
   Scenario: An import shows the new figures
@@ -47,7 +47,7 @@ Feature: Pages after a save
     Then the response status is 200
     And the page is titled "SavingsTracker"
     And the page reports "Saved. Totals are still updating; reload to see them."
-    And the application logged the error "The overview of Behind Savings did not reach version 1 in time; its version is none."
+    And the application logged the error "The overview of Saver – Behind Savings did not reach version 1 in time; its version is none."
     And the account "Behind Savings" is stored
     And only the SavingsAccountCreated message is set aside
 
@@ -59,7 +59,7 @@ Feature: Pages after a save
     Then the response status is 200
     And the page is titled "SavingsTracker"
     And the page reports "Saved. Totals are still updating; reload to see them."
-    And the application logged the error "The overview of Behind Current did not reach version 1 in time; its version is none."
+    And the application logged the error "The overview of Saver – Behind Current did not reach version 1 in time; its version is none."
     And the account "Behind Current" is stored
     And only the CurrentAccountCreated message is set aside
 
@@ -76,7 +76,7 @@ Feature: Pages after a save
     Then the response status is 200
     And the page reports "Saved. Totals are still updating; reload to see them."
     And the page does not report "Imported 1 transactions."
-    And the application logged the error "The overview of Behind Import did not reach version 2 in time; its version is 1."
+    And the application logged the error "The overview of Saver – Behind Import did not reach version 2 in time; its version is 1."
     And the web account "Behind Import" has 1 stored transaction
     And only the TransactionsWritten message is set aside
 
@@ -90,7 +90,7 @@ Feature: Pages after a save
       | Deposit | 2025-09-01 | 432.10 |
     Then the response status is 200
     And the page reports "Saved. Totals are still updating; reload to see them."
-    And the application logged the error "The overview of Behind Manual did not reach version 2 in time; its version is 1."
+    And the application logged the error "The overview of Saver – Behind Manual did not reach version 2 in time; its version is 1."
     And the web account "Behind Manual" has 1 stored transaction
 
   Scenario: Cash the overview does not follow is saved
@@ -102,7 +102,7 @@ Feature: Pages after a save
     Then the response status is 200
     And the page reports "Saved. Totals are still updating; reload to see them."
     And the page reports "0.00 SEK"
-    And the application logged the error "The overview of Behind Cash did not reach version 2 in time; its version is 1."
+    And the application logged the error "The overview of Saver – Behind Cash did not reach version 2 in time; its version is 1."
     And the stored cash of "Behind Cash" is 750.75
     And only the CashUpdate message is set aside
 

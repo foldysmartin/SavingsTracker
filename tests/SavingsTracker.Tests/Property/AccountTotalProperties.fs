@@ -44,7 +44,7 @@ module AccountTotalProperties =
             Transactions.apply fixture.Bus.send database accountId transactions)
 
     let private newAccount (fixture: DatabaseFixture) : AccountId =
-        let accountId = Valid.accountId (Guid.NewGuid().ToString "N")
+        let accountId = TestAccount.named (Guid.NewGuid().ToString "N")
         fixture.CreateAccount(accountId, SEK)
         accountId
 

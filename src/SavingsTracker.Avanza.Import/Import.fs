@@ -496,7 +496,14 @@ module Import =
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
         | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
         | TransactionError.UnknownAccount accountId ->
-            [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
+            [
+                Storage(
+                    sprintf
+                        "account %s of user %s has not been created"
+                        (AccountName.value accountId.Account)
+                        (User.value accountId.User)
+                )
+            ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
         | TransactionError.MessageNotStored _ -> [ Storage "The import could not be saved." ]
 

@@ -6,8 +6,11 @@ open SavingsTracker.Shared
 /// The addresses of account pages, written out here instead of read from the app, so that the tests
 /// notice when an address changes.
 module AccountPages =
-    /// The address of the account with the given name, which may be one no account can have.
-    let named (name: string) : string = "/accounts/" + Uri.EscapeDataString name
+    /// The address for a user and an account name in any spelling, also ones no account can have. The pages
+    /// and forms below an account's page add their own segment.
+    let addressFor (user: string, account: string) : string =
+        "/accounts/" + Uri.EscapeDataString user + "/" + Uri.EscapeDataString account
 
-    /// The address of an account's page. The pages and forms below it add their own segment.
-    let addressOf (accountId: AccountId) : string = named (AccountId.value accountId)
+    /// The address of an account's page.
+    let addressOf (accountId: AccountId) : string =
+        addressFor (User.value accountId.User, AccountName.value accountId.Account)

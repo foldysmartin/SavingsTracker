@@ -71,6 +71,40 @@ Feature: Allocations
     Then the allocation bucket Cash is 1250.00 SEK
     And the allocation total is 1250.00 SEK
 
+  Scenario: Accounts of one name that belong to two users add up
+    Given an allocation savings account "Anna / Avanza" in SEK
+    And an allocation savings account "Erik / Avanza" in SEK
+    And an allocation current account "Anna / Wallet" in SEK
+    And an allocation current account "Erik / Wallet" in SEK
+    And the allocation security SE0000000001 has the security type "Common Stock"
+    And the allocation security SE0000000001 is quoted at 100 SEK
+    And the allocation security SE0000000001 is stored
+    When the allocation account "Anna / Avanza" buys 10 of SE0000000001 for 1000.00
+    And the allocation account "Erik / Avanza" buys 2 of SE0000000001 for 200.00
+    And the cash of the allocation account "Anna / Wallet" is set to 3000.00
+    And the cash of the allocation account "Erik / Wallet" is set to 500.00
+    Then the allocation bucket Stocks is 1200.00 SEK
+    And the allocation bucket Cash is 2300.00 SEK
+    When the price of the allocation security SE0000000001 is refreshed to 120.50 the next day
+    Then the allocation bucket Stocks is 1446.00 SEK
+
+  Scenario: New exchange rates revalue the accounts of every user
+    Given the allocation rates are refreshed with USD 1.0 and SEK 10.0 to the euro
+    And an allocation savings account "Anna / Avanza" in SEK
+    And an allocation savings account "Erik / Avanza" in SEK
+    And an allocation current account "Anna / Wallet" in USD
+    And an allocation current account "Erik / Wallet" in USD
+    And the allocation security US0000000001 has the security type "Common Stock"
+    And the allocation security US0000000001 is quoted at 10 USD
+    And the allocation security US0000000001 is stored
+    And the allocation account "Anna / Avanza" buys 3 of US0000000001 for 300.00
+    And the allocation account "Erik / Avanza" buys 1 of US0000000001 for 100.00
+    And the cash of the allocation account "Anna / Wallet" is set to 30.00
+    And the cash of the allocation account "Erik / Wallet" is set to 20.00
+    When a later allocation rate refresh quotes USD 1.0 and SEK 20.0 to the euro
+    Then the allocation bucket Stocks is 800.00 SEK
+    And the allocation bucket Cash is 600.00 SEK
+
   Scenario: Negative cash lowers Cash and the total
     Given an allocation current account "Current" in SEK
     When the cash of the allocation account "Current" is set to -300.00

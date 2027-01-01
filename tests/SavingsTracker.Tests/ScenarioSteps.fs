@@ -19,8 +19,7 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
 
     // Every scenario gets an account of its own, so parallel scenarios sharing one database and one
     // bus never see each other's rows.
-    let newAccountId () =
-        AccountId.parse (Guid.NewGuid().ToString("N")) |> Result.defaultWith (fun reason -> failwith reason)
+    let newAccountId () = TestAccount.named (Guid.NewGuid().ToString "N")
 
     let mutable accountId = newAccountId ()
 
@@ -664,9 +663,9 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
         let work = database.BeginWork ()
 
         work.Database.execute (
-            """insert into tx_transaction (account_id, occurred_on, kind, amount, currency, version)
-               values (@id, '2025-01-01', @kind, 0, @currency, 1)""",
-            [ "@id", AccountId.value accountId :> obj; "@kind", kind :> obj; "@currency", currency :> obj ]
+            """insert into tx_transaction (user_name, account_name, occurred_on, kind, amount, currency, version)
+               values (@user, @account, '2025-01-01', @kind, 0, @currency, 1)""",
+            TestAccount.parameters accountId @ [ "@kind", kind :> obj; "@currency", currency :> obj ]
         )
         |> ignore
 

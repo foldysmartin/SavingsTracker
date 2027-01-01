@@ -43,15 +43,7 @@ module AccountName =
 
     let value (AccountName name: AccountName) : string = NormalizedName.value name
 
-type AccountId = Account of NormalizedName
-
-module AccountId =
-    let parse (text: string) : Result<AccountId, string> =
-        NormalizedName.parse text |> Result.map Account |> Result.mapError (fun _ -> "account id is blank")
-
-    let value (accountId: AccountId) : string =
-        match accountId with
-        | Account name -> NormalizedName.value name
+type AccountId = { User: User; Account: AccountName }
 
 type Isin = Isin of string
 

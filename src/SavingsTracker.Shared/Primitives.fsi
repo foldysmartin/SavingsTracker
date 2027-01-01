@@ -52,14 +52,9 @@ module AccountName =
     /// Returns the normalized text.
     val value: accountName: AccountName -> string
 
-/// Identifies the account whose data is stored.
-type AccountId = private Account of NormalizedName
-
-module AccountId =
-    /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.
-    val parse: text: string -> Result<AccountId, string>
-    /// Returns the normalized text.
-    val value: accountId: AccountId -> string
+/// Identifies the account whose data is stored: the user who owns it and its name among that user's
+/// accounts.
+type AccountId = { User: User; Account: AccountName }
 
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string

@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="Waiting.fs" />
     <Compile Include="WaitingTests.fs" />
+    <Compile Include="TestAccount.fs" />
     <Compile Include="SecuritiesStub.fs" />
     <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="MessageQueue.fs" />
@@ -14,7 +15,6 @@
     <Compile Include="OverviewReading.fs" />
     <Compile Include="AccountNames.fs" />
     <Compile Include="OverviewWaitTests.fs" />
-    <Compile Include="AccountIdTests.fs" />
     <Compile Include="NameTypeTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
     <Compile Include="CategoryTableTests.fs" />
@@ -97,6 +97,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/Accounts.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.Accounts.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Accounts/Features/AccountUsers.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountUsers.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/AccountDetail.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountDetail.feature</LogicalName>

@@ -16,7 +16,7 @@ module AccountVersionTests =
     let private fixture = DatabaseFixture()
 
     let private newAccountId () =
-        Valid.accountId (Guid.NewGuid().ToString "N")
+        TestAccount.named (Guid.NewGuid().ToString "N")
 
     let private deposit (day: int) =
         Deposit(DateOnly(2025, 9, day), Valid.money SEK 100m)
@@ -112,8 +112,8 @@ module AccountVersionTests =
 
     let private storedCash (accountId: AccountId) : string =
         fixture.ReadDatabase.querySingle (
-            "select amount from ca_cash where account_id = @id",
-            [ "@id", AccountId.value accountId :> obj ]
+            "select amount from ca_cash where user_name = @user and account_name = @account",
+            TestAccount.parameters accountId
         )
         |> Option.map (fun row -> string row.["amount"])
         |> Option.defaultWith (fun () -> failwith "The account has no cash row.")
@@ -231,38 +231,44 @@ module AccountVersionTests =
     let private earlierAccounts =
         [
             """create table ca_cash (
-                   account_id text    primary key,
-                   amount     integer not null,
-                   currency   text    not null
+                   user_name    text    not null,
+                   account_name text    not null,
+                   amount       integer not null,
+                   currency     text    not null,
+                   primary key (user_name, account_name)
                )"""
             """create table ov_cash (
-                   account_id text    primary key,
-                   kind       text    not null,
-                   amount     integer not null,
-                   currency   text    not null
+                   user_name    text    not null,
+                   account_name text    not null,
+                   kind         text    not null,
+                   amount       integer not null,
+                   currency     text    not null,
+                   primary key (user_name, account_name)
                )"""
             """create table ov_security (
-                   account_id  text    not null,
-                   isin       text    not null,
-                   owned      integer not null,
-                   total_cost integer not null,
-                   total_sold integer not null,
-                   dividends  integer not null,
-                   currency   text    not null,
-                   name       text    not null,
+                   user_name      text    not null,
+                   account_name   text    not null,
+                   isin           text    not null,
+                   owned          integer not null,
+                   total_cost     integer not null,
+                   total_sold     integer not null,
+                   dividends      integer not null,
+                   currency       text    not null,
+                   name           text    not null,
                    price          text,
                    price_currency text,
                    value_security integer not null,
                    value_account  integer not null,
-                   primary key (account_id, isin)
+                   primary key (user_name, account_name, isin)
                )"""
             Transactions.schemaScript
-            "insert into ca_cash values ('Earlier Current', 75000, 'SEK')"
-            """insert into tx_transaction (account_id, occurred_on, kind, amount, currency, version)
-               values ('Earlier Savings', '2025-08-01', 'AccountCreated', 0, 'SEK', 1),
-                      ('Earlier Savings', '2025-08-02', 'Deposit', 10000, 'SEK', 2)"""
+            "insert into ca_cash values ('Saver', 'Earlier Current', 75000, 'SEK')"
+            """insert into tx_transaction (user_name, account_name, occurred_on, kind, amount, currency, version)
+               values ('Saver', 'Earlier Savings', '2025-08-01', 'AccountCreated', 0, 'SEK', 1),
+                      ('Saver', 'Earlier Savings', '2025-08-02', 'Deposit', 10000, 'SEK', 2)"""
             """insert into ov_cash values
-                   ('Earlier Current', 'current', 75000, 'SEK'), ('Earlier Savings', 'savings', 10000, 'SEK')"""
+                   ('Saver', 'Earlier Current', 'current', 75000, 'SEK'),
+                   ('Saver', 'Earlier Savings', 'savings', 10000, 'SEK')"""
         ]
 
     /// Opens the earlier database as the app does at startup, twice as after a restart. Each fact
@@ -283,12 +289,12 @@ module AccountVersionTests =
         use file = openEarlierDatabase ()
 
         for name in [ "Earlier Current"; "Earlier Savings" ] do
-            Assert.Equal((1, 1), overviewVersions file.Connection (Valid.accountId name))
+            Assert.Equal((1, 1), overviewVersions file.Connection (TestAccount.named name))
 
     [<Fact>]
     let ``the cash of an account from before versions were stored can be updated`` () =
         use file = openEarlierDatabase ()
-        let accountId = Valid.accountId "Earlier Current"
+        let accountId = TestAccount.named "Earlier Current"
         let bus = newBus file
         use _ = new RunningBus(bus)
 
@@ -305,7 +311,7 @@ module AccountVersionTests =
     [<Fact>]
     let ``a savings account from before versions were stored catches up at its next write`` () =
         use file = openEarlierDatabase ()
-        let accountId = Valid.accountId "Earlier Savings"
+        let accountId = TestAccount.named "Earlier Savings"
         let bus = newBus file
         use _ = new RunningBus(bus)
 

@@ -487,7 +487,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     let mutable accountId = names.AccountOf "Account Steps"
 
     /// The path of an account's page, or of a page below it. A blank name gives a path without a name.
-    let accountPath (name: string) = AccountPages.named (names.Stored name)
+    let accountPath (name: string) = AccountPages.addressFor (names.Typed name)
 
     let openPage (path: string) =
         web.Value.Open path
@@ -572,7 +572,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member private this.CreateAccountAt(path: string, name: string, currency: string) =
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
-        let fields = [ "__RequestVerificationToken", token; "name", names.Stored name; "currency", currency ]
+        let user, account = names.Typed name
+        let fields = [ "__RequestVerificationToken", token; "user", user; "name", account; "currency", currency ]
         let status, html = (web.Value.PostForm(path, fields)).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
@@ -673,7 +674,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let account = names.AccountOf name
         OverviewReading.waitFor web.Value.ReadDatabase account
         let work = web.Value.Connection.beginTransaction ()
-        work.Database.execute ("delete from ov_version where account_id = @id", [ "@id", AccountId.value account :> obj ]) |> ignore
+        work.Database.execute ("delete from ov_version where user_name = @user and account_name = @account", TestAccount.parameters account) |> ignore
         work.commit ()
 
     /// Reads without waiting: a refused creation commits nothing, so there is no version to wait for.
@@ -685,13 +686,18 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.ThenTheAccountIsStored(name: string) =
         Assert.Equal(Some 1, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
 
+    /// The version the module that owns the account has stored.
+    [<Then("the web account \"([^\"]+)\" has the version (\\d+)")>]
+    member _.ThenTheWebAccountHasTheVersion(name: string, version: int) =
+        Assert.Equal(Some version, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
+
     /// The cash as the current accounts store it, which the overview may not have followed.
     [<Then("the stored cash of \"([^\"]+)\" is ([\\d.]+)")>]
     member _.ThenTheStoredCashIs(name: string, amount: string) =
         let stored =
             web.Value.ReadDatabase.querySingle (
-                "select amount from ca_cash where account_id = @id",
-                [ "@id", AccountId.value (names.AccountOf name) :> obj ]
+                "select amount from ca_cash where user_name = @user and account_name = @account",
+                TestAccount.parameters (names.AccountOf name)
             )
             |> Option.map (fun row -> decimal (unbox<int64> row.["amount"]) / 100m)
 
@@ -839,8 +845,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let pattern =
             sprintf
                 "<a[^>]*href=\"%s\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>"
-                (Regex.Escape(accountPath name))
-                (Regex.Escape(names.Stored name))
+                (Regex.Escape(AccountPages.addressOf (names.AccountOf name)))
+                (Regex.Escape(AccountName.value (names.AccountOf name).Account))
 
         web.Value.CheckPage(fun page ->
             let matched = Regex.Match(page, pattern, RegexOptions.Singleline)
@@ -941,6 +947,23 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             |> Option.defaultWith (fun () -> failwithf "The page has no link %s: %s" text web.Value.LastPage)
 
         web.Value.Open address
+
+    /// Opens the address that the account's row on the accounts list links to.
+    [<When("I open \"([^\"]+)\" from the accounts list")>]
+    member _.WhenIOpenFromTheAccountsList(name: string) =
+        openPage "/"
+        let accountId = names.AccountOf name
+        let user = WebUtility.HtmlEncode(User.value accountId.User)
+        let account = WebUtility.HtmlEncode(AccountName.value accountId.Account)
+
+        let link =
+            Regex.Match(
+                web.Value.LastPage,
+                sprintf "<td[^>]*>%s</td>\\s*<td[^>]*>\\s*<a [^>]*href=\"([^\"]*)\"[^>]*>%s</a>" (Regex.Escape user) (Regex.Escape account)
+            )
+
+        Assert.True(link.Success, sprintf "The accounts list has no row for %s: %s" name web.Value.LastPage)
+        web.Value.Open link.Groups.[1].Value
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
@@ -1300,13 +1323,18 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     /// column the one headed ``column``.
     [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
     member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
-        let key = names.InText key
+        // Other scenarios on the shared database may have accounts with the same name.
+        let users = names.UsersOf key
+
+        let isRow (cells: string list) =
+            List.contains key cells
+            && (List.isEmpty users || users |> List.exists (fun user -> List.contains user cells))
 
         web.Value.CheckPage(fun page ->
             // The row is looked up table by table, so the headings are those of the table holding it.
             let table =
                 [ for matched in Regex.Matches(page, "<table[^>]*>.*?</table>", RegexOptions.Singleline) -> matched.Value ]
-                |> List.tryFind (fun table -> rowsOf table |> List.exists (List.contains key))
+                |> List.tryFind (fun table -> rowsOf table |> List.exists isRow)
                 |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key page)
 
             let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" table
@@ -1316,7 +1344,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
                 |> List.tryFindIndex ((=) column)
                 |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
 
-            let row = rowsOf table |> List.find (List.contains key)
+            let row = rowsOf table |> List.find isRow
             Assert.Equal(expected, row.[index]))
 
     /// The text of each cell in each row of the page's allocation table.

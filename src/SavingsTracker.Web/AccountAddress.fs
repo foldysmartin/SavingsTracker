@@ -5,12 +5,20 @@ open SavingsTracker.Shared
 
 /// The addresses an account's pages and forms use, and the title people read it by.
 module AccountAddress =
-    /// The account a route names, or why the route names none.
-    let parse (rawName: string) : Result<AccountId, string> = AccountId.parse rawName
+    /// The account that the given user and account name, from a route or a form, stand for. Error with
+    /// the reason when either is blank; the user is checked first.
+    let parse (rawUser: string) (rawAccount: string) : Result<AccountId, string> =
+        User.parse rawUser
+        |> Result.bind (fun user ->
+            AccountName.parse rawAccount
+            |> Result.map (fun account -> { User = user; Account = account }))
 
     /// The path of an account's page.
     let path (accountId: AccountId) : string =
-        "/accounts/" + Uri.EscapeDataString(AccountId.value accountId)
+        sprintf
+            "/accounts/%s/%s"
+            (Uri.EscapeDataString(User.value accountId.User))
+            (Uri.EscapeDataString(AccountName.value accountId.Account))
 
     /// The path of an account's transaction log, which its entry form also posts to.
     let transactionsPath (accountId: AccountId) : string = path accountId + "/transactions"
@@ -22,4 +30,5 @@ module AccountAddress =
     let cashPath (accountId: AccountId) : string = path accountId + "/cash"
 
     /// The account as people read it in headings, page titles and logs.
-    let title (accountId: AccountId) : string = AccountId.value accountId
+    let title (accountId: AccountId) : string =
+        sprintf "%s – %s" (User.value accountId.User) (AccountName.value accountId.Account)

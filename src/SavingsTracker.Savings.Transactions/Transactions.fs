@@ -233,7 +233,12 @@ module Transactions =
         use reader = new IO.StreamReader(stream)
         reader.ReadToEnd()
 
-    let private accountName (accountId: AccountId) = AccountId.value accountId
+    /// The parameters @user and @account, which together name one account.
+    let private accountParameters (accountId: AccountId) : (string * obj) list =
+        [
+            "@user", User.value accountId.User :> obj
+            "@account", AccountName.value accountId.Account :> obj
+        ]
 
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a
     /// value the database can store.
@@ -246,20 +251,22 @@ module Transactions =
     /// when it has none, because versions are stamped contiguously from one.
     let private readVersion (database: Query) (accountId: AccountId) =
         database.querySingle (
-            "select coalesce(max(version), 0) as version from tx_transaction where account_id = @id",
-            [ "@id", value (accountName accountId) ]
+            "select coalesce(max(version), 0) as version from tx_transaction where user_name = @user and account_name = @account",
+            accountParameters accountId
         )
         |> Option.map (Row.integer "version")
         |> Option.defaultValue 0
 
     /// Classifies a unique-index failure. When the row's natural key is already stored the
-    /// insert failed as a duplicate; otherwise it collided on (account_id, version), meaning
+    /// insert failed as a duplicate; otherwise it collided on the account's version, meaning
     /// another writer advanced the account past the version this apply started from.
     let private existsWithNaturalKey (database: Database) (accountId: AccountId) (row: StoredRow) =
         database.querySingle (
-            "select id from tx_transaction where account_id = @id and occurred_on = @date and kind = @kind and isin = @isin",
-            [
-                "@id", value (accountName accountId)
+            """select id from tx_transaction
+               where user_name = @user and account_name = @account
+                 and occurred_on = @date and kind = @kind and isin = @isin""",
+            accountParameters accountId
+            @ [
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -285,10 +292,10 @@ module Transactions =
     let private insert (database: Database) (accountId: AccountId) version (row: StoredRow) =
         database.execute (
             """insert into tx_transaction
-                   (account_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
-               values (@account, @date, @kind, @isin, @quantity, @price, @amount, @currency, @fee, @tax, @adr, @version)""",
-            [
-                "@account", value (accountName accountId)
+                   (user_name, account_name, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
+               values (@user, @account, @date, @kind, @isin, @quantity, @price, @amount, @currency, @fee, @tax, @adr, @version)""",
+            accountParameters accountId
+            @ [
                 "@date", value (Units.dateText row.Date)
                 "@kind", value row.Kind
                 "@isin", value row.Isin
@@ -314,8 +321,8 @@ module Transactions =
     /// None when the account was never created, so nothing may be written to it.
     let private accountCurrency (database: Query) (accountId: AccountId) : Currency option =
         database.querySingle (
-            "select currency from tx_transaction where account_id = @id and kind = @kind",
-            [ "@id", value (accountName accountId); "@kind", value CreationKind ]
+            "select currency from tx_transaction where user_name = @user and account_name = @account and kind = @kind",
+            accountParameters accountId @ [ "@kind", value CreationKind ]
         )
         |> Option.map (Row.text "currency" >> Units.currency)
 
@@ -330,10 +337,10 @@ module Transactions =
         else
             database.execute (
                 """insert into tx_transaction
-                       (account_id, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
-                   values (@account, @date, @kind, '', null, null, 0, @currency, null, null, null, @version)""",
-                [
-                    "@account", value (accountName accountId)
+                       (user_name, account_name, occurred_on, kind, isin, quantity, unit_price, amount, currency, fee, tax, adr_fee, version)
+                   values (@user, @account, @date, @kind, '', null, null, 0, @currency, null, null, null, @version)""",
+                accountParameters accountId
+                @ [
                     "@date", value (Units.dateText (DateOnly.FromDateTime DateTime.Today))
                     "@kind", value CreationKind
                     "@currency", value (Currency.code currency)
@@ -361,8 +368,8 @@ module Transactions =
         let positions =
             database.query (
                 """select isin, sum(case kind when 'Buy' then quantity when 'Sell' then -quantity else 0 end) as owned
-                   from tx_transaction where account_id = @id group by isin""",
-                [ "@id", value (accountName accountId) ]
+                   from tx_transaction where user_name = @user and account_name = @account group by isin""",
+                accountParameters accountId
             )
             |> List.map (fun row -> Row.text "isin" row, Row.integer "owned" row)
             |> Map.ofList
@@ -402,7 +409,7 @@ module Transactions =
                             // A duplicate changes nothing, so the position is unchanged too.
                             write position version written (transaction :: rejected) rest
                         else
-                            // The (account_id, version) pair is already held, so another writer
+                            // The account already has a row with this version, so another writer
                             // advanced the account between this apply's read and its insert.
                             Error(VersionConflict(observed, readVersion database accountId))
 
@@ -472,8 +479,10 @@ module Transactions =
         let rows =
             database.query (
                 """select kind, isin, occurred_on, quantity, unit_price, amount, currency, fee, tax, adr_fee
-                   from tx_transaction where account_id = @id and kind <> @creation order by id""",
-                [ "@id", value (accountName accountId); "@creation", value CreationKind ]
+                   from tx_transaction
+                   where user_name = @user and account_name = @account and kind <> @creation
+                   order by id""",
+                accountParameters accountId @ [ "@creation", value CreationKind ]
             )
             |> List.map (fun row ->
                 {

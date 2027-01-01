@@ -32,10 +32,6 @@ module ValueTypeProperties =
         Currency.parse (Currency.code currency) = Ok currency
 
     [<Property>]
-    let ``formatting then parsing an account id returns the same account id`` (accountId: AccountId) =
-        AccountId.parse (AccountId.value accountId) = Ok accountId
-
-    [<Property>]
     let ``formatting then parsing a normalized name returns the same name`` (name: NormalizedName) =
         NormalizedName.parse (NormalizedName.value name) = Ok name
 
@@ -63,9 +59,6 @@ module ValueTypeProperties =
 
     [<Property>]
     let ``parsing any text as a currency never throws`` (ParserInput text) = Currency.parse text |> ignore
-
-    [<Property>]
-    let ``parsing any text as an account id never throws`` (ParserInput text) = AccountId.parse text |> ignore
 
     [<Property>]
     let ``parsing any text as a normalized name never throws`` (ParserInput text) = NormalizedName.parse text |> ignore

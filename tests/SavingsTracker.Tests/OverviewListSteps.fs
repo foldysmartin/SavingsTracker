@@ -24,19 +24,19 @@ type OverviewListSteps() =
 
     let accountList () = Overview.list database.ReadDatabase
 
-    let accountName account =
+    let accountIdOf account =
         match account with
-        | Account.Current current -> AccountId.value current.AccountId
-        | Account.Savings savings -> AccountId.value savings.AccountId
+        | Account.Current current -> current.AccountId
+        | Account.Savings savings -> savings.AccountId
 
-    let listedNames () = accountList () |> List.map accountName
+    let listedIds () = accountList () |> List.map accountIdOf
 
     /// The scenario's account as the list holds it.
     let listed (name: string) =
         let accounts = accountList ()
 
         accounts
-        |> List.tryFind (fun account -> accountName account = names.Stored name)
+        |> List.tryFind (fun account -> accountIdOf account = names.AccountOf name)
         |> Option.defaultWith (fun () -> failwithf "The account list does not hold %s. It holds %A" name accounts)
 
     let accountCash account =
@@ -100,13 +100,14 @@ type OverviewListSteps() =
 
     [<Then("the account list holds \"([^\"]+)\"")>]
     member _.ThenTheAccountListHolds(name: string) =
-        Waiting.eventually (fun () -> Assert.Contains(names.Stored name, listedNames ()))
+        Waiting.eventually (fun () -> Assert.Contains(names.AccountOf name, listedIds ()))
 
     [<Then("the account list holds \"([^\"]+)\" before \"([^\"]+)\"")>]
     member _.ThenTheAccountListHoldsBefore(first: string, second: string) =
         Waiting.eventually (fun () ->
-            let ofScenario = listedNames () |> List.filter (fun name -> name = names.Stored first || name = names.Stored second)
-            Assert.Equal<string list>([ names.Stored first; names.Stored second ], ofScenario))
+            let expected = [ names.AccountOf first; names.AccountOf second ]
+            let ofScenario = listedIds () |> List.filter (fun accountId -> List.contains accountId expected)
+            Assert.Equal<AccountId list>(expected, ofScenario))
 
     [<Then("the account \"([^\"]+)\" is a Savings account")>]
     member _.ThenTheAccountIsSavings(name: string) =

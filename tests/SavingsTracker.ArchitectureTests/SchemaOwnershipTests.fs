@@ -102,8 +102,8 @@ module SchemaOwnershipTests =
     let ``the prefix scan ignores column and index names`` () =
         let prefixes =
             SqlLiterals.tablePrefixes (
-                "create unique index if not exists ux_tx_natural on tx_transaction (account_id);"
-                + " select adr_fee from tx_account where account_id = @id;"
+                "create unique index if not exists ux_tx_natural on tx_transaction (user_name, account_name);"
+                + " select adr_fee from tx_account where user_name = @user;"
             )
 
         Assert.Equal<string list>([ "tx_" ], prefixes)
