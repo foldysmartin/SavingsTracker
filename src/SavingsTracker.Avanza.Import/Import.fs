@@ -37,18 +37,6 @@ type private Row =
     }
 
 module private Csv =
-    let private requiredHeaders =
-        [
-            "Datum"
-            "Typ av transaktion"
-            "Antal"
-            "Kurs"
-            "Belopp"
-            "Transaktionsvaluta"
-            "Courtage"
-            "ISIN"
-        ]
-
     /// The lines of the text, each with its 1-based number.
     let private numberedLines (text: string) =
         use reader = new StringReader(text)
@@ -84,6 +72,18 @@ module private Csv =
                 split headerLine
                 |> Array.mapi (fun index name -> name.Trim(), index)
                 |> Map.ofArray
+
+            let requiredHeaders =
+                [
+                    "Datum"
+                    "Typ av transaktion"
+                    "Antal"
+                    "Kurs"
+                    "Belopp"
+                    "Transaktionsvaluta"
+                    "Courtage"
+                    "ISIN"
+                ]
 
             let missing =
                 requiredHeaders
@@ -496,7 +496,14 @@ module Import =
         | TransactionError.CurrencyMismatch mismatch -> [ CurrencyMismatch mismatch ]
         | TransactionError.Oversell(isin, owned, shortfall) -> [ Oversell(isin, owned, shortfall) ]
         | TransactionError.UnknownAccount accountId ->
-            [ Storage(sprintf "account %s has not been created" (AccountId.value accountId)) ]
+            [
+                Storage(
+                    sprintf
+                        "account %s of user %s has not been created"
+                        (NormalizedName.value accountId.Account)
+                        (NormalizedName.value accountId.User)
+                )
+            ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]
         | TransactionError.MessageNotStored _ -> [ Storage "The import could not be saved." ]
 

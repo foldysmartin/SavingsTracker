@@ -18,9 +18,11 @@ module OverviewReading =
     let private currentAccountVersion (database: Query) (accountId: AccountId) : int option =
         database.querySingle (
             """select coalesce(ca_version.version, 1) as version
-               from ca_cash left join ca_version on ca_version.account_id = ca_cash.account_id
-               where ca_cash.account_id = @id""",
-            [ "@id", AccountId.value accountId :> obj ]
+               from ca_cash
+               left join ca_version on ca_version.user_name = ca_cash.user_name
+                                   and ca_version.account_name = ca_cash.account_name
+               where ca_cash.user_name = @user and ca_cash.account_name = @account""",
+            TestAccount.parameters accountId
         )
         |> Option.map (fun row -> unbox<int64> row.["version"] |> int)
 
@@ -37,7 +39,7 @@ module OverviewReading =
         Waiting.eventually (fun () ->
             let account =
                 Overview.read database accountId
-                |> Option.defaultWith (fun () -> failwithf "The overview does not know %s." (AccountId.value accountId))
+                |> Option.defaultWith (fun () -> failwithf "The overview does not know %A." accountId)
 
             Assert.Equal(storedVersion database accountId, Some(versionOf account))
             account)

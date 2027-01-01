@@ -68,8 +68,9 @@ let private followSave (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: 
         | Behind version ->
             (loggerOf ctx)
                 .LogError(
-                    "The overview of {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
-                    AccountId.value accountId,
+                    "The overview of {User} – {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
+                    NormalizedName.value accountId.User,
+                    NormalizedName.value accountId.Account,
                     savedVersion,
                     version |> Option.map string |> Option.defaultValue "none"
                 )
@@ -96,11 +97,11 @@ let private storedVersion (database: AppDatabase) (accountId: AccountId) : int =
     Transactions.read (Connection.readDatabase database.Connection) accountId |> fst
 
 /// Imports the uploaded export for one account and renders its page with the outcome.
-let importHandler: string -> HttpHandler =
-    fun rawName ->
+let importHandler: string * string -> HttpHandler =
+    fun (rawUser, rawAccount) ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawUser rawAccount with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -121,7 +122,14 @@ let importHandler: string -> HttpHandler =
                             try
                                 SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
                             with error ->
-                                (loggerOf ctx).LogError(error, "Importing into {Account} failed.", AccountId.value target)
+                                (loggerOf ctx)
+                                    .LogError(
+                                        error,
+                                        "Importing into {User} – {Account} failed.",
+                                        NormalizedName.value target.User,
+                                        NormalizedName.value target.Account
+                                    )
+
                                 Error [ SavingsTracker.Avanza.Import.ImportError.Storage "The import could not be saved." ]
 
                         match parsed with
@@ -139,11 +147,11 @@ let importHandler: string -> HttpHandler =
                 | _ -> return! htmlView (renderPage ctx target (Some banner) [] None) next ctx
         }
 
-/// Shows one account's overview. A name that cannot be parsed is a missing page.
-let accountPageHandler: string -> HttpHandler =
-    fun rawName ->
+/// Shows one account's overview. A blank user or account name is a missing page.
+let accountPageHandler: string * string -> HttpHandler =
+    fun (rawUser, rawAccount) ->
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match AccountId.parse rawName with
+        match AccountAddress.parse rawUser rawAccount with
         | Error _ -> notFound next ctx
         | Ok opened ->
             let database = ctx.GetService<AppDatabase>()
@@ -167,7 +175,7 @@ type private AccountKind =
     | SavingsAccount
     | CurrentAccountKind
 
-/// Creates an account from the posted name and currency, then renders its page or the list.
+/// Creates an account from the posted user, name and currency, then renders its page or the list.
 let private createAccountHandler (kind: AccountKind) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
@@ -185,14 +193,14 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                 let accounts = Overview.list query
                 htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts (Allocations.read query) None (Some error)) next ctx
 
-            match AccountId.parse (text "name") with
+            match AccountAddress.parse (text "user") (text "name") with
             | Error reason -> return! listed InvalidInput reason
             | Ok accountId ->
                 match Currency.parse (text "currency") with
                 | Error reason -> return! listed InvalidInput reason
                 | Ok currency ->
                     let outcome =
-                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountId.value accountId)) database.Connection (fun work ->
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountAddress.title accountId)) database.Connection (fun work ->
                             match kind with
                             | SavingsAccount ->
                                 match Transactions.create database.Bus.send work.Database accountId currency with
@@ -211,7 +219,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         | Reached -> return! htmlView (renderPage ctx accountId None [] None) next ctx
                         // The account's own page cannot be rendered before the overview knows the account.
                         | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating)) next ctx
-                    | Refused Conflict -> return! listed Conflict "An account with that name already exists."
+                    | Refused Conflict -> return! listed Conflict "That user already has an account with that name."
                     | Refused failure -> return! listed failure "The account could not be created."
                     | Threw -> return! listed Failed "The account could not be created."
         }
@@ -358,17 +366,20 @@ let categoryHandler (rawIsin: string) : HttpHandler =
                     return! page 500 (Views.Banner.failure (sprintf "The category of %s could not be saved." (Isin.value isin)))
         }
 
-/// The route that addresses one account by the name in its single path segment.
-let private accountRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
+/// A route that addresses one account by its user and its name, in a path segment each.
+type private AccountRoute = PrintfFormat<string -> string -> HttpHandler, unit, string, HttpHandler, string * string>
+
+/// The route of one account's page.
+let private accountRoute: AccountRoute = "/accounts/%s/%s"
 
 /// The route that addresses one account's transaction log.
-let private transactionsRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/transactions"
+let private transactionsRoute: AccountRoute = "/accounts/%s/%s/transactions"
 
 /// Records a manual transaction for one account and re-renders its page with the outcome.
-let manualEntryHandler (rawName: string) : HttpHandler =
+let manualEntryHandler (rawUser: string, rawAccount: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawUser rawAccount with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -399,11 +410,10 @@ let manualEntryHandler (rawName: string) : HttpHandler =
                             return! htmlView (renderPage ctx target (Some(Views.Banner.failure message)) [] (Some posted)) next ctx
         }
 
-/// Shows an account's transaction log. The log route is matched before the account route,
-/// because an account name cannot contain a slash but the log path has one.
-let transactionsHandler (rawName: string) : HttpHandler =
+/// Shows an account's transaction log.
+let transactionsHandler (rawUser: string, rawAccount: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match AccountId.parse rawName with
+        match AccountAddress.parse rawUser rawAccount with
         | Error _ -> notFound next ctx
         | Ok target ->
             let database = ctx.GetService<AppDatabase>()
@@ -415,14 +425,14 @@ let transactionsHandler (rawName: string) : HttpHandler =
                 notFound next ctx
 
 /// The route that sets one current account's cash.
-let private cashRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/cash"
+let private cashRoute: AccountRoute = "/accounts/%s/%s/cash"
 
 /// Sets one current account's cash in one unit of work and re-renders its page. The form posts the
 /// account version its page showed, so a page that is out of date changes nothing.
-let cashHandler (rawName: string) : HttpHandler =
+let cashHandler (rawUser: string, rawAccount: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
-            match AccountId.parse rawName with
+            match AccountAddress.parse rawUser rawAccount with
             | Error _ -> return! notFound next ctx
             | Ok target ->
                 let database = ctx.GetService<AppDatabase>()
@@ -452,7 +462,7 @@ let cashHandler (rawName: string) : HttpHandler =
                 | _, (false, _) -> return! failed InvalidInput "Enter an amount." [ "amount", "Enter an amount." ]
                 | (true, expectedVersion), (true, amount) ->
                     let outcome =
-                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountId.value target)) database.Connection (fun work ->
+                        UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Setting the cash of %s" (AccountAddress.title target)) database.Connection (fun work ->
                             Current.updateCashAccount database.Bus.send work.Database target expectedVersion amount)
 
                     match outcome with
@@ -466,7 +476,7 @@ let cashHandler (rawName: string) : HttpHandler =
         }
 
 /// The route that imports an export into one account.
-let private importRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/import"
+let private importRoute: AccountRoute = "/accounts/%s/%s/import"
 
 /// The application's Giraffe pipeline. Every route except the login page sits behind the sign-in
 /// requirement, so a new route is protected by default. Public so the test project can host it in process.
@@ -485,16 +495,16 @@ let webApp: HttpHandler =
             POST >=> route "/current" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
             POST >=> route "/savings" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
             POST >=> route "/prices/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> pricesRefreshHandler
-            POST >=> routef cashRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler rawName)
+            POST >=> routef cashRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> cashHandler account)
 
             GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
             POST >=> routef categoryRoute (fun (rawIsin: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
             GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
             POST >=> route "/rates/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
             GET >=> routef transactionsRoute transactionsHandler
-            GET >=> routef accountRoute (fun (rawName: string) -> Csrf.generateCsrfToken >=> accountPageHandler rawName)
-            POST >=> routef transactionsRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler rawName)
-            POST >=> routef importRoute (fun (rawName: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler rawName)
+            GET >=> routef accountRoute (fun account -> Csrf.generateCsrfToken >=> accountPageHandler account)
+            POST >=> routef transactionsRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler account)
+            POST >=> routef importRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler account)
         ]
     ]
 
@@ -509,7 +519,7 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
     let path = ctx.Request.Path.Value |> Option.ofObj |> Option.defaultValue ""
     let isPost = Microsoft.AspNetCore.Http.HttpMethods.IsPost ctx.Request.Method
 
-    if isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/import$") then
+    if isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/[^/]+/import$") then
         let key = "import:" + path + ":" + client
 
         System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
@@ -521,7 +531,7 @@ let private limiterFor (ctx: Microsoft.AspNetCore.Http.HttpContext) =
                     QueueLimit = 0
                 )
         )
-    elif isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/transactions$") then
+    elif isPost && System.Text.RegularExpressions.Regex.IsMatch(path, "^/accounts/[^/]+/[^/]+/transactions$") then
         let key = "manual:" + path + ":" + client
 
         System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(

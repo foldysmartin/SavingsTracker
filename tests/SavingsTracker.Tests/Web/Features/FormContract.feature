@@ -15,6 +15,28 @@ Feature: Form contract
     When I post two imports to "Contract Import Account"
     Then the last import response is 429
 
+  Scenario: The limit on manual adds is counted per account
+    Given a web account named "Anna / Contract Limited"
+    And a web account named "Erik / Contract Limited"
+    When I post six manual transactions to "Anna / Contract Limited"
+    Then the last manual response is 429
+    When I add a transaction to "Erik / Contract Limited"
+      | kind    | date       | amount |
+      | Deposit | 2025-09-01 | 100.00 |
+    Then the response status is 200
+
+  Scenario: The limit on imports is counted per account
+    Given a web account named "Anna / Contract Limited"
+    And a web account named "Erik / Contract Limited"
+    When I post two imports to "Anna / Contract Limited"
+    Then the last import response is 429
+    When I import an empty file into "Erik / Contract Limited"
+    Then the response status is 200
+
+  Scenario: The new account form posts a user, a name and a currency
+    When I open the home page
+    Then the new account form posts the fields "user, name, currency"
+
   # Own database: a table of it is lost.
   Scenario: A form whose handler throws is a failure, not a refused token
     Given a database of its own

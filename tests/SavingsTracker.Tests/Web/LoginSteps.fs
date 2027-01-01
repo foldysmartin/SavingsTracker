@@ -40,8 +40,8 @@ type LoginSteps(scenario: ScenarioDatabase) =
     /// The app, started by the first step that needs it, so an earlier step can choose the database.
     let mutable host = lazy (scenario.StoppingAtEnd(new WebFixture(SignedOut, scenario.Tracker)))
 
-    let savingsAccount = "/accounts/Nest%20Egg"
-    let currentAccount = "/accounts/Wallet"
+    let savingsAccount = AccountPages.addressFor ("Anna", "Nest Egg")
+    let currentAccount = AccountPages.addressFor ("Anna", "Wallet")
     let heldSecurity = "US0378331005"
 
     let mutable answer: Answer option = None
@@ -163,8 +163,8 @@ type LoginSteps(scenario: ScenarioDatabase) =
     /// lets a day pass and the price change, so that every form of the app has something to change.
     let storeAccounts () =
         host.Value.SignIn()
-        store "/savings" [ "name", "Nest Egg"; "currency", "SEK" ]
-        store "/current" [ "name", "Wallet"; "currency", "SEK" ]
+        store "/savings" [ "user", "Anna"; "name", "Nest Egg"; "currency", "SEK" ]
+        store "/current" [ "user", "Anna"; "name", "Wallet"; "currency", "SEK" ]
 
         transactionFields [
             "kind", "Buy"
@@ -178,8 +178,7 @@ type LoginSteps(scenario: ScenarioDatabase) =
         |> store (savingsAccount + "/transactions")
 
         for name in [ "Nest Egg"; "Wallet" ] do
-            AccountId.parse name
-            |> Result.defaultWith (fun reason -> failwith reason)
+            TestAccount.ownedBy "Anna" name
             |> OverviewReading.waitFor host.Value.ReadDatabase
 
         host.Value.Securities.Quotes(heldSecurity, "240.00")
@@ -191,8 +190,8 @@ type LoginSteps(scenario: ScenarioDatabase) =
             host.Value.PostForResponse(path, tokenField tokenPage :: fields).Result
 
         match form with
-        | "current account" -> submit "/current" [ "name", "Second Wallet"; "currency", "SEK" ]
-        | "savings account" -> submit "/savings" [ "name", "Second Egg"; "currency", "SEK" ]
+        | "current account" -> submit "/current" [ "user", "Anna"; "name", "Second Wallet"; "currency", "SEK" ]
+        | "savings account" -> submit "/savings" [ "user", "Anna"; "name", "Second Egg"; "currency", "SEK" ]
         // The account's cash was never set, so it is still at version 1.
         | "cash" -> submit (currentAccount + "/cash") [ "version", "1"; "amount", "125.00" ]
         | "transaction" ->

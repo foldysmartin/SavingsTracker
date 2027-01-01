@@ -9,7 +9,7 @@ database SQLite
 participant SqliteBus
 
 == Create a savings account ==
-handler -> tx : Create the account with its name and currency (POST /savings)
+handler -> tx : Create the account with its user, name and currency (POST /savings)
 tx -> SQLite : Save the account's creation row (tx_*)
 note right: The creation row occupies version 1 and is hidden when transactions are read.
 tx -> SqliteBus : Announce the new account (SavingsAccountCreated)
@@ -18,12 +18,12 @@ note over handler
   When saved, the page first waits until Accounts.Overview has version 1 of the account, for at most
   2 seconds. After that it shows the account list, saying that the totals are still updating (200),
   and an error is logged with both versions.
-  On a failure the account list is shown with a banner and a status: invalid name or currency (400) ·
-  AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
+  On a failure the account list is shown with a banner and a status: invalid user, name or currency (400) ·
+  the user already has an account with that name, AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
 end note
 
 == Write a manual transaction ==
-handler -> form : Bind the posted form (POST /accounts/{name}/transactions)
+handler -> form : Bind the posted form (POST /accounts/{user}/{account}/transactions)
 form --> handler : Return the transaction (toTransaction)
 handler -> Securities : Resolve the ISIN of a buy, sell or dividend
 note right: How a security is resolved: see get-security.
@@ -47,7 +47,7 @@ note over tx
 end note
 
 == Read the transaction log ==
-handler -> tx : Read the account's transactions (GET /accounts/{name}/transactions)
+handler -> tx : Read the account's transactions (GET /accounts/{user}/{account}/transactions)
 tx -> SQLite : Read the transactions (tx_*)
 tx --> handler : Return the version and the transactions
 note right

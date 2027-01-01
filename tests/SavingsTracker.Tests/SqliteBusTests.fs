@@ -88,7 +88,7 @@ module SqliteBusTests =
     let ``a message is stored as JSON under the short name of its type`` () =
         use file = newDatabase ()
         let bus = SqliteBus.create file.Connection
-        let update: CashUpdate = { AccountId = Valid.accountId "Savings A"; Cash = Valid.money SEK 10.00m; Version = 4 }
+        let update: CashUpdate = { AccountId = TestAccount.ownedBy "Anna" "Savings A"; Cash = Valid.money SEK 10.00m; Version = 4 }
         let work = file.Connection.beginTransaction ()
 
         Assert.Equal(Ok(), bus.send work.Database update)
@@ -102,7 +102,7 @@ module SqliteBusTests =
                 [
                     "type", "CashUpdate" :> obj
                     "payload",
-                    """{"AccountId":"Savings A","Cash":{"Case":"Money","Fields":[10.00,{"Case":"SEK"}]},"Version":4}""" :> obj
+                    """{"AccountId":{"User":"Anna","Account":"Savings A"},"Cash":{"Case":"Money","Fields":[10.00,{"Case":"SEK"}]},"Version":4}""" :> obj
                     "error", DBNull.Value :> obj
                 ]
 

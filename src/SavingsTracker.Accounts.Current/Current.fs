@@ -35,11 +35,18 @@ module Current =
     /// Money is stored as integer minor units, so no precision is lost at the boundary.
     let private minorUnits (amount: decimal) = int64 (amount * 100m)
 
+    /// The parameters @user and @account, which together name one account.
+    let private accountParameters (accountId: AccountId) : (string * obj) list =
+        [
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
+        ]
+
     /// The currency the account was created with; None when it was never created.
     let private storedCurrency (database: Query) (accountId: AccountId) : Currency option =
         database.querySingle (
-            "select currency from ca_cash where account_id = @id",
-            [ "@id", AccountId.value accountId :> obj ]
+            "select currency from ca_cash where user_name = @user and account_name = @account",
+            accountParameters accountId
         )
         |> Option.map (fun row ->
             match Currency.parse (string row.["currency"]) with
@@ -51,8 +58,8 @@ module Current =
 
     let private storedVersion (database: Query) (accountId: AccountId) : int =
         database.querySingle (
-            "select version from ca_version where account_id = @id",
-            [ "@id", AccountId.value accountId :> obj ]
+            "select version from ca_version where user_name = @user and account_name = @account",
+            accountParameters accountId
         )
         |> Option.map (fun row -> Convert.ToInt32 row.["version"])
         |> Option.defaultValue initialVersion
@@ -61,12 +68,13 @@ module Current =
     /// statement compares and writes, so two updates cannot both advance from the same version.
     let private tryAdvance (database: Database) (accountId: AccountId) (expectedVersion: int) : bool =
         database.execute (
-            """insert into ca_version (account_id, version)
-               select @id, @expected + 1
-               where @expected = coalesce((select version from ca_version where account_id = @id), @initial)
-               on conflict (account_id) do update set version = excluded.version""",
-            [
-                "@id", AccountId.value accountId :> obj
+            """insert into ca_version (user_name, account_name, version)
+               select @user, @account, @expected + 1
+               where @expected = coalesce(
+                   (select version from ca_version where user_name = @user and account_name = @account), @initial)
+               on conflict (user_name, account_name) do update set version = excluded.version""",
+            accountParameters accountId
+            @ [
                 "@expected", expectedVersion :> obj
                 "@initial", initialVersion :> obj
             ]
@@ -82,11 +90,8 @@ module Current =
         | Some _ -> Error(CreateError.AlreadyExists accountId)
         | None ->
             database.execute (
-                "insert into ca_cash (account_id, amount, currency) values (@id, 0, @currency)",
-                [
-                    "@id", AccountId.value accountId :> obj
-                    "@currency", Currency.code currency :> obj
-                ]
+                "insert into ca_cash (user_name, account_name, amount, currency) values (@user, @account, 0, @currency)",
+                accountParameters accountId @ [ "@currency", Currency.code currency :> obj ]
             )
             |> ignore
 
@@ -114,11 +119,8 @@ module Current =
                 | Error reason -> invalidOp reason
 
             database.execute (
-                "update ca_cash set amount = @amount where account_id = @id",
-                [
-                    "@amount", minorUnits (Money.value cash) :> obj
-                    "@id", AccountId.value accountId :> obj
-                ]
+                "update ca_cash set amount = @amount where user_name = @user and account_name = @account",
+                accountParameters accountId @ [ "@amount", minorUnits (Money.value cash) :> obj ]
             )
             |> ignore
 

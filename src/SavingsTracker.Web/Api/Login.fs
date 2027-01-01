@@ -142,7 +142,7 @@ module Login =
     /// The page that shows the form a request was posted from.
     let private pageOfForm (postedTo: PathString) : string =
         match postedTo.ToUriComponent().Split '/' |> List.ofArray with
-        | [ ""; "accounts"; name; ("import" | "transactions" | "cash") ] -> "/accounts/" + name
+        | [ ""; "accounts"; user; account; ("import" | "transactions" | "cash") ] -> sprintf "/accounts/%s/%s" user account
         | [ ""; "securities"; _; "category" ] -> "/securities"
         | [ ""; "rates"; "refresh" ] -> "/rates"
         | _ -> accountsList

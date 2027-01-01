@@ -6,14 +6,14 @@ Feature: Login
     Then the visitor is asked to sign in to reach "<path>"
 
     Examples:
-      | path                              |
-      | /                                 |
-      | /securities                       |
-      | /rates                            |
-      | /accounts/Nest%20Egg              |
-      | /accounts/Nest%20Egg/transactions |
-      | /rates?view=a%26b&page=2          |
-      | /no-such-page                     |
+      | path                                   |
+      | /                                      |
+      | /securities                            |
+      | /rates                                 |
+      | /accounts/Anna/Nest%20Egg              |
+      | /accounts/Anna/Nest%20Egg/transactions |
+      | /rates?view=a%26b&page=2               |
+      | /no-such-page                          |
 
   Scenario Outline: A form posted while signed out changes nothing
     # Own database: it checks everything that is stored, and it moves the clock.
@@ -25,15 +25,15 @@ Feature: Login
     And no outside service was called
 
     Examples:
-      | form              | page                 |
-      | current account   | /                    |
-      | savings account   | /                    |
-      | cash              | /accounts/Wallet     |
-      | transaction       | /accounts/Nest%20Egg |
-      | import            | /accounts/Nest%20Egg |
-      | security category | /securities          |
-      | price refresh     | /                    |
-      | rates refresh     | /rates               |
+      | form              | page                      |
+      | current account   | /                         |
+      | savings account   | /                         |
+      | cash              | /accounts/Anna/Wallet     |
+      | transaction       | /accounts/Anna/Nest%20Egg |
+      | import            | /accounts/Anna/Nest%20Egg |
+      | security category | /securities               |
+      | price refresh     | /                         |
+      | rates refresh     | /rates                    |
 
   Scenario Outline: The same form posted while signed in is stored
     # Own database: it checks everything that is stored, and it moves the clock.
@@ -80,13 +80,13 @@ Feature: Login
     Then the visitor is redirected to "<address>"
 
     Examples:
-      | address                  |
-      | /rates                   |
-      | /rates?view=a%26b&page=2 |
-      | /accounts/Nest%20Egg     |
-      | /accounts/Sp%C3%B6ket    |
-      | /accounts/50%25          |
-      | /login-help              |
+      | address                    |
+      | /rates                     |
+      | /rates?view=a%26b&page=2   |
+      | /accounts/Anna/Nest%20Egg  |
+      | /accounts/Anna/Sp%C3%B6ket |
+      | /accounts/Anna/50%25       |
+      | /login-help                |
 
   Scenario: A refused sign-in keeps the page to return to
     When the visitor opens "/rates?page=2"
@@ -106,21 +106,21 @@ Feature: Login
     Then the visitor is redirected to "/"
 
     Examples:
-      | encoded address           |
-      |                           |
-      | rates                     |
-      | https://example.com/rates |
-      | //example.com             |
-      | /%5Cexample.com           |
-      | /rates%5C                 |
-      | /%09/example.com          |
-      | /rates%0D%0AX-Header:1    |
-      | /accounts/Sp%C3%B6ket     |
-      | /login                    |
-      | /login?returnUrl=/rates   |
-      | /login%23top              |
-      | /logout                   |
-      | /logout?now=1             |
+      | encoded address            |
+      |                            |
+      | rates                      |
+      | https://example.com/rates  |
+      | //example.com              |
+      | /%5Cexample.com            |
+      | /rates%5C                  |
+      | /%09/example.com           |
+      | /rates%0D%0AX-Header:1     |
+      | /accounts/Anna/Sp%C3%B6ket |
+      | /login                     |
+      | /login?returnUrl=/rates    |
+      | /login%23top               |
+      | /logout                    |
+      | /logout?now=1              |
 
   Scenario: The login page sends a signed-in visitor on
     Given the visitor is signed in

@@ -32,8 +32,8 @@ module ValueTypeProperties =
         Currency.parse (Currency.code currency) = Ok currency
 
     [<Property>]
-    let ``formatting then parsing an account id returns the same account id`` (accountId: AccountId) =
-        AccountId.parse (AccountId.value accountId) = Ok accountId
+    let ``formatting then parsing a normalized name returns the same name`` (name: NormalizedName) =
+        NormalizedName.parse (NormalizedName.value name) = Ok name
 
     // An exception fails a property, so these only have to call the parser.
 
@@ -54,7 +54,7 @@ module ValueTypeProperties =
     let ``parsing any text as a currency never throws`` (ParserInput text) = Currency.parse text |> ignore
 
     [<Property>]
-    let ``parsing any text as an account id never throws`` (ParserInput text) = AccountId.parse text |> ignore
+    let ``parsing any text as a normalized name never throws`` (ParserInput text) = NormalizedName.parse text |> ignore
 
     // Examples the properties above found.
 
@@ -63,6 +63,11 @@ module ValueTypeProperties =
     [<InlineData("4021755542067963727492039869")>]
     let ``text that once threw is refused as money`` (text: string) =
         Assert.True(Money.parse SEK text |> Result.isError)
+
+    [<Fact>]
+    let ``a decimal comma is read as a decimal point`` () =
+        Assert.Equal(Ok 1234.5m, Money.parse SEK "1234,5" |> Result.map Money.value)
+        Assert.Equal(Ok 1234.5m, Price.parse "1234,5" |> Result.map Price.value)
 
     // Amounts are stored as 64-bit minor units, so these are the largest that fit and the first that do not.
 
@@ -94,6 +99,12 @@ module ValueTypeProperties =
             Error "number is too large: 792281625142643375935.43950336",
             Price.parse "792281625142643375935.43950336" |> Result.map Price.value
         )
+
+    [<Theory>]
+    [<InlineData("-1", "quantity must not be negative but was -1")>]
+    [<InlineData("1.5", "quantity is not a whole number: 1.5")>]
+    let ``a quantity that is negative or not whole is refused with the reason`` (text: string, reason: string) =
+        Assert.Equal(Error reason, Quantity.parse text)
 
     [<Theory>]
     [<InlineData("", "ISIN is blank")>]

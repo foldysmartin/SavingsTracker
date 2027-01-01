@@ -66,10 +66,23 @@ type AccountConcurrencyTests(app: SharedApplication) =
         Task.WhenAll(writers).WaitAsync(Waiting.limit).GetAwaiter().GetResult() |> ignore
         writers.[0].Result, writers.[1].Result
 
-    let newAccountId () = Valid.accountId (Guid.NewGuid().ToString "N")
+    let newAccountId () = TestAccount.named (Guid.NewGuid().ToString "N")
+
+    /// The fields of the form that creates the account.
+    let creationOf (accountId: AccountId) (currency: Currency) =
+        [
+            "user", NormalizedName.value accountId.User
+            "name", NormalizedName.value accountId.Account
+            "currency", Currency.code currency
+        ]
 
     let pathOf (accountId: AccountId) (action: string) =
-        sprintf "/accounts/%s/%s" (AccountId.value accountId) action
+        AccountPages.addressOf accountId + "/" + action
+
+    /// An account of its own for each of two users, with the same name.
+    let newNamesakes () : AccountId * AccountId =
+        let name = Guid.NewGuid().ToString "N"
+        TestAccount.ownedBy "Anna" name, TestAccount.ownedBy "Erik" name
 
     let newSavingsAccount () : AccountId =
         let accountId = newAccountId ()
@@ -79,7 +92,7 @@ type AccountConcurrencyTests(app: SharedApplication) =
 
     let newCurrentAccount () : AccountId =
         let accountId = newAccountId ()
-        let status, _ = app.Post("/current", [ "name", AccountId.value accountId; "currency", "SEK" ])
+        let status, _ = app.Post("/current", creationOf accountId SEK)
         Assert.Equal(200, status)
         OverviewReading.waitFor shared.ReadDatabase accountId
         accountId
@@ -154,8 +167,8 @@ type AccountConcurrencyTests(app: SharedApplication) =
     /// The one value of the column that the account's rows in the table have.
     let storedColumn (table: string) (column: string) (accountId: AccountId) : string =
         shared.ReadDatabase.query (
-            sprintf "select %s as value from %s where account_id = @id" column table,
-            [ "@id", AccountId.value accountId :> obj ]
+            sprintf "select %s as value from %s where user_name = @user and account_name = @account" column table,
+            TestAccount.parameters accountId
         )
         |> List.exactlyOne
         |> fun row -> string row.["value"]
@@ -229,11 +242,11 @@ type AccountConcurrencyTests(app: SharedApplication) =
             let accountId = newAccountId ()
 
             let create currency () =
-                app.Post(path, [ "name", AccountId.value accountId; "currency", Currency.code currency ])
+                app.Post(path, creationOf accountId currency)
 
             let created =
                 together (create (fst currencies)) (create (snd currencies))
-                |> assertOneSaved "An account with that name already exists." currencies
+                |> assertOneSaved "That user already has an account with that name." currencies
 
             Assert.Equal(Currency.code created, storedColumn table "currency" accountId)
 
@@ -267,5 +280,23 @@ type AccountConcurrencyTests(app: SharedApplication) =
             | Account.Current current ->
                 Assert.Equal(2, current.Version)
                 Assert.Equal(Valid.money SEK saved, current.Cash)
+
+    [<Fact>]
+    member _.``two users' accounts of the same name are created and written to independently``() =
+        for _ in 1..rounds do
+            let anna, erik = newNamesakes ()
+            let create accountId () = app.Post("/savings", creationOf accountId SEK)
+            let amounts = 100m, 250m
+
+            for writers in
+                [
+                    create anna, create erik
+                    (fun () -> enter anna (deposit 1 (fst amounts))), (fun () -> enter erik (deposit 1 (snd amounts)))
+                ] do
+                let (firstStatus, _), (secondStatus, _) = writers ||> together
+                Assert.Equal((200, 200), (firstStatus, secondStatus))
+
+            assertHolds anna [ deposit 1 (fst amounts) ]
+            assertHolds erik [ deposit 1 (snd amounts) ]
 
     interface IClassFixture<SharedApplication>

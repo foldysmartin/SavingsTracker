@@ -11,7 +11,7 @@ Feature: Import is scoped to one account
       """
     Then the page reports "Imported 1 transactions."
     When I open the accounts list
-    Then the page reports "Scoped New Account"
+    Then the row "Scoped New Account" shows "1,000.00 SEK" under "Cash"
 
   Scenario: The same CSV into two accounts stays independent
     Given a web account named "Scoped First Account"

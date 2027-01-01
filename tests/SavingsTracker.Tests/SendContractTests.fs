@@ -59,7 +59,7 @@ module SendContractTests =
             ]
         )
 
-    let private accountId = Valid.accountId "Send contract"
+    let private accountId = TestAccount.named "Send contract"
 
     let private apple =
         Isin.parse "US0378331005" |> Result.defaultWith (fun reason -> failwith reason)

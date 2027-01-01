@@ -6,12 +6,12 @@ holdings — on its home page.
 
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
   styled with Tailwind CSS v4. Serves the account list on `/`, and each account's overview and
-  import form on `/accounts/{name}` with uploads on `POST /accounts/{name}/import`.
+  import form on `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
 - `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
   authenticator app and accepts each one once.
-- `src/SavingsTracker.Shared` — domain primitives: ISIN, quantity, money, price, currency.
+- `src/SavingsTracker.Shared` — domain primitives: normalized name, account id, ISIN, quantity, money, price, currency.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.

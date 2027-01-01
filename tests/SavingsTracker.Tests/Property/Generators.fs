@@ -24,7 +24,7 @@ module Valid =
     let private require (parsed: Result<'a, string>) : 'a =
         parsed |> Result.defaultWith (fun reason -> failwith reason)
 
-    let accountId = AccountId.parse >> require
+    let normalizedName = NormalizedName.parse >> require
     let isin = Isin.parse >> require
     let quantity (count: int) = Quantity.parse (string count) |> require
     let money (currency: Currency) (amount: decimal) = Money.parse currency (Text.ofDecimal amount) |> require
@@ -42,14 +42,24 @@ type Generators =
     static member private TextOf(characters: string, length: int) : Gen<string> =
         Gen.elements characters |> Gen.arrayOfLength length |> Gen.map String
 
-    static member AccountId() : Arbitrary<AccountId> =
+    /// One to four words, in any mix of upper and lower case.
+    static member private Names: Gen<string> =
         let word =
             Gen.choose (1, 12)
             |> Gen.bind (fun length -> Generators.TextOf("abcxyzABCXYZåäöÅÄÖßéñ0189-&", length))
 
         Gen.choose (1, 4)
         |> Gen.bind (fun words -> Gen.listOfLength words word)
-        |> Gen.map (String.concat " " >> Valid.accountId)
+        |> Gen.map (String.concat " ")
+
+    static member NormalizedName() : Arbitrary<NormalizedName> =
+        Generators.Names |> Gen.map Valid.normalizedName |> Arb.fromGen
+
+    static member AccountId() : Arbitrary<AccountId> =
+        Gen.map2
+            (fun user account -> { User = Valid.normalizedName user; Account = Valid.normalizedName account })
+            Generators.Names
+            Generators.Names
         |> Arb.fromGen
 
     static member Isin() : Arbitrary<Isin> =

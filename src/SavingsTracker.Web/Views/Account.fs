@@ -4,13 +4,12 @@ open Giraffe.ViewEngine
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
 open SavingsTracker.Shared
+open SavingsTracker.Web
 
 /// One account's page: its position, and the way to its transaction log.
 module Account =
     /// The tab bar shared by the overview and the log. The current tab is not a link.
     let tabBar (accountId: AccountId) (current: string) : XmlNode =
-        let slug = System.Uri.EscapeDataString(AccountId.value accountId)
-
         let tab name href =
             if name = current then
                 span [ _class "border-b-2 border-gray-900 px-3 py-2 font-semibold text-gray-900" ] [ str name ]
@@ -18,13 +17,13 @@ module Account =
                 a [ _href href; _class "px-3 py-2 text-gray-600 hover:text-gray-900" ] [ str name ]
 
         nav [ _class "mb-6 flex gap-2 border-b border-gray-200 text-sm" ] [
-            tab "Overview" (sprintf "/accounts/%s" slug)
-            tab "Transactions" (sprintf "/accounts/%s/transactions" slug)
+            tab "Overview" (AccountAddress.path accountId)
+            tab "Transactions" (AccountAddress.transactionsPath accountId)
         ]
 
     /// The page heading naming the account.
     let header (accountId: AccountId) : XmlNode =
-        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountId.value accountId) ]
+        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountAddress.title accountId) ]
 
     /// Whether the security is priced in another currency than the account holds.
     let private hasLocalValue (security: Security) =
@@ -99,7 +98,7 @@ module Account =
     /// The form that imports an account's export.
     let importForm (token: string) (accountId: AccountId) : XmlNode =
         form [ _method "post"; _enctype "multipart/form-data"
-               _action (sprintf "/accounts/%s/import" (System.Uri.EscapeDataString(AccountId.value accountId)))
+               _action (AccountAddress.importPath accountId)
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
@@ -118,7 +117,7 @@ module Account =
     /// out-of-date page is refused.
     let cashForm (token: string) (account: CurrentAccount) : XmlNode =
         form [ _method "post"
-               _action (sprintf "/accounts/%s/cash" (System.Uri.EscapeDataString(AccountId.value account.AccountId)))
+               _action (AccountAddress.cashPath account.AccountId)
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             csrfField token
             input [ _type "hidden"; _name "version"; _value (string account.Version) ]
@@ -139,7 +138,7 @@ module Account =
     let accountPage (token: string) (account: Account) (banner: XmlNode option) (entryForm: XmlNode) : XmlNode =
         match account with
         | Account.Savings savings ->
-            Layout.layout (AccountId.value savings.AccountId) (
+            Layout.layout (AccountAddress.title savings.AccountId) (
                 [ header savings.AccountId; tabBar savings.AccountId "Overview" ]
                 @ (banner |> Option.toList)
                 @ [ importForm token savings.AccountId; cashLine savings.Cash ]
@@ -147,7 +146,7 @@ module Account =
                 @ [ entryForm ]
             )
         | Account.Current current ->
-            Layout.layout (AccountId.value current.AccountId) (
+            Layout.layout (AccountAddress.title current.AccountId) (
                 [ header current.AccountId; tabBar current.AccountId "Overview" ]
                 @ (banner |> Option.toList)
                 @ [ cashLine current.Cash; cashForm token current ]

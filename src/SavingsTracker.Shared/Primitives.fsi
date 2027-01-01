@@ -22,14 +22,26 @@ module CurrencyTable =
     /// Builds a table by calling the function exactly once per currency.
     val init: create: (Currency -> 'a) -> CurrencyTable<'a>
 
-/// Identifies the account whose data is stored.
-type AccountId = private Account of string
+/// A name in the one form it is stored and compared in: words separated by single spaces, each an
+/// upper-case letter followed by lower case.
+type NormalizedName = private NormalizedName of string
 
-module AccountId =
-    /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.
-    val parse: text: string -> Result<AccountId, string>
+module NormalizedName =
+    /// Parses a name: trims, collapses whitespace to one space, and title-cases each word. Error "name
+    /// is blank" when nothing is left.
+    val parse: text: string -> Result<NormalizedName, string>
     /// Returns the normalized text.
-    val value: accountId: AccountId -> string
+    val value: name: NormalizedName -> string
+
+/// Identifies the account whose data is stored. Both fields have the same type, so name them when building
+/// one: the compiler does not notice when they are swapped.
+type AccountId =
+    {
+        /// The person who owns the account. A label, not a login.
+        User: NormalizedName
+        /// The name of the account, which is unique only among the accounts of its user.
+        Account: NormalizedName
+    }
 
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string

@@ -79,7 +79,12 @@ module Overview =
         | Ok money -> money
         | Error reason -> invalidOp reason
 
-    let private accountName (accountId: AccountId) = AccountId.value accountId
+    /// The parameters @user and @account, which together name one account.
+    let private accountParameters (accountId: AccountId) : (string * obj) list =
+        [
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
+        ]
 
     /// Boxes a SQL parameter, using DBNull for a null value so the result is never a null obj.
     let private boxed (input: 'a) : obj =
@@ -115,6 +120,13 @@ module Overview =
             | Some(:? DBNull)
             | None -> None
             | Some _ -> Some(text name row)
+
+    /// The account a stored row belongs to.
+    let private accountOf (row: Row) : AccountId =
+        {
+            User = NormalizedName.parse (Row.text "user_name" row) |> Result.defaultWith invalidOp
+            Account = NormalizedName.parse (Row.text "account_name" row) |> Result.defaultWith invalidOp
+        }
 
     /// The cash a transaction adds. Amounts are magnitudes, so the direction comes from the case.
     let private cashEffect (transaction: Transaction) =
@@ -172,15 +184,15 @@ module Overview =
     let private revalue
         (convert: Currency -> Money -> Money)
         (database: Database)
-        (name: string)
+        (accountId: AccountId)
         (isin: Isin)
         : unit =
-        let key = [ "@id", boxed name; "@isin", boxed (Isin.value isin) ]
+        let key = accountParameters accountId @ [ "@isin", boxed (Isin.value isin) ]
 
         let position =
             database.querySingle (
                 """select owned, price, price_currency, currency from ov_security
-                   where account_id = @id and isin = @isin""",
+                   where user_name = @user and account_name = @account and isin = @isin""",
                 key
             )
             |> Option.get
@@ -203,7 +215,7 @@ module Overview =
 
         database.execute (
             """update ov_security set value_security = @valueSecurity, value_account = @valueAccount
-               where account_id = @id and isin = @isin""",
+               where user_name = @user and account_name = @account and isin = @isin""",
             key
             @ [
                 "@valueSecurity", boxed (minorOf worth)
@@ -219,12 +231,12 @@ module Overview =
         let rates = CurrencyTable.init (fun currency -> lazy (Rates.exchangeRates database currency))
         fun accountCurrency amount -> (CurrencyTable.get accountCurrency rates).Value.Convert amount
 
-    let private revalueEach convert (database: Database) (positions: (string * Isin) list) : unit =
-        positions |> List.iter (fun (name, isin) -> revalue convert database name isin)
+    let private revalueEach convert (database: Database) (positions: (AccountId * Isin) list) : unit =
+        positions |> List.iter (fun (accountId, isin) -> revalue convert database accountId isin)
 
     let private updateSecurities
         (database: Database)
-        (name: string)
+        (accountId: AccountId)
         (stored: Map<Isin, SavingsTracker.Securities.Security>)
         (transactions: Transaction list)
         =
@@ -237,11 +249,11 @@ module Overview =
 
                 database.execute (
                     """insert into ov_security
-                           (account_id, isin, owned, total_cost, total_sold, dividends, currency,
+                           (user_name, account_name, isin, owned, total_cost, total_sold, dividends, currency,
                             name, price, price_currency, value_security, value_account)
-                       values (@id, @isin, @owned, @cost, @sold, @dividends, @currency,
+                       values (@user, @account, @isin, @owned, @cost, @sold, @dividends, @currency,
                                @name, @price, @priceCurrency, 0, 0)
-                       on conflict (account_id, isin) do update set
+                       on conflict (user_name, account_name, isin) do update set
                            owned = owned + @owned,
                            total_cost = total_cost + @cost,
                            total_sold = total_sold + @sold,
@@ -249,8 +261,8 @@ module Overview =
                            name = @name,
                            price = @price,
                            price_currency = @priceCurrency""",
-                    [
-                        "@id", boxed name
+                    accountParameters accountId
+                    @ [
                         "@isin", boxed (Isin.value isin)
                         "@owned", boxed owned
                         "@cost", boxed (minorOf cost)
@@ -266,9 +278,9 @@ module Overview =
     /// Stores the version of the message being applied, in the unit of work that applies it.
     let private saveVersion (database: Database) (accountId: AccountId) (version: int) : unit =
         database.execute (
-            """insert into ov_version (account_id, version) values (@id, @version)
-               on conflict (account_id) do update set version = @version""",
-            [ "@id", boxed (accountName accountId); "@version", boxed version ]
+            """insert into ov_version (user_name, account_name, version) values (@user, @account, @version)
+               on conflict (user_name, account_name) do update set version = @version""",
+            accountParameters accountId @ [ "@version", boxed version ]
         )
         |> ignore
 
@@ -276,11 +288,14 @@ module Overview =
         (database: Database)
         (written: TransactionsWritten)
         : Result<unit, OverviewError> =
-        let name = accountName written.AccountId
+        let accountId = written.AccountId
         let transactions = written.Transactions
 
         let stored =
-            database.querySingle ("select amount, currency from ov_cash where account_id = @id", [ "@id", boxed name ])
+            database.querySingle (
+                "select amount, currency from ov_cash where user_name = @user and account_name = @account",
+                accountParameters accountId
+            )
 
         let named =
             transactions
@@ -310,10 +325,11 @@ module Overview =
             let total = storedAmount + minorOf delta
 
             database.execute (
-                """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, @amount, @currency)
-                   on conflict (account_id) do update set amount = @amount""",
-                [
-                    "@id", boxed name
+                """insert into ov_cash (user_name, account_name, kind, amount, currency)
+                   values (@user, @account, @kind, @amount, @currency)
+                   on conflict (user_name, account_name) do update set amount = @amount""",
+                accountParameters accountId
+                @ [
                     "@kind", boxed AccountKind.SavingsKind.Text
                     "@amount", boxed total
                     "@currency", boxed (Currency.code currentCurrency)
@@ -321,11 +337,11 @@ module Overview =
             )
             |> ignore
 
-            saveVersion database written.AccountId written.Version
-            updateSecurities database name securities transactions
+            saveVersion database accountId written.Version
+            updateSecurities database accountId securities transactions
 
             named
-            |> List.map (fun isin -> name, isin)
+            |> List.map (fun isin -> accountId, isin)
             |> revalueEach (latestRates database) database
 
             Ok()
@@ -340,14 +356,17 @@ module Overview =
         )
         |> ignore
 
-        database.query ("select account_id from ov_security where isin = @isin order by account_id", key)
-        |> List.map (fun row -> Row.text "account_id" row, update.Isin)
+        database.query (
+            "select user_name, account_name from ov_security where isin = @isin order by user_name, account_name",
+            key
+        )
+        |> List.map (fun row -> accountOf row, update.Isin)
         |> revalueEach (latestRates database) database
 
     let updateRates (database: Database) (_: ExchangeRatesRefreshed) : unit =
         database.query (
-            """select account_id, isin from ov_security
-               where price_currency <> currency order by account_id, isin""",
+            """select user_name, account_name, isin from ov_security
+               where price_currency <> currency order by user_name, account_name, isin""",
             []
         )
         |> List.map (fun row ->
@@ -356,16 +375,16 @@ module Overview =
                 | Ok value -> value
                 | Error reason -> invalidOp reason
 
-            Row.text "account_id" row, isin)
+            accountOf row, isin)
         |> revalueEach (latestRates database) database
 
-    /// The securities a stored account holds, read by the exact account_id text the row carries.
-    let private securitiesOf (database: Query) (name: string) =
+    /// The securities an account has traded.
+    let private securitiesOf (database: Query) (accountId: AccountId) =
         database.query (
             """select isin, name, owned, total_cost, total_sold, dividends, currency,
                       price_currency, value_security, value_account
-               from ov_security where account_id = @id order by isin""",
-            [ "@id", boxed name ]
+               from ov_security where user_name = @user and account_name = @account order by isin""",
+            accountParameters accountId
         )
             |> List.map (fun row ->
                 let currency = currencyOfText (Row.text "currency" row)
@@ -408,10 +427,11 @@ module Overview =
 
     let private registerAs (kind: AccountKind) (database: Database) (accountId: AccountId) (currency: Currency) (version: int) : Result<unit, OverviewError> =
         database.execute (
-            """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, 0, @currency)
-               on conflict (account_id) do update set kind = @kind""",
-            [
-                "@id", boxed (accountName accountId)
+            """insert into ov_cash (user_name, account_name, kind, amount, currency)
+               values (@user, @account, @kind, 0, @currency)
+               on conflict (user_name, account_name) do update set kind = @kind""",
+            accountParameters accountId
+            @ [
                 "@kind", boxed kind.Text
                 "@currency", boxed (Currency.code currency)
             ]
@@ -438,10 +458,11 @@ module Overview =
         (update: SavingsTracker.Accounts.CashUpdate)
         : Result<unit, OverviewError> =
         database.execute (
-            """insert into ov_cash (account_id, kind, amount, currency) values (@id, @kind, @amount, @currency)
-               on conflict (account_id) do update set amount = @amount""",
-            [
-                "@id", boxed (accountName update.AccountId)
+            """insert into ov_cash (user_name, account_name, kind, amount, currency)
+               values (@user, @account, @kind, @amount, @currency)
+               on conflict (user_name, account_name) do update set amount = @amount""",
+            accountParameters update.AccountId
+            @ [
                 "@kind", boxed AccountKind.CurrentKind.Text
                 "@amount", boxed (minorOf (Money.value update.Cash))
                 "@currency", boxed (Currency.code (Money.currency update.Cash))
@@ -452,37 +473,31 @@ module Overview =
         saveVersion database update.AccountId update.Version
         Ok()
 
-    /// Builds the account the stored row names, or None when no cash row exists.
-    let private readRow (database: Query) (row: Row) : Account option =
-        let name = Row.text "account_id" row
+    /// Builds the account a stored cash row belongs to.
+    let private readRow (database: Query) (row: Row) : Account =
+        let accountId = accountOf row
+        let cash = moneyOfMinor (Row.long "amount" row) (currencyOfText (Row.text "currency" row))
+        let version = Row.integer "version" row
 
-        match AccountId.parse name with
-        | Error _ -> None
-        | Ok accountId ->
-            let cash = moneyOfMinor (Row.long "amount" row) (currencyOfText (Row.text "currency" row))
-            let version = Row.integer "version" row
-
-            match kindOf row with
-            | AccountKind.CurrentKind -> Some(Account.Current { AccountId = accountId; Version = version; Cash = cash })
-            | AccountKind.SavingsKind ->
-                Some(Account.Savings { AccountId = accountId; Version = version; Cash = cash; Securities = securitiesOf database name })
+        match kindOf row with
+        | AccountKind.CurrentKind -> Account.Current { AccountId = accountId; Version = version; Cash = cash }
+        | AccountKind.SavingsKind ->
+            Account.Savings { AccountId = accountId; Version = version; Cash = cash; Securities = securitiesOf database accountId }
 
     /// Every account with its cash and version, the columns readRow reads.
     let private selectAccounts =
-        """select c.account_id as account_id, c.kind as kind, c.amount as amount, c.currency as currency,
-                  coalesce(v.version, 1) as version
-           from ov_cash c left join ov_version v on v.account_id = c.account_id"""
+        """select c.user_name as user_name, c.account_name as account_name, c.kind as kind, c.amount as amount,
+                  c.currency as currency, coalesce(v.version, 1) as version
+           from ov_cash c
+           left join ov_version v on v.user_name = c.user_name and v.account_name = c.account_name"""
 
     let read (database: Query) (accountId: AccountId) : Account option =
         database.querySingle (
-            selectAccounts + " where c.account_id = @id",
-            [ "@id", boxed (accountName accountId) ]
+            selectAccounts + " where c.user_name = @user and c.account_name = @account",
+            accountParameters accountId
         )
-        |> Option.bind (readRow database)
+        |> Option.map (readRow database)
 
-    /// Lists the accounts that have activity. Every row is read by the account_id text it stores and
-    /// reported under that text's normalized form, so a row written under a non-canonical spelling
-    /// is reported as the account it names rather than as a second account.
     let list (database: Query) : Account list =
-        database.query (selectAccounts + " order by c.account_id", [])
-        |> List.choose (readRow database)
+        database.query (selectAccounts + " order by c.user_name, c.account_name", [])
+        |> List.map (readRow database)

@@ -83,8 +83,7 @@ type AllocationSteps() =
     let decimalOf (text: string) =
         Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-    let accountOf (name: string) =
-        AccountId.parse name |> Result.defaultWith (fun reason -> failwith reason)
+    let accountOf (name: string) = TestAccount.parts name ||> TestAccount.ownedBy
 
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)

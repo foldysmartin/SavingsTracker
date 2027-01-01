@@ -6,6 +6,7 @@ open Giraffe.ViewEngine
 open SavingsTracker.Savings
 open SavingsTracker.Accounts
 open SavingsTracker.Shared
+open SavingsTracker.Web
 
 /// One account's transaction log.
 module Transactions =
@@ -61,7 +62,7 @@ module Transactions =
                     ]
                 ]
 
-        Layout.layout (sprintf "%s transactions" (AccountId.value accountId)) (
+        Layout.layout (sprintf "%s transactions" (AccountAddress.title accountId)) (
             [
                 Account.header accountId
                 Account.tabBar accountId "Transactions"

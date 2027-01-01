@@ -9,17 +9,20 @@ create table if not exists al_security (
 
 -- Shares held per account and ISIN, with the value in SEK minor units.
 create table if not exists al_position (
-    account_id text    not null,
-    isin       text    not null,
-    owned      integer not null,
-    value_sek  integer not null,
-    primary key (account_id, isin)
+    user_name    text    not null,
+    account_name text    not null,
+    isin         text    not null,
+    owned        integer not null,
+    value_sek    integer not null,
+    primary key (user_name, account_name, isin)
 );
 
 -- Cash per account in minor units of the account currency, with the value in SEK minor units.
 create table if not exists al_cash (
-    account_id text    primary key,
-    amount     integer not null,
-    currency   text    not null,
-    value_sek  integer not null
+    user_name    text    not null,
+    account_name text    not null,
+    amount       integer not null,
+    currency     text    not null,
+    value_sek    integer not null,
+    primary key (user_name, account_name)
 );

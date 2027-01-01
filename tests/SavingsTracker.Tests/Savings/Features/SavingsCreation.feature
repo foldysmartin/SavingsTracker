@@ -26,10 +26,21 @@ Feature: Savings accounts are created explicitly
     When I apply a deposit to it
     Then apply reports an unknown account
 
-  Scenario: A blank name is refused as invalid input
-    When I create a savings account named " "
+  Scenario: A blank account name is refused as invalid input
+    When I create a savings account named " " for the user "Anna"
     Then the response status is 400
-    And the page reports "account id is blank"
+    And the page reports "account name is blank"
+
+  Scenario: A blank user is refused as invalid input
+    When I create a savings account named "Savings Userless" for the user " "
+    Then the response status is 400
+    And the page reports "user is blank"
+
+  Scenario: Only the user is reported when both names are blank
+    When I create a savings account named "" for the user ""
+    Then the response status is 400
+    And the page reports "user is blank"
+    And the page does not report "account name is blank"
 
   Scenario: An unsupported currency is refused as invalid input
     When I create a savings account in the currency "NOK" named "Savings Currency Refused"
@@ -37,11 +48,23 @@ Feature: Savings accounts are created explicitly
     And the page reports "unsupported currency: NOK"
     And the account "Savings Currency Refused" is not stored
 
+  Scenario: Another spelling of an account that exists is a conflict
+    Given a savings account named "Anna / Savings Spelled"
+    When I create a savings account named "anna / SAVINGS  spelled"
+    Then the response status is 409
+    And the page reports "That user already has an account with that name."
+
+  Scenario: Another user can have an account with the same name
+    Given a savings account named "Anna / Savings Shared"
+    When I create a savings account named "Erik / Savings Shared"
+    Then the response status is 200
+    And the page is titled "Erik – Savings Shared"
+
   Scenario: Creating an account that exists is a conflict
     Given a savings account named "Savings Twice"
     When I create a savings account named "Savings Twice"
     Then the response status is 409
-    And the page reports "An account with that name already exists."
+    And the page reports "That user already has an account with that name."
 
   Scenario: A created savings account answers 200
     When I create a savings account named "Savings Answered"

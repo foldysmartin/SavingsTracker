@@ -10,38 +10,34 @@ type Currency =
     | EUR
     | GBP
 
-type AccountId = Account of string
+type NormalizedName = NormalizedName of string
 
-module AccountId =
-    /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.
-    let parse (text: string) : Result<AccountId, string> =
+module NormalizedName =
+    let parse (text: string) : Result<NormalizedName, string> =
         if String.IsNullOrWhiteSpace text then
-            Error "account id is blank"
+            Error "name is blank"
         else
             text.Split([| ' '; '\t'; '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
             |> Array.map (fun word ->
                 let rest = word.Substring(1).ToLowerInvariant()
                 Char.ToUpperInvariant(word.[0]).ToString() + rest)
             |> String.concat " "
-            |> Account
+            |> NormalizedName
             |> Ok
 
-    /// Returns the normalized text.
-    let value (accountId: AccountId) : string =
-        match accountId with
-        | Account text -> text
+    let value (NormalizedName text: NormalizedName) : string = text
+
+type AccountId = { User: NormalizedName; Account: NormalizedName }
 
 type Isin = Isin of string
 
 module Isin =
-    let private pattern = Regex(@"^[A-Z]{2}[A-Z0-9]{9}[0-9]$", RegexOptions.Compiled)
-
     let parse (text: string) : Result<Isin, string> =
         if String.IsNullOrWhiteSpace text then
             Error "ISIN is blank"
         elif text.Length <> 12 then
             Error(sprintf "ISIN must be 12 characters but was %d: %s" text.Length text)
-        elif not (pattern.IsMatch text) then
+        elif not (Regex.IsMatch(text, @"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")) then
             Error(sprintf "ISIN must be two letters, nine alphanumeric characters and a digit: %s" text)
         else
             Ok(Isin text)
@@ -129,10 +125,10 @@ module private Decimal =
                     Ok parsed
 
 module Money =
-    // Amounts are stored as a 64-bit count of minor units.
-    let private largestStorable = decimal Int64.MaxValue / 100m
-
     let parse (currency: Currency) (text: string) : Result<Money, string> =
+        // Amounts are stored as a 64-bit count of minor units.
+        let largestStorable = decimal Int64.MaxValue / 100m
+
         match Decimal.parse 2 text with
         | Ok amount when abs amount > largestStorable -> Error(sprintf "amount is too large: %s" text)
         | Ok amount -> Ok(Money(amount, currency))

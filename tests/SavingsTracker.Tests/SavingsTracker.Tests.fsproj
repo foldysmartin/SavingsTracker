@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="Waiting.fs" />
     <Compile Include="WaitingTests.fs" />
+    <Compile Include="TestAccount.fs" />
     <Compile Include="SecuritiesStub.fs" />
     <Compile Include="Property/TemporaryDatabase.fs" />
     <Compile Include="MessageQueue.fs" />
@@ -14,7 +15,7 @@
     <Compile Include="OverviewReading.fs" />
     <Compile Include="AccountNames.fs" />
     <Compile Include="OverviewWaitTests.fs" />
-    <Compile Include="AccountIdTests.fs" />
+    <Compile Include="NormalizedNameTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
     <Compile Include="CategoryTableTests.fs" />
     <Compile Include="RatesDownload.fs" />
@@ -24,6 +25,7 @@
     <Compile Include="ConnectionTests.fs" />
     <Compile Include="SqliteBusTests.fs" />
     <Compile Include="SendContractTests.fs" />
+    <Compile Include="AccountColumnTests.fs" />
     <Compile Include="AccountVersionTests.fs" />
     <Compile Include="Property/ValueTypeProperties.fs" />
     <Compile Include="Property/HistoryGenerators.fs" />
@@ -35,6 +37,7 @@
     <Compile Include="Allocations/AllocationSteps.fs" />
     <Compile Include="Authentication/CredentialsSteps.fs" />
     <Compile Include="Authentication/AuthenticatorCodeSteps.fs" />
+    <Compile Include="Web/AccountPages.fs" />
     <Compile Include="Web/TestHostSteps.fs" />
     <Compile Include="Web/LoginSteps.fs" />
     <Compile Include="ScenarioSteps.fs" />
@@ -95,6 +98,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/Accounts.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.Accounts.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Accounts/Features/AccountUsers.feature">
+      <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountUsers.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Accounts/Features/AccountDetail.feature">
       <LogicalName>SavingsTracker.Tests.Accounts.Features.AccountDetail.feature</LogicalName>

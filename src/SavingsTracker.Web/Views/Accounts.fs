@@ -5,11 +5,12 @@ open SavingsTracker.Accounts
 open SavingsTracker.Securities
 open SavingsTracker.Overview
 open SavingsTracker.Shared
+open SavingsTracker.Web
 
 /// The list of accounts that have activity.
 module Accounts =
-    /// The name an account is addressed by.
-    let private accountName account =
+    /// The user and name that identify the account.
+    let private accountIdOf account =
         match account with
         | Account.Current current -> current.AccountId
         | Account.Savings savings -> savings.AccountId
@@ -47,15 +48,16 @@ module Accounts =
                 savings.Cash
             |> Labels.cashText
 
-    /// One row of the list: the account's name, kind, cash, security count and total value.
+    /// One row of the list: the account's user, name, kind, cash, security count and total value.
     let private accountRow (account: Account) : XmlNode =
-        let name = AccountId.value (accountName account)
+        let accountId = accountIdOf account
 
         tr [ _class "border-b border-gray-200" ] [
+            td [ _class "py-2 pr-4" ] [ str (NormalizedName.value accountId.User) ]
             td [ _class "py-2 pr-4" ] [
-                a [ _href (sprintf "/accounts/%s" (System.Uri.EscapeDataString name))
+                a [ _href (AccountAddress.path accountId)
                     _class "font-semibold underline" ] [
-                    str name
+                    str (NormalizedName.value accountId.Account)
                 ]
             ]
             td [ _class "py-2 pr-4" ] [ str (kindText account) ]
@@ -64,11 +66,16 @@ module Accounts =
             td [ _class "py-2 pr-4" ] [ str (totalValueText account) ]
         ]
 
-    /// The form that creates a savings account by name and currency.
+    /// The form that creates an account of either kind from a user, a name and a currency.
     let private createForm (token: string) : XmlNode =
         form [ _method "post"; _action "/current"
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
+            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                span [] [ str "User" ]
+                input [ _type "text"; _name "user"; _placeholder "User name"
+                        _class "rounded border border-gray-300 px-2 py-1" ]
+            ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                 span [] [ str "New account" ]
                 input [ _type "text"; _name "name"; _placeholder "Account name"
@@ -232,6 +239,7 @@ module Accounts =
                     table [ _class "w-full border-collapse text-left text-sm" ] [
                         thead [] [
                             tr [ _class "border-b border-gray-300 text-gray-700" ] [
+                                th [ _class "py-2 pr-4 font-semibold" ] [ str "User" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Account" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Kind" ]
                                 th [ _class "py-2 pr-4 font-semibold" ] [ str "Cash" ]

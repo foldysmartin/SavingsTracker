@@ -88,11 +88,13 @@ module private Feed =
   </Cube>
 </gesmes:Envelope>"""
 
-/// One entry the application logged: its level, its message and the exception it carried, if any.
+/// One entry the application logged: its level, its message, the values the message was filled with and
+/// the exception it carried, if any.
 type LogEntry =
     {
         Level: LogLevel
         Message: string
+        Properties: Map<string, string>
         Error: exn option
     }
 
@@ -104,7 +106,19 @@ type private CapturingLogger(entries: Collections.Concurrent.ConcurrentQueue<Log
         member _.IsEnabled(_: LogLevel) = true
 
         member _.Log<'state>(level: LogLevel, _: EventId, state: 'state, error: exn | null, formatter: Func<'state, exn | null, string>) =
-            entries.Enqueue { Level = level; Message = formatter.Invoke(state, error); Error = Option.ofObj error }
+            let properties =
+                match box state with
+                | :? seq<Collections.Generic.KeyValuePair<string, obj>> as values ->
+                    values |> Seq.map (fun value -> value.Key, string value.Value) |> Map.ofSeq
+                | _ -> Map.empty
+
+            entries.Enqueue
+                {
+                    Level = level
+                    Message = formatter.Invoke(state, error)
+                    Properties = properties
+                    Error = Option.ofObj error
+                }
 
 /// Keeps what the application logs, so a scenario can check that a failure was reported.
 type private CapturingLoggerProvider() =
@@ -487,7 +501,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     let mutable accountId = names.AccountOf "Account Steps"
 
     /// The path of an account's page, or of a page below it. A blank name gives a path without a name.
-    let accountPath (name: string) = "/accounts/" + Uri.EscapeDataString(names.Stored name)
+    let accountPath (name: string) = AccountPages.addressFor (names.Typed name)
 
     let openPage (path: string) =
         web.Value.Open path
@@ -523,8 +537,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         |> List.map (textsOf "<td[^>]*>(.*?)</td>")
 
     /// Posts an export to an account, which stores the securities it names.
-    let importFile (slug: string) (export: string) (token: string) : int * string =
-        (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result
+    let importFile (address: string) (export: string) (token: string) : int * string =
+        (web.Value.PostFile(address + "/import", "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result
 
     /// Compares on the text the browser shows, so HTML-encoded characters still match.
     let assertPageContains (text: string) =
@@ -569,10 +583,15 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<When("I create a savings account named \"([^\"]+)\"")>]
     member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
 
+    [<When("I create a (savings|current) account named \"([^\"]*)\" for the user \"([^\"]*)\"")>]
+    member this.WhenICreateAnAccountForTheUser(kind: string, name: string, user: string) =
+        this.CreateAccountAt("/" + kind, sprintf "%s / %s" user name, "SEK")
+
     member private this.CreateAccountAt(path: string, name: string, currency: string) =
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
-        let fields = [ "__RequestVerificationToken", token; "name", names.Stored name; "currency", currency ]
+        let user, account = names.Typed name
+        let fields = [ "__RequestVerificationToken", token; "user", user; "name", account; "currency", currency ]
         let status, html = (web.Value.PostForm(path, fields)).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
@@ -673,7 +692,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let account = names.AccountOf name
         OverviewReading.waitFor web.Value.ReadDatabase account
         let work = web.Value.Connection.beginTransaction ()
-        work.Database.execute ("delete from ov_version where account_id = @id", [ "@id", AccountId.value account :> obj ]) |> ignore
+        work.Database.execute ("delete from ov_version where user_name = @user and account_name = @account", TestAccount.parameters account) |> ignore
         work.commit ()
 
     /// Reads without waiting: a refused creation commits nothing, so there is no version to wait for.
@@ -685,13 +704,18 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.ThenTheAccountIsStored(name: string) =
         Assert.Equal(Some 1, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
 
+    /// The version the module that owns the account has stored.
+    [<Then("the web account \"([^\"]+)\" has the version (\\d+)")>]
+    member _.ThenTheWebAccountHasTheVersion(name: string, version: int) =
+        Assert.Equal(Some version, OverviewReading.storedVersion web.Value.ReadDatabase (names.AccountOf name))
+
     /// The cash as the current accounts store it, which the overview may not have followed.
     [<Then("the stored cash of \"([^\"]+)\" is ([\\d.]+)")>]
     member _.ThenTheStoredCashIs(name: string, amount: string) =
         let stored =
             web.Value.ReadDatabase.querySingle (
-                "select amount from ca_cash where account_id = @id",
-                [ "@id", AccountId.value (names.AccountOf name) :> obj ]
+                "select amount from ca_cash where user_name = @user and account_name = @account",
+                TestAccount.parameters (names.AccountOf name)
             )
             |> Option.map (fun row -> decimal (unbox<int64> row.["amount"]) / 100m)
 
@@ -752,35 +776,35 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<When("I post the CSV file to \"([^\"]+)\"")>]
     member this.WhenIPostTheCsvFileTo(name: string, text: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let address = AccountPages.addressOf accountId
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
-        let postStatus, _ = importFile slug text token
+        let postStatus, _ = importFile address text token
         web.Value.LastStatus <- postStatus
 
     [<When("I post an empty file to \"([^\"]+)\"")>]
     member this.WhenIPostAnEmptyFileTo(name: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let address = AccountPages.addressOf accountId
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
-        let postStatus, _ = (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+        let postStatus, _ = (web.Value.PostFile(address + "/import", "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
         web.Value.LastStatus <- postStatus
 
     [<When("I post no file to \"([^\"]+)\"")>]
     member this.WhenIPostNoFileTo(name: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let address = AccountPages.addressOf accountId
         let _, page = (web.Value.Get "/").Result
-        let status, html = (web.Value.PostForm(sprintf "/accounts/%s/import" slug, [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
+        let status, html = (web.Value.PostForm(address + "/import", [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
 
     [<When("I add a transaction to the uncreated account \"([^\"]+)\"")>]
     member this.WhenIAddATransactionToTheUncreatedAccount(name: string, table: TickSpec.Table) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let address = AccountPages.addressOf accountId
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
 
@@ -801,7 +825,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
                 |> Option.defaultValue ""
 
         let fields = known |> List.map (fun key -> key, valueOf key)
-        let postStatus, _ = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
+        let postStatus, _ = (web.Value.PostForm(address + "/transactions", fields)).Result
         web.Value.LastStatus <- postStatus
 
     [<Given("a web account named \"([^\"]+)\"")>]
@@ -837,7 +861,10 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.ThenTheRowShows(name: string, count: int) =
         // The row is the one carrying the account's link; its last cell holds the security count.
         let pattern =
-            sprintf "<a[^>]*href=\"/accounts/[^\"]*\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>" (Regex.Escape(names.Stored name))
+            sprintf
+                "<a[^>]*href=\"%s\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>"
+                (Regex.Escape(AccountPages.addressOf (names.AccountOf name)))
+                (Regex.Escape(NormalizedName.value (names.AccountOf name).Account))
 
         web.Value.CheckPage(fun page ->
             let matched = Regex.Match(page, pattern, RegexOptions.Singleline)
@@ -892,7 +919,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<When("I post the CSV file")>]
     member _.WhenIPostTheCsvFile(text: string) =
         let token = web.Value.TokenOf web.Value.LastPage
-        let status, html = importFile (Uri.EscapeDataString(AccountId.value accountId)) text token
+        let status, html = importFile (AccountPages.addressOf accountId) text token
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
 
@@ -923,7 +950,38 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<Then("the page is titled \"([^\"]+)\"")>]
     member _.ThenThePageIsTitled(pageTitle: string) =
-        Assert.Contains(sprintf "<title>%s</title>" (names.InText pageTitle), web.Value.LastPage)
+        Assert.Contains(sprintf "<title>%s</title>" (names.InText pageTitle), WebUtility.HtmlDecode web.Value.LastPage)
+
+    /// Opens the address the last page's link with this text leads to.
+    [<When("I follow the link \"([^\"]+)\"")>]
+    member _.WhenIFollowTheLink(text: string) =
+        let address =
+            [
+                for link in Regex.Matches(web.Value.LastPage, "<a [^>]*href=\"([^\"]*)\"[^>]*>([^<]*)</a>") do
+                    if WebUtility.HtmlDecode link.Groups.[2].Value = names.InText text then
+                        yield WebUtility.HtmlDecode link.Groups.[1].Value
+            ]
+            |> List.tryHead
+            |> Option.defaultWith (fun () -> failwithf "The page has no link %s: %s" text web.Value.LastPage)
+
+        web.Value.Open address
+
+    /// Opens the address that the account's row on the accounts list links to.
+    [<When("I open \"([^\"]+)\" from the accounts list")>]
+    member _.WhenIOpenFromTheAccountsList(name: string) =
+        openPage "/"
+        let accountId = names.AccountOf name
+        let user = WebUtility.HtmlEncode(NormalizedName.value accountId.User)
+        let account = WebUtility.HtmlEncode(NormalizedName.value accountId.Account)
+
+        let link =
+            Regex.Match(
+                web.Value.LastPage,
+                sprintf "<td[^>]*>%s</td>\\s*<td[^>]*>\\s*<a [^>]*href=\"([^\"]*)\"[^>]*>%s</a>" (Regex.Escape user) (Regex.Escape account)
+            )
+
+        Assert.True(link.Success, sprintf "The accounts list has no row for %s: %s" name web.Value.LastPage)
+        web.Value.Open link.Groups.[1].Value
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
@@ -932,12 +990,12 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     /// Opens the account's page, so the scenario has a token, then posts the CSV to that account.
     member private _.ImportInto(name: string, text: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
+        let address = AccountPages.addressOf accountId
+        let status, page = (web.Value.Get address).Result
         Assert.Equal(200, status)
         web.Value.LastPage <- page
         let token = web.Value.TokenOf page
-        let postStatus, html = importFile slug text token
+        let postStatus, html = importFile address text token
         web.Value.LastStatus <- postStatus
         web.Value.LastPage <- html
 
@@ -968,8 +1026,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member private _.PostTransactionInto(name: string, table: TickSpec.Table) : string =
         accountId <- names.AccountOf name
         ensureAccount ()
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let status, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
+        let address = AccountPages.addressOf accountId
+        let status, page = (web.Value.Get address).Result
         Assert.Equal(200, status)
         web.Value.LastPage <- page
         let token = web.Value.TokenOf page
@@ -999,7 +1057,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let complete = known |> List.map (fun key -> key, valueOf key)
 
         let postStatus, html =
-            (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, complete)).Result
+            (web.Value.PostForm(address + "/transactions", complete)).Result
 
         web.Value.LastStatus <- postStatus
         web.Value.LastPage <- html
@@ -1013,9 +1071,9 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member this.WhenIPostWithoutFields(name: string) =
         accountId <- names.AccountOf name
         ensureAccount ()
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
-        let status, html = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
+        let address = AccountPages.addressOf accountId
+        let _, page = (web.Value.Get address).Result
+        let status, html = (web.Value.PostForm(address + "/transactions", [ "__RequestVerificationToken", web.Value.TokenOf page ])).Result
         web.Value.LastStatus <- status
         web.Value.LastPage <- html
 
@@ -1111,29 +1169,29 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<When("I post a manual transaction to \"([^\"]+)\" without a token")>]
     member this.WhenIPostWithoutAToken(name: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
-        (web.Value.Get(sprintf "/accounts/%s" slug)).Result |> ignore
+        let address = AccountPages.addressOf accountId
+        (web.Value.Get address).Result |> ignore
         let fields = [ "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
-        let status, _ = (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result
+        let status, _ = (web.Value.PostForm(address + "/transactions", fields)).Result
         web.Value.LastStatus <- status
 
     [<When("I post six manual transactions to \"([^\"]+)\"")>]
     member this.WhenIPostSixManualTransactions(name: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
-        let _, page = (web.Value.Get(sprintf "/accounts/%s" slug)).Result
+        let address = AccountPages.addressOf accountId
+        let _, page = (web.Value.Get address).Result
         let token = web.Value.TokenOf page
         let fields = [ "__RequestVerificationToken", token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
 
         let statuses =
-            [ for _ in 1 .. 6 -> (web.Value.PostForm(sprintf "/accounts/%s/transactions" slug, fields)).Result |> fst ]
+            [ for _ in 1 .. 6 -> (web.Value.PostForm(address + "/transactions", fields)).Result |> fst ]
 
         web.Value.LastStatus <- List.last statuses
 
     [<When("I post two imports to \"([^\"]+)\"")>]
     member this.WhenIPostTwoImports(name: string) =
         accountId <- names.AccountOf name
-        let slug = Uri.EscapeDataString(AccountId.value accountId)
+        let address = AccountPages.addressOf accountId
         let _, page = (web.Value.Get "/").Result
         let token = web.Value.TokenOf page
         let csv = "Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN\n"
@@ -1141,11 +1199,40 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         let statuses =
             [
                 for _ in 1 .. 2 ->
-                    (web.Value.PostFile(sprintf "/accounts/%s/import" slug, "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
+                    (web.Value.PostFile(address + "/import", "file", "export.csv", csv, [ "__RequestVerificationToken", token ])).Result
                     |> fst
             ]
 
         web.Value.LastStatus <- List.last statuses
+
+    /// Asks for the account's page and its log, and posts each of its forms with a valid token.
+    [<Then("every page and form below \"([^\"]+)\" is missing")>]
+    member _.ThenEveryPageAndFormIsMissing(address: string) =
+        let address = names.InText address
+        let token = "__RequestVerificationToken", web.Value.TokenOf web.Value.LastPage
+        let deposit = [ token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
+
+        let answers =
+            [
+                "page", web.Value.Get(address).Result |> fst
+                "log", web.Value.Get(address + "/transactions").Result |> fst
+                "transaction", web.Value.PostForm(address + "/transactions", deposit).Result |> fst
+                "cash", web.Value.PostForm(address + "/cash", [ token; "version", "1"; "amount", "1.00" ]).Result |> fst
+                "import", web.Value.PostFile(address + "/import", "file", "export.csv", "", [ token ]).Result |> fst
+            ]
+
+        Assert.Equal<(string * int) list>(answers |> List.map (fun (request, _) -> request, 404), answers)
+
+    [<Then("the new account form posts the fields \"([^\"]+)\"")>]
+    member _.ThenTheNewAccountFormPosts(expected: string) =
+        let form = Regex.Match(web.Value.LastPage, "<form[^>]*action=\"/current\".*?</form>", RegexOptions.Singleline)
+        Assert.True(form.Success, "The page has no form for a new account.")
+
+        let posted =
+            [ for field in Regex.Matches(form.Value, "<(?:input|select)[^>]*name=\"([^\"]+)\"") -> field.Groups.[1].Value ]
+            |> List.filter (fun field -> field <> "__RequestVerificationToken")
+
+        Assert.Equal(expected, String.concat ", " posted)
 
     [<Then("the last manual response is 429")>]
     member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.Value.LastStatus)
@@ -1283,13 +1370,18 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     /// column the one headed ``column``.
     [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
     member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
-        let key = names.InText key
+        // Other scenarios on the shared database may have accounts with the same name.
+        let users = names.UsersOf key
+
+        let isRow (cells: string list) =
+            List.contains key cells
+            && (List.isEmpty users || users |> List.exists (fun user -> List.contains user cells))
 
         web.Value.CheckPage(fun page ->
             // The row is looked up table by table, so the headings are those of the table holding it.
             let table =
                 [ for matched in Regex.Matches(page, "<table[^>]*>.*?</table>", RegexOptions.Singleline) -> matched.Value ]
-                |> List.tryFind (fun table -> rowsOf table |> List.exists (List.contains key))
+                |> List.tryFind (fun table -> rowsOf table |> List.exists isRow)
                 |> Option.defaultWith (fun () -> failwithf "No row for %s: %s" key page)
 
             let headings = textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" table
@@ -1299,7 +1391,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
                 |> List.tryFindIndex ((=) column)
                 |> Option.defaultWith (fun () -> failwithf "No column %s among %A" column headings)
 
-            let row = rowsOf table |> List.find (List.contains key)
+            let row = rowsOf table |> List.find isRow
             Assert.Equal(expected, row.[index]))
 
     /// The text of each cell in each row of the page's allocation table.
@@ -1359,6 +1451,17 @@ type TestHostSteps(scenario: ScenarioDatabase) =
                     || entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
 
         Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Value.Logged)
+
+    [<Then("an error was logged about the account \"([^\"]+)\"")>]
+    member _.ThenAnErrorWasLoggedAboutTheAccount(name: string) =
+        let accountId = names.AccountOf name
+
+        let isAboutTheAccount (entry: LogEntry) =
+            entry.Level = LogLevel.Error
+            && entry.Properties.TryFind "User" = Some(NormalizedName.value accountId.User)
+            && entry.Properties.TryFind "Account" = Some(NormalizedName.value accountId.Account)
+
+        Assert.Contains(web.Value.Logged, isAboutTheAccount)
 
     [<When("I open the securities page")>]
     member _.WhenIOpenTheSecuritiesPage() =
