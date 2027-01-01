@@ -88,12 +88,12 @@ One diagram per focus module, with its entry points as sections.
 | `transactions` | `Savings.Transactions` | `createAccountHandler SavingsAccount`, `Transactions.create`, `manualEntryHandler`, `Api.TransactionForm.toTransaction`, `Api.ManualEntry.store`, `Transactions.apply`, `followSave`, `renderSaved`, `transactionsHandler`, `Transactions.read` |
 | `import-avanza-export` | `Avanza.Import` | `importHandler`, `Import.parse`, `Securities.resolveMany`, `applyWithRetry`, `Transactions.apply`, `followSave`, `renderSaved` |
 | `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
-| `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
+| `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Users.list`, `Overview.list`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
-| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
-| `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount`, `renderAccounts`, `Views.Accounts.accountsPage`, `Users.list` |
+| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `userPageHandler`, `accountPageHandler`, `accountExists`, `Overview.list`, `Overview.read` |
+| `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount`, `renderHome`, `Views.Home.homePage`, `refreshHeldPrices`, `Users.list` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
 | `deliver-messages` | `SqliteBus` | `SqliteBus.send`, `SqliteBus.run`, `MessageDeliveryService`, `Subscriptions.register` |
-| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `accountsHandler`, `Views.Accounts.accountsPage`, `Allocations.read` |
+| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `renderHome`, `Views.Home.homePage`, `Allocations.read` |

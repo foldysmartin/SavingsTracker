@@ -1,5 +1,5 @@
 Feature: Price refresh
-  The accounts list refreshes the prices of the held securities on demand. A security is fetched at
+  The home page refreshes the prices of the held securities on demand. A security is fetched at
   most once a day.
 
   # Own database: a price refresh fetches and changes the prices of every test's securities,
@@ -7,8 +7,8 @@ Feature: Price refresh
   Background:
     Given a database of its own
 
-  Scenario: The accounts list offers a price refresh
-    When I open the accounts list
+  Scenario: The home page offers a price refresh
+    When I open the home page
     Then the page reports "Refresh prices"
 
   Scenario: A price refresh without a token is refused
@@ -55,6 +55,21 @@ Feature: Price refresh
     Then the response status is 200
     And the page reports "Prices refreshed: 1 updated, 0 unchanged."
     And the price services received 3 requests
+
+  Scenario: The securities of every user are refreshed, and one that two users hold is requested once
+    Given a web account named "Anna / Avanza"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 100.00
+    And a web account named "Erik / Avanza"
+    And the web account has a buy of ISIN US5949181045 on 2025-09-02 for cost 100.00
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And the quote for US5949181045 changes to 415.00
+    And a day has passed
+    When I refresh the prices
+    Then the response status is 200
+    And the page reports "Prices refreshed: 2 updated, 1 unchanged."
+    And the refresh requested the prices of IE00B77D4428, US0378331005, US5949181045
 
   Scenario: An unchanged price is counted as unchanged
     Given a web account named "Price Unchanged"

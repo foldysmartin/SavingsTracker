@@ -2,11 +2,12 @@
 
 SavingsTracker keeps track of a savings portfolio. It imports a broker's transaction export,
 stores the transactions in SQLite, and shows the resulting position — cash and per-security
-holdings — on its home page.
+holdings — on a page per account.
 
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
-  styled with Tailwind CSS v4. Serves the account list on `/`, and each account's overview and
-  import form on `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`.
+  styled with Tailwind CSS v4. Serves the list of users on `/`, each user's accounts on
+  `/accounts/{user}`, and each account's overview and import form on
+  `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
 - `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
@@ -114,9 +115,9 @@ This command uses the launch profile, which sets `Development` and listens on ev
 interface, so other devices can reach the app. The traffic is plain HTTP: anyone on the network can
 read the password and the login cookie. Use it for development only.
 
-The home page lists every account that has activity
-with its cash and security count. Its form for a new account suggests the users who already have
-one; any other name creates a new user. An account's page shows its current cash, a table of holdings
+The home page lists the users who have an account. Its form for a new account suggests them; any
+other name creates a new user. A user's page lists their accounts with the cash, the number of
+securities and the total value of each. An account's page shows its current cash, a table of holdings
 per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
 transaction export. The outcome of the last import — how many transactions were stored, or the
 errors with line numbers — is shown above the table. Re-importing the same file stores nothing

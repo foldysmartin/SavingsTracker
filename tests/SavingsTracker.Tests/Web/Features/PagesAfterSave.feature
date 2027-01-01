@@ -39,7 +39,7 @@ Feature: Pages after a save
     Then the page reports "Cash updated."
     And the page reports "750.75 SEK"
 
-  Scenario: A savings account the overview does not follow is saved and the accounts list is shown
+  Scenario: A savings account the overview does not follow is saved and the home page is shown
     # Own database: its failing subscriber would receive the messages of other tests.
     Given a database of its own
     And a subscriber of created savings accounts fails
@@ -52,7 +52,7 @@ Feature: Pages after a save
     And the account "Behind Savings" is stored
     And only the SavingsAccountCreated message is set aside
 
-  Scenario: A current account the overview does not follow is saved and the accounts list is shown
+  Scenario: A current account the overview does not follow is saved and the home page is shown
     # Own database: its failing subscriber would receive the messages of other tests.
     Given a database of its own
     And a subscriber of created current accounts fails

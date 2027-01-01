@@ -3,7 +3,7 @@ Feature: Savings accounts are created explicitly
 
   Scenario: A created account is listed with no cash and no securities
     Given a savings account named "Savings Created"
-    When I open the accounts list
+    When I open the page of the user "Saver"
     Then the row "Savings Created" shows "0.00 SEK" under "Cash"
     And the row for "Savings Created" shows 0 securities
 

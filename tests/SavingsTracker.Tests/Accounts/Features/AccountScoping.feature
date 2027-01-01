@@ -10,7 +10,7 @@ Feature: Import is scoped to one account
       2025-08-29;Insättning;;;1000;SEK;;
       """
     Then the page reports "Imported 1 transactions."
-    When I open the accounts list
+    When I open the page of the user "Saver"
     Then the row "Scoped New Account" shows "1,000.00 SEK" under "Cash"
 
   Scenario: The same CSV into two accounts stays independent

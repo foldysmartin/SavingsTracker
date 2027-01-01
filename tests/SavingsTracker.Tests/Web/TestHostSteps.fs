@@ -579,7 +579,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             work.rollback ()
             failwithf "The transactions could not be applied: %A" error
 
-    /// Posts the accounts list's create form to path and returns the response status.
+    /// Posts the home page's create form to path and returns the response status.
     [<When("I create a savings account named \"([^\"]+)\"")>]
     member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
 
@@ -853,10 +853,6 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             )
         ]
 
-    [<When("I open the accounts list")>]
-    member _.WhenIOpenTheAccountsList() =
-        openPage "/"
-
     [<Then("the row for \"([^\"]+)\" shows (\\d+) securities")>]
     member _.ThenTheRowShows(name: string, count: int) =
         // The row is the one carrying the account's link; its last cell holds the security count.
@@ -868,7 +864,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
         web.Value.CheckPage(fun page ->
             let matched = Regex.Match(page, pattern, RegexOptions.Singleline)
-            Assert.True(matched.Success, sprintf "No row for %s in the accounts list: %s" name page)
+            Assert.True(matched.Success, sprintf "No row for %s in the list of accounts: %s" name page)
             Assert.Equal(count, Int32.Parse(matched.Groups.[1].Value, CultureInfo.InvariantCulture)))
 
     [<Given("the account has a deposit of ([\\d.]+) on (\\d{4}-\\d{2}-\\d{2})")>]
@@ -966,22 +962,39 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
         web.Value.Open address
 
-    /// Opens the address that the account's row on the accounts list links to.
-    [<When("I open \"([^\"]+)\" from the accounts list")>]
-    member _.WhenIOpenFromTheAccountsList(name: string) =
+    /// Follows the links a visitor does: from the home page to the user's page, and on to the account.
+    [<When("I open \"([^\"]+)\" from its user's page")>]
+    member this.WhenIOpenFromItsUsersPage(name: string) =
+        let user, account = TestAccount.parts name
         openPage "/"
-        let accountId = names.AccountOf name
-        let user = WebUtility.HtmlEncode(NormalizedName.value accountId.User)
-        let account = WebUtility.HtmlEncode(NormalizedName.value accountId.Account)
+        this.WhenIFollowTheLink user
+        this.WhenIFollowTheLink account
 
-        let link =
-            Regex.Match(
-                web.Value.LastPage,
-                sprintf "<td[^>]*>%s</td>\\s*<td[^>]*>\\s*<a [^>]*href=\"([^\"]*)\"[^>]*>%s</a>" (Regex.Escape user) (Regex.Escape account)
-            )
+    [<When("I open the page of the user \"([^\"]*)\"")>]
+    member _.WhenIOpenThePageOfTheUser(user: string) =
+        web.Value.Open(AccountPages.addressForUser (names.TypedUser user))
 
-        Assert.True(link.Success, sprintf "The accounts list has no row for %s: %s" name web.Value.LastPage)
-        web.Value.Open link.Groups.[1].Value
+    [<Then("the page has the heading \"([^\"]+)\"")>]
+    member _.ThenThePageHasTheHeading(heading: string) =
+        Assert.Equal<string list>([ names.InText heading ], textsOf "<h1[^>]*>(.*?)</h1>" web.Value.LastPage)
+
+    [<Then("the page lists the accounts (.+)")>]
+    member _.ThenThePageListsTheAccounts(accounts: string) =
+        let listed = rowsOf web.Value.LastPage |> List.filter (List.isEmpty >> not) |> List.map List.head
+        Assert.Equal(accounts, String.concat ", " listed)
+
+    [<Then("the accounts have the columns (.+)")>]
+    member _.ThenTheAccountsHaveTheColumns(columns: string) =
+        Assert.Equal(columns, textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" web.Value.LastPage |> String.concat ", ")
+
+    /// The shared database also holds the users of other scenarios, so only the named ones are compared.
+    [<Then("the home page lists the users (.+)")>]
+    member _.ThenTheHomePageListsTheUsers(users: string) =
+        let expected = users.Split ", " |> Array.map (names.UserOf >> NormalizedName.value) |> List.ofArray
+        let list = Regex.Match(web.Value.LastPage, "<ul[^>]*id=\"users\"[^>]*>.*?</ul>", RegexOptions.Singleline)
+        Assert.True(list.Success, sprintf "The page has no list of users: %s" web.Value.LastPage)
+        let listed = textsOf "<a[^>]*>(.*?)</a>" list.Value |> List.filter (fun user -> List.contains user expected)
+        Assert.Equal<string list>(expected, listed)
 
     [<When("I open the transactions page for \"([^\"]+)\"")>]
     member _.WhenIOpenTheTransactionsPage(name: string) =
@@ -1403,12 +1416,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     /// column the one headed ``column``.
     [<Then("the row \"([^\"]+)\" shows \"([^\"]*)\" under \"([^\"]+)\"")>]
     member _.ThenTheRowShowsUnder(key: string, expected: string, column: string) =
-        // Other scenarios on the shared database may have accounts with the same name.
-        let users = names.UsersOf key
-
-        let isRow (cells: string list) =
-            List.contains key cells
-            && (List.isEmpty users || users |> List.exists (fun user -> List.contains user cells))
+        let isRow (cells: string list) = List.contains key cells
 
         web.Value.CheckPage(fun page ->
             // The row is looked up table by table, so the headings are those of the table holding it.
@@ -1450,6 +1458,13 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
         Assert.Equal(count, web.Value.Securities.RequestCount)
+
+    /// Each security was also quoted once when it was first stored.
+    [<Then("the refresh requested the prices of (.+)")>]
+    member _.ThenTheRefreshRequestedThePricesOf(isins: string) =
+        let expected = isins.Split ", " |> List.ofArray
+        let requested = web.Value.Securities.QuotedIsins |> List.skip expected.Length
+        Assert.Equal<string list>(expected, List.sort requested)
 
     [<Given("the web security (\\S+) is stored")>]
     member _.GivenTheWebSecurityIsStored(isin: string) =

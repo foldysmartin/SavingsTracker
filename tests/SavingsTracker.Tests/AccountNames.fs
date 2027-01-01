@@ -11,7 +11,6 @@ open SavingsTracker.Shared
 type AccountNames() =
     let suffix = Guid.NewGuid().ToString "N"
     let mutable storedUsers: Map<string, string> = Map.empty
-    let mutable accounts: Set<AccountId> = Set.empty
 
     /// The user as this scenario types it. Blank text stays blank.
     let typedUser (user: string) : string =
@@ -27,23 +26,15 @@ type AccountNames() =
         let user, account = TestAccount.parts name
         typedUser user, account
 
+    /// The user to type for a feature's name, in the feature's spelling.
+    member _.TypedUser(user: string) : string = typedUser user
+
     /// The user a feature's name stands for in this scenario.
     member _.UserOf(user: string) : NormalizedName = TestAccount.userNamed (typedUser user)
 
     /// The account a feature's name stands for in this scenario.
-    member this.AccountOf(name: string) : AccountId =
-        let accountId = this.Typed name ||> TestAccount.ownedBy
-        accounts <- accounts |> Set.add accountId
-        accountId
+    member this.AccountOf(name: string) : AccountId = this.Typed name ||> TestAccount.ownedBy
 
     /// The text of a page as the scenario expects it, with the stored name of each user named so far.
     member _.InText(text: string) : string =
         storedUsers |> Map.fold (fun (expected: string) user stored -> expected.Replace(user, stored)) text
-
-    /// The users, as they are stored, who have an account with this name in the scenario.
-    member _.UsersOf(accountName: string) : string list =
-        [
-            for accountId in accounts do
-                if NormalizedName.value accountId.Account = accountName then
-                    yield NormalizedName.value accountId.User
-        ]

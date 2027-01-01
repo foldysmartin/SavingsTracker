@@ -498,6 +498,9 @@ module Overview =
         )
         |> Option.map (readRow database)
 
-    let list (database: Query) : Account list =
-        database.query (selectAccounts + " order by c.user_name, c.account_name", [])
+    let list (database: Query) (user: NormalizedName) : Account list =
+        database.query (
+            selectAccounts + " where c.user_name = @user order by c.account_name",
+            [ "@user", boxed (NormalizedName.value user) ]
+        )
         |> List.map (readRow database)

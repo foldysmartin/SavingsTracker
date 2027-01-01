@@ -10,6 +10,7 @@ Feature: Login
       | /                                      |
       | /securities                            |
       | /rates                                 |
+      | /accounts/Anna                         |
       | /accounts/Anna/Nest%20Egg              |
       | /accounts/Anna/Nest%20Egg/transactions |
       | /rates?view=a%26b&page=2               |
@@ -83,6 +84,8 @@ Feature: Login
       | address                    |
       | /rates                     |
       | /rates?view=a%26b&page=2   |
+      | /accounts/Anna             |
+      | /accounts/Anna%20Karin     |
       | /accounts/Anna/Nest%20Egg  |
       | /accounts/Anna/Sp%C3%B6ket |
       | /accounts/Anna/50%25       |
@@ -97,7 +100,7 @@ Feature: Login
     When the visitor fills in the open login page correctly
     Then the visitor is redirected to "/rates?page=2"
 
-  Scenario Outline: A return address that is not a page of the app is replaced by the accounts list
+  Scenario Outline: A return address that is not a page of the app is replaced by the home page
     When the visitor opens "/login?returnUrl=<encoded address>"
     Then the login page returns to "/"
     When the visitor signs in correctly after changing the return address to "<encoded address>"
