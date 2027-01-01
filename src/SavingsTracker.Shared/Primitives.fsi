@@ -22,8 +22,38 @@ module CurrencyTable =
     /// Builds a table by calling the function exactly once per currency.
     val init: create: (Currency -> 'a) -> CurrencyTable<'a>
 
+/// A name in the one form it is stored and compared in: words separated by single spaces, each an
+/// upper-case letter followed by lower case.
+type NormalizedName = private NormalizedName of string
+
+module NormalizedName =
+    /// Parses a name: trims, collapses whitespace to one space, and title-cases each word. Error "name
+    /// is blank" when nothing is left.
+    val parse: text: string -> Result<NormalizedName, string>
+    /// Returns the normalized text.
+    val value: name: NormalizedName -> string
+
+/// The person who owns an account. A label, not a login.
+type User = private User of NormalizedName
+
+module User =
+    /// Parses a user as a normalized name, so two spellings that differ only in case or whitespace are
+    /// one user. Error "user is blank" for blank text.
+    val parse: text: string -> Result<User, string>
+    /// Returns the normalized text.
+    val value: user: User -> string
+
+/// The name of an account, which is unique only among the accounts of its user.
+type AccountName = private AccountName of NormalizedName
+
+module AccountName =
+    /// Parses an account name as a normalized name. Error "account name is blank" for blank text.
+    val parse: text: string -> Result<AccountName, string>
+    /// Returns the normalized text.
+    val value: accountName: AccountName -> string
+
 /// Identifies the account whose data is stored.
-type AccountId = private Account of string
+type AccountId = private Account of NormalizedName
 
 module AccountId =
     /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.

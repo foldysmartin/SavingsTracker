@@ -10,26 +10,48 @@ type Currency =
     | EUR
     | GBP
 
-type AccountId = Account of string
+type NormalizedName = NormalizedName of string
 
-module AccountId =
-    /// Parses an account id: trims, collapses whitespace to one space, and title-cases each word.
-    let parse (text: string) : Result<AccountId, string> =
+module NormalizedName =
+    let parse (text: string) : Result<NormalizedName, string> =
         if String.IsNullOrWhiteSpace text then
-            Error "account id is blank"
+            Error "name is blank"
         else
             text.Split([| ' '; '\t'; '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
             |> Array.map (fun word ->
                 let rest = word.Substring(1).ToLowerInvariant()
                 Char.ToUpperInvariant(word.[0]).ToString() + rest)
             |> String.concat " "
-            |> Account
+            |> NormalizedName
             |> Ok
 
-    /// Returns the normalized text.
+    let value (NormalizedName text: NormalizedName) : string = text
+
+type User = User of NormalizedName
+
+module User =
+    let parse (text: string) : Result<User, string> =
+        NormalizedName.parse text |> Result.map User |> Result.mapError (fun _ -> "user is blank")
+
+    let value (User name: User) : string = NormalizedName.value name
+
+type AccountName = AccountName of NormalizedName
+
+module AccountName =
+    let parse (text: string) : Result<AccountName, string> =
+        NormalizedName.parse text |> Result.map AccountName |> Result.mapError (fun _ -> "account name is blank")
+
+    let value (AccountName name: AccountName) : string = NormalizedName.value name
+
+type AccountId = Account of NormalizedName
+
+module AccountId =
+    let parse (text: string) : Result<AccountId, string> =
+        NormalizedName.parse text |> Result.map Account |> Result.mapError (fun _ -> "account id is blank")
+
     let value (accountId: AccountId) : string =
         match accountId with
-        | Account text -> text
+        | Account name -> NormalizedName.value name
 
 type Isin = Isin of string
 

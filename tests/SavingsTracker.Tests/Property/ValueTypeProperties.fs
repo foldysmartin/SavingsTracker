@@ -35,6 +35,17 @@ module ValueTypeProperties =
     let ``formatting then parsing an account id returns the same account id`` (accountId: AccountId) =
         AccountId.parse (AccountId.value accountId) = Ok accountId
 
+    [<Property>]
+    let ``formatting then parsing a normalized name returns the same name`` (name: NormalizedName) =
+        NormalizedName.parse (NormalizedName.value name) = Ok name
+
+    [<Property>]
+    let ``formatting then parsing a user returns the same user`` (user: User) = User.parse (User.value user) = Ok user
+
+    [<Property>]
+    let ``formatting then parsing an account name returns the same account name`` (accountName: AccountName) =
+        AccountName.parse (AccountName.value accountName) = Ok accountName
+
     // An exception fails a property, so these only have to call the parser.
 
     [<Property>]
@@ -55,6 +66,15 @@ module ValueTypeProperties =
 
     [<Property>]
     let ``parsing any text as an account id never throws`` (ParserInput text) = AccountId.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as a normalized name never throws`` (ParserInput text) = NormalizedName.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as a user never throws`` (ParserInput text) = User.parse text |> ignore
+
+    [<Property>]
+    let ``parsing any text as an account name never throws`` (ParserInput text) = AccountName.parse text |> ignore
 
     // Examples the properties above found.
 

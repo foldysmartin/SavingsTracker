@@ -15,6 +15,7 @@
     <Compile Include="AccountNames.fs" />
     <Compile Include="OverviewWaitTests.fs" />
     <Compile Include="AccountIdTests.fs" />
+    <Compile Include="NameTypeTests.fs" />
     <Compile Include="CurrencyTableTests.fs" />
     <Compile Include="CategoryTableTests.fs" />
     <Compile Include="RatesDownload.fs" />
