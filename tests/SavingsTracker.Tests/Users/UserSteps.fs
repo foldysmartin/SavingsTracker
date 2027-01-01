@@ -13,7 +13,7 @@ open SavingsTracker.Users
 type UserSteps() =
     let database = new DatabaseFixture()
     let names = AccountNames()
-    let mutable ownUsers: Set<User> = Set.empty
+    let mutable ownUsers: Set<NormalizedName> = Set.empty
 
     /// Creates an account and waits until the overview has it. The user is stored in the same commit, so
     /// the list is complete from then on.
@@ -43,4 +43,4 @@ type UserSteps() =
     member _.ThenTheListedUsersAre(users: string) =
         let expected = users.Split ", " |> Array.map names.UserOf |> List.ofArray
         let listed = Users.list database.ReadDatabase |> List.filter ownUsers.Contains
-        Assert.Equal<User list>(expected, listed)
+        Assert.Equal<NormalizedName list>(expected, listed)

@@ -68,7 +68,7 @@ module Accounts =
 
     /// The form that creates an account of either kind from a user, a name and a currency. It suggests the
     /// known users, and accepts any other name.
-    let private createForm (token: string) (knownUsers: User list) : XmlNode =
+    let private createForm (token: string) (knownUsers: NormalizedName list) : XmlNode =
         let suggestionsId = "known-users"
 
         form [ _method "post"; _action "/current"
@@ -79,7 +79,7 @@ module Accounts =
                 input [ _type "text"; _name "user"; _placeholder "User name"; _list suggestionsId
                         _class "rounded border border-gray-300 px-2 py-1" ]
                 datalist [ _id suggestionsId ] [
-                    for user in knownUsers -> option [ _value (User.value user) ] []
+                    for user in knownUsers -> option [ _value (NormalizedName.value user) ] []
                 ]
             ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
@@ -228,7 +228,7 @@ module Accounts =
     /// allocation, then the accounts list.
     let accountsPage
         (token: string)
-        (knownUsers: User list)
+        (knownUsers: NormalizedName list)
         (accounts: Account list)
         (allocation: Allocation)
         (banner: XmlNode option)

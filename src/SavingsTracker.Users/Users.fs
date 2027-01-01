@@ -20,10 +20,10 @@ module Users =
         reader.ReadToEnd()
 
     /// Stores a user, unless an earlier account already did.
-    let private store (database: Database) (user: User) : unit =
+    let private store (database: Database) (user: NormalizedName) : unit =
         database.execute (
             "insert into us_user (user_name) values (@user) on conflict (user_name) do nothing",
-            [ "@user", User.value user :> obj ]
+            [ "@user", NormalizedName.value user :> obj ]
         )
         |> ignore
 
@@ -33,6 +33,6 @@ module Users =
     let registerCurrentAccount (database: Database) (created: CurrentAccountCreated) : unit =
         store database created.AccountId.User
 
-    let list (database: Query) : User list =
+    let list (database: Query) : NormalizedName list =
         database.query ("select user_name from us_user order by user_name", [])
-        |> List.map (fun row -> User.parse (string row.["user_name"]) |> Result.defaultWith invalidOp)
+        |> List.map (fun row -> NormalizedName.parse (string row.["user_name"]) |> Result.defaultWith invalidOp)

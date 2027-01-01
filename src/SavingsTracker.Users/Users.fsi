@@ -21,4 +21,4 @@ module Users =
 
     /// Every stored user once, ordered by name. Empty before the first account is created. Read-only:
     /// any Query handle, including one from Connection.readDatabase, serves it.
-    val list: database: Query -> User list
+    val list: database: Query -> NormalizedName list

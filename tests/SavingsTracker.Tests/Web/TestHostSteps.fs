@@ -1254,16 +1254,16 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<Then("the new account form suggests the user \"(.+)\" once")>]
     member this.ThenTheFormSuggestsTheUserOnce(user: string) =
-        let expected = User.value (names.UserOf user)
+        let expected = NormalizedName.value (names.UserOf user)
         Assert.Single(this.SuggestedUsers(), (fun suggested -> suggested = expected)) |> ignore
 
     [<Then("the new account form does not suggest the user \"(.+)\"")>]
     member this.ThenTheFormDoesNotSuggestTheUser(user: string) =
-        Assert.DoesNotContain(User.value (names.UserOf user), this.SuggestedUsers())
+        Assert.DoesNotContain(NormalizedName.value (names.UserOf user), this.SuggestedUsers())
 
     [<Then("the page holds the user \"(.+)\" only encoded")>]
     member _.ThenThePageHoldsTheUserOnlyEncoded(user: string) =
-        let name = User.value (names.UserOf user)
+        let name = NormalizedName.value (names.UserOf user)
         Assert.Contains(name, WebUtility.HtmlDecode web.Value.LastPage)
         Assert.DoesNotContain(name, web.Value.LastPage)
 
