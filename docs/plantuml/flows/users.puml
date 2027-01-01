@@ -2,6 +2,7 @@
 title The users who own accounts
 autonumber
 participant SqliteBus
+participant "Giraffe handlers" as handler
 participant Users
 database SQLite
 
@@ -16,5 +17,15 @@ Users -> SQLite : Save the account's user, unless it is already stored (us_*)
 note right
   The user is committed together with what the other subscribers save, so a page that
   waited until Accounts.Overview knows the account also finds the user.
+end note
+
+== The home page suggests the known users ==
+handler -> Users : List the users, ordered by name (GET /, list)
+Users -> SQLite : Read the users (us_*)
+Users --> handler : Return the users
+note over handler
+  The user field of the New account form suggests them and accepts any other name.
+  Every answer that shows the home page lists them: also a refused or failed creation,
+  and a price refresh. The read goes through Connection.readDatabase: no unit of work, no events.
 end note
 @enduml

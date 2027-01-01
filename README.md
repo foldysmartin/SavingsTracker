@@ -115,7 +115,8 @@ interface, so other devices can reach the app. The traffic is plain HTTP: anyone
 read the password and the login cookie. Use it for development only.
 
 The home page lists every account that has activity
-with its cash and security count. An account's page shows its current cash, a table of holdings
+with its cash and security count. Its form for a new account suggests the users who already have
+one; any other name creates a new user. An account's page shows its current cash, a table of holdings
 per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
 transaction export. The outcome of the last import — how many transactions were stored, or the
 errors with line numbers — is shown above the table. Re-importing the same file stores nothing

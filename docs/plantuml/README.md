@@ -110,7 +110,7 @@ One diagram per focus module, with its entry points as sections.
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
 | `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `accountsHandler`, `accountPageHandler`, `Overview.list`, `Overview.read` |
-| `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount` |
+| `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount`, `renderAccounts`, `Views.Accounts.accountsPage`, `Users.list` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |

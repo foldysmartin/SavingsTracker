@@ -66,15 +66,21 @@ module Accounts =
             td [ _class "py-2 pr-4" ] [ str (totalValueText account) ]
         ]
 
-    /// The form that creates an account of either kind from a user, a name and a currency.
-    let private createForm (token: string) : XmlNode =
+    /// The form that creates an account of either kind from a user, a name and a currency. It suggests the
+    /// known users, and accepts any other name.
+    let private createForm (token: string) (knownUsers: User list) : XmlNode =
+        let suggestionsId = "known-users"
+
         form [ _method "post"; _action "/current"
                _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
             input [ _type "hidden"; _name "__RequestVerificationToken"; _value token ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                 span [] [ str "User" ]
-                input [ _type "text"; _name "user"; _placeholder "User name"
+                input [ _type "text"; _name "user"; _placeholder "User name"; _list suggestionsId
                         _class "rounded border border-gray-300 px-2 py-1" ]
+                datalist [ _id suggestionsId ] [
+                    for user in knownUsers -> option [ _value (User.value user) ] []
+                ]
             ]
             label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
                 span [] [ str "New account" ]
@@ -222,6 +228,7 @@ module Accounts =
     /// allocation, then the accounts list.
     let accountsPage
         (token: string)
+        (knownUsers: User list)
         (accounts: Account list)
         (allocation: Allocation)
         (banner: XmlNode option)
@@ -261,7 +268,7 @@ module Accounts =
             [ h1 [ _class "mb-6 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str "SavingsTracker" ] ]
             @ (banner |> Option.toList)
             @ errorLine
-            @ [ createForm token ]
+            @ [ createForm token knownUsers ]
             @ [ refreshForm token ]
             @ [ allocationSection allocation ]
             @ table

@@ -94,6 +94,9 @@
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/UserSuggestions.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.UserSuggestions.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/PagesAfterSave.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.PagesAfterSave.feature</LogicalName>
     </EmbeddedResource>

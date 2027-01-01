@@ -19,6 +19,7 @@ open SavingsTracker.Rates
 open SavingsTracker.SqliteBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
+open SavingsTracker.Users
 open SavingsTracker.Web.RequestContext
 
 /// A plain 404 that writes no body. Giraffe's RequestErrors.NOT_FOUND negotiates a response,
@@ -161,11 +162,11 @@ let accountPageHandler: string * string -> HttpHandler =
             else
                 notFound next ctx
 
-/// Renders the accounts list, with an optional banner above it.
-let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
+/// Renders the home page, with an optional banner and the reason a form on it was refused, if any.
+let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
-    Views.Accounts.accountsPage (csrfToken ctx) (Overview.list query) (Allocations.read query) banner None
+    Views.Accounts.accountsPage (csrfToken ctx) (Users.list query) (Overview.list query) (Allocations.read query) banner error
 
 /// The version every account has when it is created.
 let private createdVersion = 1
@@ -189,9 +190,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
             let listed (failure: FailureClass) (error: string) =
                 ctx.Response.StatusCode <- FailureClass.status failure
-                let query = Connection.readDatabase database.Connection
-                let accounts = Overview.list query
-                htmlView (Views.Accounts.accountsPage (csrfToken ctx) accounts (Allocations.read query) None (Some error)) next ctx
+                htmlView (renderAccounts ctx None (Some error)) next ctx
 
             match AccountAddress.parse (text "user") (text "name") with
             | Error reason -> return! listed InvalidInput reason
@@ -218,7 +217,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         match! followSave ctx accountId createdVersion with
                         | Reached -> return! htmlView (renderPage ctx accountId None [] None) next ctx
                         // The account's own page cannot be rendered before the overview knows the account.
-                        | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating)) next ctx
+                        | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating) None) next ctx
                     | Refused Conflict -> return! listed Conflict "That user already has an account with that name."
                     | Refused failure -> return! listed failure "The account could not be created."
                     | Threw -> return! listed Failed "The account could not be created."
@@ -226,7 +225,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 
 /// Lists every account that has activity.
 let accountsHandler: HttpHandler =
-    fun next ctx -> htmlView (renderAccounts ctx None) next ctx
+    fun next ctx -> htmlView (renderAccounts ctx None None) next ctx
 
 /// Refreshes the price of every security some savings account still holds shares of, as of the
 /// clock's local date.
@@ -260,10 +259,10 @@ let pricesRefreshHandler: HttpHandler =
             if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
                 ctx.Response.StatusCode <- FailureClass.status Failed
 
-            htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report))) next ctx
+            htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report)) None) next ctx
         | Error() ->
             ctx.Response.StatusCode <- FailureClass.status Failed
-            htmlView (renderAccounts ctx (Some(Views.Banner.failure "The prices could not be refreshed."))) next ctx
+            htmlView (renderAccounts ctx (Some(Views.Banner.failure "The prices could not be refreshed.")) None) next ctx
 
 /// Renders the rates page from the latest rates, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
