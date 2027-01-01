@@ -221,5 +221,11 @@ module ManualEntry =
             resolveSecurity sources database transaction
             |> Result.bind (fun () -> apply logger database accountId transaction)
         with error ->
-            logger.LogError(error, "Storing a transaction for {Account} failed.", AccountAddress.title accountId)
+            logger.LogError(
+                error,
+                "Storing a transaction for {User} – {Account} failed.",
+                User.value accountId.User,
+                AccountName.value accountId.Account
+            )
+
             Error(Failed, "The transaction could not be saved.")

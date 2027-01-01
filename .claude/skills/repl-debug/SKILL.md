@@ -71,7 +71,12 @@ committed (fun database ->
     ] do
         database.execute (script, []) |> ignore)
 
-let accountId = AccountId.parse "PROBE" |> Result.defaultWith failwith
+let accountId =
+    {
+        User = User.parse "PROBE" |> Result.defaultWith failwith
+        Account = AccountName.parse "PROBE" |> Result.defaultWith failwith
+    }
+
 let amount = Money.parse SEK "1000.00" |> Result.defaultWith failwith
 
 printfn "created: %A" (committed (fun database -> Transactions.create bus.send database accountId SEK))

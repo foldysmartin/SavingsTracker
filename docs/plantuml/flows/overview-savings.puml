@@ -41,18 +41,18 @@ note right: Only for the account currencies of those positions.
 overview -> SQLite : Save each position's value (ov_*)
 
 == Home page: GET / ==
-handler -> overview : List the accounts (list)
+handler -> overview : List the accounts, ordered by user and name (list)
 overview -> SQLite : Read the accounts and their positions (ov_*)
 overview --> handler : Return the accounts
 note right: The home page also shows the allocation table, read by Overview.Allocations: see allocations-update.
 
-== Account page: GET /accounts/{name} ==
+== Account page: GET /accounts/{user}/{account} ==
 handler -> overview : List the accounts to check this one was created (list)
 handler -> overview : Read the account's overview (read)
 overview -> SQLite : Read the account, its cash and its positions (ov_*)
 overview --> handler : Return the account
 note right
-  The handler responds with 404 when the name is not a valid account name
+  The handler responds with 404 when the user or the account name is blank,
   or the account was never created.
   After a save the page reads the account again until it has the saved version:
   see transactions, import-avanza-export and update-current-account.

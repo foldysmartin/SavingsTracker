@@ -48,6 +48,7 @@ Feature: Pages after a save
     And the page is titled "SavingsTracker"
     And the page reports "Saved. Totals are still updating; reload to see them."
     And the application logged the error "The overview of Saver – Behind Savings did not reach version 1 in time; its version is none."
+    And an error was logged about the account "Behind Savings"
     And the account "Behind Savings" is stored
     And only the SavingsAccountCreated message is set aside
 
@@ -60,6 +61,7 @@ Feature: Pages after a save
     And the page is titled "SavingsTracker"
     And the page reports "Saved. Totals are still updating; reload to see them."
     And the application logged the error "The overview of Saver – Behind Current did not reach version 1 in time; its version is none."
+    And an error was logged about the account "Behind Current"
     And the account "Behind Current" is stored
     And only the CurrentAccountCreated message is set aside
 

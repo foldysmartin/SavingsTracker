@@ -149,6 +149,7 @@ Feature: Home page
     And the page reports "Import failed."
     And the page reports "The import could not be saved."
     And the application logged the error "broken_disk"
+    And an error was logged about the account "Unwritten Import"
     And the web account "Unwritten Import" has no transactions
     When the database works again
     And I add a transaction to "Unwritten Import"

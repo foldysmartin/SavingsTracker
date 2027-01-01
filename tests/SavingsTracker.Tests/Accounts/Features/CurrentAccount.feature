@@ -40,21 +40,44 @@ Feature: Current accounts
     When I create a current account named "Current Answered"
     Then the response status is 200
 
-  Scenario: A blank name is refused as invalid input
-    When I create a current account named " "
+  Scenario: A blank account name is refused as invalid input
+    When I create a current account named " " for the user "Anna"
     Then the response status is 400
     And the page reports "account name is blank"
+
+  Scenario: A blank user is refused as invalid input
+    When I create a current account named "Current Userless" for the user " "
+    Then the response status is 400
+    And the page reports "user is blank"
+
+  Scenario: Only the user is reported when both names are blank
+    When I create a current account named "" for the user ""
+    Then the response status is 400
+    And the page reports "user is blank"
+    And the page does not report "account name is blank"
 
   Scenario: An unsupported currency is refused as invalid input
     When I create a current account in the currency "NOK" named "Current Currency Refused"
     Then the response status is 400
     And the page reports "unsupported currency: NOK"
 
+  Scenario: Another spelling of an account that exists is a conflict
+    Given a current account named "Anna / Current Spelled"
+    When I create a current account named "anna / CURRENT  spelled"
+    Then the response status is 409
+    And the page reports "That user already has an account with that name."
+
+  Scenario: Another user can have an account with the same name
+    Given a current account named "Anna / Current Shared"
+    When I create a current account named "Erik / Current Shared"
+    Then the response status is 200
+    And the page is titled "Erik – Current Shared"
+
   Scenario: Creating an account that exists is a conflict
     Given a current account named "Current Twice"
     When I create a current account named "Current Twice"
     Then the response status is 409
-    And the page reports "An account with that name already exists."
+    And the page reports "That user already has an account with that name."
 
   Scenario: An account whose message cannot be stored is a failed save
     # Own database: its broken storage would fail the saves of other tests.

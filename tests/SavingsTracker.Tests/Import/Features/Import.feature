@@ -837,6 +837,16 @@ Feature: AVANZA transaction import
     And the dividend on 2026-05-13 has an adr fee of 0.28
     And the dividend on 2026-08-20 has an adr fee of 0.00
 
+  Scenario: An account that was never created is named with its user
+    Given an account that was never created
+    And the CSV
+      """
+      Datum;Typ av transaktion;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage;ISIN
+      2025-08-29;Insättning;;;1000;SEK;;
+      """
+    When I import the file into it
+    Then the import reports that the user's account has not been created
+
   Scenario: Redemption rows in different currencies are refused
     Given a fresh account
     And the CSV

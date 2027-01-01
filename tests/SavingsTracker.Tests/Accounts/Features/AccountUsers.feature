@@ -75,6 +75,21 @@ Feature: Accounts of several users
     Then the response status is 200
     And the page is titled "Anna – Avanza"
 
+  Scenario Outline: An address that names no account is a missing page for every page and form
+    Given a savings account named "Anna / Avanza"
+    And a current account named "Anna / Wallet"
+    When I open the home page
+    Then every page and form below "<address>" is missing
+
+    Examples:
+      | address                |
+      | /accounts/Erik/Avanza  |
+      | /accounts/Anna/Unknown |
+      | /accounts/%20/Avanza   |
+      | /accounts/Anna/%20     |
+      | /accounts/Avanza       |
+      | /accounts/Wallet       |
+
   Scenario: An account can be called Transactions
     Given a savings account named "Anna / Transactions"
     When I open the account page for "Anna / Transactions"

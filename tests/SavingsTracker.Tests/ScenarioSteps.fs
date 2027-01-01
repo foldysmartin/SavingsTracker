@@ -133,6 +133,15 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
         applyOutcome <-
             Some(Transactions.apply (fun _ _ -> Ok()) work.Database accountId transactions)
 
+    let importCsv () =
+        listedBefore <- securities.Value.ListedIsins.Length
+        quotedBefore <- securities.Value.QuotedIsins.Length
+
+        let sources = SecurityServices.sourcesAt securities.Value.Url
+
+        // Import.parse opens, commits and rolls back its own units of work on the connection.
+        importOutcome <- Some(Import.parse sources database.Bus database.Connection accountId csv)
+
     // Shared setup
 
     [<Given("a fresh account")>]
@@ -146,14 +155,10 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
     [<When("I import the file")>]
     member this.WhenIImportTheFile() =
         ensureAccount ()
+        importCsv ()
 
-        listedBefore <- securities.Value.ListedIsins.Length
-        quotedBefore <- securities.Value.QuotedIsins.Length
-
-        let sources = SecurityServices.sourcesAt securities.Value.Url
-
-        // Import.parse opens, commits and rolls back its own units of work on the connection.
-        importOutcome <- Some(Import.parse sources database.Bus database.Connection accountId csv)
+    [<When("I import the file into it")>]
+    member _.WhenIImportTheFileIntoIt() = importCsv ()
 
     [<When("I import the file with (CRLF|CR) line endings")>]
     member this.WhenIImportTheFileWithLineEndings(name: string) =
@@ -491,6 +496,13 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
     member _.ThenTheLastImportMadeNoRequests() =
         Assert.Empty(securities.Value.ListedIsins |> List.skip listedBefore)
         Assert.Empty(securities.Value.QuotedIsins |> List.skip quotedBefore)
+
+    [<Then("the import reports that the user's account has not been created")>]
+    member _.ThenTheImportReportsTheUncreatedAccount() =
+        let reason =
+            sprintf "account %s of user %s has not been created" (AccountName.value accountId.Account) (User.value accountId.User)
+
+        Assert.Equal(Some(Error [ ImportError.Storage reason ]), importOutcome)
 
     [<Then("the import reports only that (\\S+) could not be resolved")>]
     member _.ThenTheImportReportsUnresolved(isin: string) =

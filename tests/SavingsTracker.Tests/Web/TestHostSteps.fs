@@ -88,11 +88,13 @@ module private Feed =
   </Cube>
 </gesmes:Envelope>"""
 
-/// One entry the application logged: its level, its message and the exception it carried, if any.
+/// One entry the application logged: its level, its message, the values the message was filled with and
+/// the exception it carried, if any.
 type LogEntry =
     {
         Level: LogLevel
         Message: string
+        Properties: Map<string, string>
         Error: exn option
     }
 
@@ -104,7 +106,19 @@ type private CapturingLogger(entries: Collections.Concurrent.ConcurrentQueue<Log
         member _.IsEnabled(_: LogLevel) = true
 
         member _.Log<'state>(level: LogLevel, _: EventId, state: 'state, error: exn | null, formatter: Func<'state, exn | null, string>) =
-            entries.Enqueue { Level = level; Message = formatter.Invoke(state, error); Error = Option.ofObj error }
+            let properties =
+                match box state with
+                | :? seq<Collections.Generic.KeyValuePair<string, obj>> as values ->
+                    values |> Seq.map (fun value -> value.Key, string value.Value) |> Map.ofSeq
+                | _ -> Map.empty
+
+            entries.Enqueue
+                {
+                    Level = level
+                    Message = formatter.Invoke(state, error)
+                    Properties = properties
+                    Error = Option.ofObj error
+                }
 
 /// Keeps what the application logs, so a scenario can check that a failure was reported.
 type private CapturingLoggerProvider() =
@@ -568,6 +582,10 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     /// Posts the accounts list's create form to path and returns the response status.
     [<When("I create a savings account named \"([^\"]+)\"")>]
     member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
+
+    [<When("I create a (savings|current) account named \"([^\"]*)\" for the user \"([^\"]*)\"")>]
+    member this.WhenICreateAnAccountForTheUser(kind: string, name: string, user: string) =
+        this.CreateAccountAt("/" + kind, sprintf "%s / %s" user name, "SEK")
 
     member private this.CreateAccountAt(path: string, name: string, currency: string) =
         let _, page = (web.Value.Get "/").Result
@@ -1187,6 +1205,35 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
         web.Value.LastStatus <- List.last statuses
 
+    /// Asks for the account's page and its log, and posts each of its forms with a valid token.
+    [<Then("every page and form below \"([^\"]+)\" is missing")>]
+    member _.ThenEveryPageAndFormIsMissing(address: string) =
+        let address = names.InText address
+        let token = "__RequestVerificationToken", web.Value.TokenOf web.Value.LastPage
+        let deposit = [ token; "kind", "Deposit"; "date", "2025-09-01"; "amount", "1.00"; "currency", "SEK" ]
+
+        let answers =
+            [
+                "page", web.Value.Get(address).Result |> fst
+                "log", web.Value.Get(address + "/transactions").Result |> fst
+                "transaction", web.Value.PostForm(address + "/transactions", deposit).Result |> fst
+                "cash", web.Value.PostForm(address + "/cash", [ token; "version", "1"; "amount", "1.00" ]).Result |> fst
+                "import", web.Value.PostFile(address + "/import", "file", "export.csv", "", [ token ]).Result |> fst
+            ]
+
+        Assert.Equal<(string * int) list>(answers |> List.map (fun (request, _) -> request, 404), answers)
+
+    [<Then("the new account form posts the fields \"([^\"]+)\"")>]
+    member _.ThenTheNewAccountFormPosts(expected: string) =
+        let form = Regex.Match(web.Value.LastPage, "<form[^>]*action=\"/current\".*?</form>", RegexOptions.Singleline)
+        Assert.True(form.Success, "The page has no form for a new account.")
+
+        let posted =
+            [ for field in Regex.Matches(form.Value, "<(?:input|select)[^>]*name=\"([^\"]+)\"") -> field.Groups.[1].Value ]
+            |> List.filter (fun field -> field <> "__RequestVerificationToken")
+
+        Assert.Equal(expected, String.concat ", " posted)
+
     [<Then("the last manual response is 429")>]
     member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.Value.LastStatus)
 
@@ -1404,6 +1451,17 @@ type TestHostSteps(scenario: ScenarioDatabase) =
                     || entry.Error |> Option.exists (fun error -> error.Message.Contains text)))
 
         Assert.True(found, sprintf "No error mentioning %s was logged. Logged: %A" text web.Value.Logged)
+
+    [<Then("an error was logged about the account \"([^\"]+)\"")>]
+    member _.ThenAnErrorWasLoggedAboutTheAccount(name: string) =
+        let accountId = names.AccountOf name
+
+        let isAboutTheAccount (entry: LogEntry) =
+            entry.Level = LogLevel.Error
+            && entry.Properties.TryFind "User" = Some(User.value accountId.User)
+            && entry.Properties.TryFind "Account" = Some(AccountName.value accountId.Account)
+
+        Assert.Contains(web.Value.Logged, isAboutTheAccount)
 
     [<When("I open the securities page")>]
     member _.WhenIOpenTheSecuritiesPage() =

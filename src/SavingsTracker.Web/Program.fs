@@ -68,8 +68,9 @@ let private followSave (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: 
         | Behind version ->
             (loggerOf ctx)
                 .LogError(
-                    "The overview of {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
-                    AccountAddress.title accountId,
+                    "The overview of {User} – {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
+                    User.value accountId.User,
+                    AccountName.value accountId.Account,
                     savedVersion,
                     version |> Option.map string |> Option.defaultValue "none"
                 )
@@ -121,7 +122,14 @@ let importHandler: string * string -> HttpHandler =
                             try
                                 SavingsTracker.Avanza.Import.Import.parse sources database.Bus database.Connection target text
                             with error ->
-                                (loggerOf ctx).LogError(error, "Importing into {Account} failed.", AccountAddress.title target)
+                                (loggerOf ctx)
+                                    .LogError(
+                                        error,
+                                        "Importing into {User} – {Account} failed.",
+                                        User.value target.User,
+                                        AccountName.value target.Account
+                                    )
+
                                 Error [ SavingsTracker.Avanza.Import.ImportError.Storage "The import could not be saved." ]
 
                         match parsed with
@@ -211,7 +219,7 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         | Reached -> return! htmlView (renderPage ctx accountId None [] None) next ctx
                         // The account's own page cannot be rendered before the overview knows the account.
                         | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating)) next ctx
-                    | Refused Conflict -> return! listed Conflict "An account with that name already exists."
+                    | Refused Conflict -> return! listed Conflict "That user already has an account with that name."
                     | Refused failure -> return! listed failure "The account could not be created."
                     | Threw -> return! listed Failed "The account could not be created."
         }

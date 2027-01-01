@@ -7,7 +7,7 @@ database SQLite
 participant SqliteBus
 
 == Create the account ==
-handler -> current : Create the account with its name and currency (POST /current)
+handler -> current : Create the account with its user, name and currency (POST /current)
 current -> SQLite : Save the current account (ca_*)
 current -> SqliteBus : Announce the new account (CurrentAccountCreated)
 handler -> SQLite : Commit, or roll back on failure
@@ -15,12 +15,12 @@ note over handler
   When saved, the page first waits until Accounts.Overview has version 1 of the account, for at most
   2 seconds. After that it shows the account list, saying that the totals are still updating (200),
   and an error is logged with both versions.
-  On a failure the account list is shown with a banner and a status: invalid name or currency (400) ·
-  AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
+  On a failure the account list is shown with a banner and a status: invalid user, name or currency (400) ·
+  the user already has an account with that name, AlreadyExists (409) · the account or its message could not be stored, rolled back (500).
 end note
 
 == Set the cash ==
-handler -> current : Set the account's cash amount (POST /accounts/{name}/cash)
+handler -> current : Set the account's cash amount (POST /accounts/{user}/{account}/cash)
 note right
   The amount and the account version the page showed are parsed
   before the unit of work starts.

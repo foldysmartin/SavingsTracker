@@ -246,7 +246,7 @@ type AccountConcurrencyTests(app: SharedApplication) =
 
             let created =
                 together (create (fst currencies)) (create (snd currencies))
-                |> assertOneSaved "An account with that name already exists." currencies
+                |> assertOneSaved "That user already has an account with that name." currencies
 
             Assert.Equal(Currency.code created, storedColumn table "currency" accountId)
 
