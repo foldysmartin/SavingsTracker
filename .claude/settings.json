@@ -122,13 +122,21 @@
       "Bash(gh repo delete*)",
       "Bash(gh secret *)",
       "Bash(gh workflow *)",
+      "Bash(gh ruleset*)",
+      "Bash(gh api *-X DELETE*)",
+      "Bash(gh api *-X PUT*)",
+      "Bash(gh api *--method DELETE*)",
+      "Bash(gh api *--method PUT*)",
       "Bash(gh auth token*)",
       "Bash(gh auth login*)",
       "Bash(git commit * --amend * )",
       "Bash(git reset --hard *)",
       "Bash(git clean *)",
       "Bash(rm -rf /*)",
-      "Bash(sudo *)"
+      "Bash(sudo *)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.git-credentials)"
     ],
     "additionalDirectories": [
       "/dev",
