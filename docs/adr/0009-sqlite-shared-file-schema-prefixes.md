@@ -8,8 +8,8 @@ Accepted
 
 The tracker is local and single-user. The data it keeps — transactions and the position they
 sum up to — fits comfortably in an embedded database, and a server would add operations work
-the application does not need. Two modules must write to the same database so an import and
-its overview update commit together.
+the application does not need. The modules share one database because a change and the messages
+about it must commit together; see [0012](0012-durable-messaging.md).
 
 ## Decision
 
