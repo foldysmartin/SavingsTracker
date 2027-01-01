@@ -57,6 +57,6 @@ handler -> handler : Format each value as an amount and each share as a percenta
 note over handler
   The read goes through Connection.readDatabase: no unit of work and no events.
   The page lists Stocks, Bonds, Gold, CTA and Cash, then Uncategorised only when its value is not zero, then the total.
-  The accounts list on the same page is read by Accounts.Overview: see overview-savings.
+  The users on the same page are read by Users: see users.
 end note
 @enduml

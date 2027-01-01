@@ -87,7 +87,7 @@ module FeatureTests =
             theories "SavingsTracker.Tests.Accounts.Features.Accounts.feature"
 
         [<Theory; MemberData(nameof AccountsFeature.Scenarios)>]
-        member _.``Accounts list scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+        member _.``User page scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
     type AccountDetailFeature() =

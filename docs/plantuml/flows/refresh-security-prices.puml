@@ -49,7 +49,7 @@ end note
 Securities -> SQLite : Commit the security
 Securities --> handler : Return the report (to the handler or the service)
 note over handler
-  Shows the accounts list again with a banner: the counts, the throttling and each failure,
+  Shows the home page again with a banner: the counts, the throttling and each failure,
   or "Already up to date." when nothing was due. The status is 200, or 500 for
   any failure, for throttling, or for an exception. The page does not wait for the subscribers.
 end note

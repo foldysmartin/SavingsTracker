@@ -125,4 +125,4 @@ module Overview =
     /// Lists the user's accounts, ordered by account name. An account is listed from its creation, before
     /// it has any transaction. Empty for a user without accounts. Read-only: any Query handle,
     /// including one from Connection.readDatabase, serves it.
-    val list: database: Query -> user: User -> Account list
+    val list: database: Query -> user: NormalizedName -> Account list

@@ -21,9 +21,12 @@ module Account =
             tab "Transactions" (AccountAddress.transactionsPath accountId)
         ]
 
-    /// The page heading naming the account.
+    /// The page heading: the account's title, with the user linking to the page of their accounts.
     let header (accountId: AccountId) : XmlNode =
-        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (AccountAddress.title accountId) ]
+        h1 [ _class "mb-4 text-4xl font-extrabold tracking-tight text-gray-900" ] [
+            a [ _href (AccountAddress.userPath accountId.User); _class "underline" ] [ str (NormalizedName.value accountId.User) ]
+            str (sprintf " – %s" (NormalizedName.value accountId.Account))
+        ]
 
     /// Whether the security is priced in another currency than the account holds.
     let private hasLocalValue (security: Security) =

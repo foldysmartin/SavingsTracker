@@ -33,10 +33,6 @@ let private notFound: HttpHandler =
 let private accountExists (database: AppDatabase) (accountId: AccountId) =
     Overview.read (Connection.readDatabase database.Connection) accountId |> Option.isSome
 
-/// The accounts of every user, ordered by user and then by account name.
-let private accountsOfEveryUser (query: Query) : Account list =
-    Users.list query |> List.collect (Overview.list query)
-
 /// Renders an account's overview, with an optional banner above it. A failed POST passes what it
 /// posted, so the form keeps the input and the fields that kind uses stay visible.
 let private renderPage (ctx: Microsoft.AspNetCore.Http.HttpContext) (target: AccountId) (banner: XmlNode option) (fieldErrors: (string * string) list) (posted: Api.TransactionForm option) =
@@ -159,11 +155,23 @@ let accountPageHandler: string * string -> HttpHandler =
             else
                 notFound next ctx
 
+/// Lists one user's accounts. A blank user, or one without accounts, is a missing page.
+let userPageHandler (rawUser: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        match NormalizedName.parse rawUser with
+        | Error _ -> notFound next ctx
+        | Ok user ->
+            let database = ctx.GetService<AppDatabase>()
+
+            match Overview.list (Connection.readDatabase database.Connection) user with
+            | [] -> notFound next ctx
+            | accounts -> htmlView (Views.UserAccounts.userPage user accounts) next ctx
+
 /// Renders the home page, with an optional banner and the reason a form on it was refused, if any.
-let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
+let private renderHome (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
-    Views.Accounts.accountsPage (csrfToken ctx) (Users.list query) (accountsOfEveryUser query) (Allocations.read query) banner error
+    Views.Home.homePage (csrfToken ctx) (Users.list query) (Allocations.read query) banner error
 
 /// The version every account has when it is created.
 let private createdVersion = 1
@@ -173,7 +181,7 @@ type private AccountKind =
     | SavingsAccount
     | CurrentAccountKind
 
-/// Creates an account from the posted user, name and currency, then renders its page or the list.
+/// Creates an account from the posted user, name and currency, then renders its page or the home page.
 let private createAccountHandler (kind: AccountKind) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
         task {
@@ -185,15 +193,15 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                 | true, values when values.Count > 0 -> string values.[0]
                 | _ -> ""
 
-            let listed (failure: FailureClass) (error: string) =
+            let refused (failure: FailureClass) (error: string) =
                 ctx.Response.StatusCode <- FailureClass.status failure
-                htmlView (renderAccounts ctx None (Some error)) next ctx
+                htmlView (renderHome ctx None (Some error)) next ctx
 
             match AccountAddress.parse (text "user") (text "name") with
-            | Error reason -> return! listed InvalidInput reason
+            | Error reason -> return! refused InvalidInput reason
             | Ok accountId ->
                 match Currency.parse (text "currency") with
-                | Error reason -> return! listed InvalidInput reason
+                | Error reason -> return! refused InvalidInput reason
                 | Ok currency ->
                     let outcome =
                         UnitOfWorkGuard.run (loggerOf ctx) (sprintf "Creating the account %s" (AccountAddress.title accountId)) database.Connection (fun work ->
@@ -214,21 +222,24 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
                         match! followSave ctx accountId createdVersion with
                         | Reached -> return! htmlView (renderPage ctx accountId None [] None) next ctx
                         // The account's own page cannot be rendered before the overview knows the account.
-                        | Behind _ -> return! htmlView (renderAccounts ctx (Some Views.Banner.stillUpdating) None) next ctx
-                    | Refused Conflict -> return! listed Conflict "That user already has an account with that name."
-                    | Refused failure -> return! listed failure "The account could not be created."
-                    | Threw -> return! listed Failed "The account could not be created."
+                        | Behind _ -> return! htmlView (renderHome ctx (Some Views.Banner.stillUpdating) None) next ctx
+                    | Refused Conflict -> return! refused Conflict "That user already has an account with that name."
+                    | Refused failure -> return! refused failure "The account could not be created."
+                    | Threw -> return! refused Failed "The account could not be created."
         }
 
-/// Lists every account that has activity.
-let accountsHandler: HttpHandler =
-    fun next ctx -> htmlView (renderAccounts ctx None None) next ctx
+/// Shows the home page.
+let homeHandler: HttpHandler =
+    fun next ctx -> htmlView (renderHome ctx None None) next ctx
 
 /// Refreshes the price of every security some user's savings account still holds shares of, as of
 /// the clock's local date.
 let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (database: AppDatabase) : RefreshReport =
+    let query = Connection.readDatabase database.Connection
+
     let held =
-        accountsOfEveryUser (Connection.readDatabase database.Connection)
+        Users.list query
+        |> List.collect (Overview.list query)
         |> List.collect (function
             | Account.Savings savings -> savings.Securities
             | Account.Current _ -> [])
@@ -238,7 +249,7 @@ let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (
     let today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime)
     Securities.refreshPrices sources database.Bus database.Connection today held
 
-/// Refreshes the held securities' prices and re-renders the accounts list with the outcome. Each
+/// Refreshes the held securities' prices and re-renders the home page with the outcome. Each
 /// security commits in a unit of work of its own, so a failure never loses what was refreshed.
 let pricesRefreshHandler: HttpHandler =
     fun next (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
@@ -256,10 +267,10 @@ let pricesRefreshHandler: HttpHandler =
             if not (List.isEmpty report.Failed && List.isEmpty report.NotAttempted) then
                 ctx.Response.StatusCode <- FailureClass.status Failed
 
-            htmlView (renderAccounts ctx (Some(Views.Accounts.refreshOutcome report)) None) next ctx
+            htmlView (renderHome ctx (Some(Views.Home.refreshOutcome report)) None) next ctx
         | Error() ->
             ctx.Response.StatusCode <- FailureClass.status Failed
-            htmlView (renderAccounts ctx (Some(Views.Banner.failure "The prices could not be refreshed.")) None) next ctx
+            htmlView (renderHome ctx (Some(Views.Banner.failure "The prices could not be refreshed.")) None) next ctx
 
 /// Renders the rates page from the latest rates, with an optional banner above the table.
 let private renderRates (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) : XmlNode =
@@ -364,6 +375,9 @@ let categoryHandler (rawIsin: string) : HttpHandler =
 
 /// A route that addresses one account by its user and its name, in a path segment each.
 type private AccountRoute = PrintfFormat<string -> string -> HttpHandler, unit, string, HttpHandler, string * string>
+
+/// The route of the page with one user's accounts.
+let private userRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s"
 
 /// The route of one account's page.
 let private accountRoute: AccountRoute = "/accounts/%s/%s"
@@ -486,7 +500,7 @@ let webApp: HttpHandler =
             GET >=> route "/logout" >=> Csrf.generateCsrfToken >=> Api.Login.logoutPageHandler
             POST >=> route "/logout" >=> validateCsrfToken >=> Api.Login.signOutHandler
 
-            route "/" >=> Csrf.generateCsrfToken >=> accountsHandler
+            route "/" >=> Csrf.generateCsrfToken >=> homeHandler
 
             POST >=> route "/current" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler CurrentAccountKind
             POST >=> route "/savings" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> createAccountHandler SavingsAccount
@@ -498,6 +512,7 @@ let webApp: HttpHandler =
             GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
             POST >=> route "/rates/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
             GET >=> routef transactionsRoute transactionsHandler
+            GET >=> routef userRoute userPageHandler
             GET >=> routef accountRoute (fun account -> Csrf.generateCsrfToken >=> accountPageHandler account)
             POST >=> routef transactionsRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler account)
             POST >=> routef importRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler account)

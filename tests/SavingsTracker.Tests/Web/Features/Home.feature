@@ -1,13 +1,31 @@
 Feature: Home page
-  The home page lists the accounts and accepts an export upload.
+  The home page lists the users, creates accounts and shows the allocation.
+
+  Scenario: Without users the page says how to start
+    # Own database: the shared one holds the users of other tests.
+    Given a database of its own
+    When I open the home page
+    Then the page reports "No accounts yet. Create one to get started."
+
+  Scenario: The users are listed by name instead of their accounts
+    Given a savings account named "Erik / Hidden At Home"
+    And a current account named "Anna / Hidden At Home"
+    And a savings account named "Anna / Also Hidden At Home"
+    When I open the home page
+    Then the home page lists the users Anna, Erik
+    And the page does not report "No accounts yet."
+    And the page does not report "Hidden At Home"
+    And the page does not report "Total value"
+    When I follow the link "Anna"
+    Then the page is titled "Anna"
 
   Scenario: The home page renders
     Given a web account named "Home Page Account"
     And the web account has a deposit of 100.00 on 2025-09-01
     When I open the home page
     Then the page is titled "SavingsTracker"
-    And the page reports "Account"
-    And the page reports "Securities"
+    And the page reports "Saver"
+    And the page reports "New account"
 
   Scenario: Importing a file renders the count
     Given a web account named "Avanza" exists and its page has been opened

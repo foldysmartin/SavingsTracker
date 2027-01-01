@@ -73,7 +73,7 @@ Feature: Account overview
     When I create a savings account named "<name>"
     Then the response status is 200
     And the page is titled "Saver – <name>"
-    When I open "<name>" from the accounts list
+    When I open "<name>" from its user's page
     Then the response status is 200
     And the page is titled "Saver – <name>"
     When I follow the link "Transactions"

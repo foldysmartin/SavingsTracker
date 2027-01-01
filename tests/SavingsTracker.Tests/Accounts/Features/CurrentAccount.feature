@@ -27,7 +27,7 @@ Feature: Current accounts
   Scenario: Both kinds are listed together
     Given a savings account named "Current Mixed Savings"
     And a current account named "Current Mixed Current"
-    When I open the accounts list
+    When I open the page of the user "Saver"
     Then the row "Current Mixed Savings" shows "Savings" under "Kind"
     And the row "Current Mixed Current" shows "Current" under "Kind"
 

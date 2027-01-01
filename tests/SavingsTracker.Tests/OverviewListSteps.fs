@@ -113,7 +113,7 @@ type OverviewListSteps() =
     member _.ThenTheListedAccountsAre(expected: string) =
         let listed = listedIds ()
         Assert.All(listed, (fun accountId -> Assert.Equal(listedUser, accountId.User)))
-        Assert.Equal(expected, listed |> List.map (fun accountId -> AccountName.value accountId.Account) |> String.concat ", ")
+        Assert.Equal(expected, listed |> List.map (fun accountId -> NormalizedName.value accountId.Account) |> String.concat ", ")
 
     [<Then("no accounts are listed")>]
     member _.ThenNoAccountsAreListed() = Assert.Empty(accountList ())

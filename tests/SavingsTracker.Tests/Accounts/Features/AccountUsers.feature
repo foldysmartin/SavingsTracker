@@ -60,11 +60,11 @@ Feature: Accounts of several users
   Scenario: Each user's account has a page and a row of its own
     When I create a savings account named "Anna / Avanza"
     And I create a current account named "Erik / Avanza"
-    And I open "Anna / Avanza" from the accounts list
+    And I open "Anna / Avanza" from its user's page
     Then the response status is 200
     And the page is titled "Anna – Avanza"
     And the page reports "No securities yet."
-    When I open "Erik / Avanza" from the accounts list
+    When I open "Erik / Avanza" from its user's page
     Then the response status is 200
     And the page is titled "Erik – Avanza"
     And the page reports "Set cash"

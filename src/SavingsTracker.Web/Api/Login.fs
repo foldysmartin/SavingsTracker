@@ -167,7 +167,7 @@ module Login =
         Char.IsAscii character && not (Char.IsControl character) && character <> '\\'
 
     /// Keeps a submitted return address that stays inside the app and replaces any other with the
-    /// accounts list. A browser reads ``//host`` and ``/\host`` as another site, and drops tabs and
+    /// home page. A browser reads ``//host`` and ``/\host`` as another site, and drops tabs and
     /// line breaks before it looks.
     let private safeReturnPath (returnUrl: string) : string =
         let isPathInApp = returnUrl.StartsWith '/' && not (returnUrl.StartsWith("//", StringComparison.Ordinal))
