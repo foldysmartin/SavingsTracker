@@ -32,14 +32,12 @@ type AccountId = { User: NormalizedName; Account: NormalizedName }
 type Isin = Isin of string
 
 module Isin =
-    let private pattern = Regex(@"^[A-Z]{2}[A-Z0-9]{9}[0-9]$", RegexOptions.Compiled)
-
     let parse (text: string) : Result<Isin, string> =
         if String.IsNullOrWhiteSpace text then
             Error "ISIN is blank"
         elif text.Length <> 12 then
             Error(sprintf "ISIN must be 12 characters but was %d: %s" text.Length text)
-        elif not (pattern.IsMatch text) then
+        elif not (Regex.IsMatch(text, @"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")) then
             Error(sprintf "ISIN must be two letters, nine alphanumeric characters and a digit: %s" text)
         else
             Ok(Isin text)

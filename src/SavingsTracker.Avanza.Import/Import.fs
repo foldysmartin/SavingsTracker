@@ -37,18 +37,6 @@ type private Row =
     }
 
 module private Csv =
-    let private requiredHeaders =
-        [
-            "Datum"
-            "Typ av transaktion"
-            "Antal"
-            "Kurs"
-            "Belopp"
-            "Transaktionsvaluta"
-            "Courtage"
-            "ISIN"
-        ]
-
     /// The lines of the text, each with its 1-based number.
     let private numberedLines (text: string) =
         use reader = new StringReader(text)
@@ -84,6 +72,18 @@ module private Csv =
                 split headerLine
                 |> Array.mapi (fun index name -> name.Trim(), index)
                 |> Map.ofArray
+
+            let requiredHeaders =
+                [
+                    "Datum"
+                    "Typ av transaktion"
+                    "Antal"
+                    "Kurs"
+                    "Belopp"
+                    "Transaktionsvaluta"
+                    "Courtage"
+                    "ISIN"
+                ]
 
             let missing =
                 requiredHeaders
