@@ -500,8 +500,8 @@ module Import =
                 Storage(
                     sprintf
                         "account %s of user %s has not been created"
-                        (AccountName.value accountId.Account)
-                        (User.value accountId.User)
+                        (NormalizedName.value accountId.Account)
+                        (NormalizedName.value accountId.User)
                 )
             ]
         | TransactionError.UnknownSecurity isin -> [ Storage(sprintf "The security %s is not known." (Isin.value isin)) ]

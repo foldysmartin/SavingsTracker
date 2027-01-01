@@ -19,7 +19,7 @@ type AccountNames() =
             user
         else
             let typed = sprintf "%s %s" user suffix
-            storedUsers <- storedUsers |> Map.add user (User.value (TestAccount.userNamed typed))
+            storedUsers <- storedUsers |> Map.add user (NormalizedName.value (TestAccount.userNamed typed))
             typed
 
     /// The user and the account name to type for a feature's name, in the feature's spelling.
@@ -41,6 +41,6 @@ type AccountNames() =
     member _.UsersOf(accountName: string) : string list =
         [
             for accountId in accounts do
-                if AccountName.value accountId.Account = accountName then
-                    yield User.value accountId.User
+                if NormalizedName.value accountId.Account = accountName then
+                    yield NormalizedName.value accountId.User
         ]

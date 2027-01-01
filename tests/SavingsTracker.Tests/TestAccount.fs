@@ -10,11 +10,11 @@ module TestAccount =
     let private require (parsed: Result<'a, string>) : 'a =
         parsed |> Result.defaultWith (fun reason -> failwith reason)
 
-    let userNamed (user: string) : User = User.parse user |> require
+    let userNamed (user: string) : NormalizedName = NormalizedName.parse user |> require
 
     /// The account with this name that belongs to the user.
     let ownedBy (user: string) (name: string) : AccountId =
-        { User = userNamed user; Account = AccountName.parse name |> require }
+        { User = userNamed user; Account = NormalizedName.parse name |> require }
 
     /// The default user's account with this name.
     let named (name: string) : AccountId = ownedBy defaultUser name
@@ -29,6 +29,6 @@ module TestAccount =
     /// The values of @user and @account in a query for one account's rows.
     let parameters (accountId: AccountId) : (string * obj) list =
         [
-            "@user", User.value accountId.User :> obj
-            "@account", AccountName.value accountId.Account :> obj
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
         ]

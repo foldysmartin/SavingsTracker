@@ -13,4 +13,4 @@ module AccountPages =
 
     /// The address of an account's page.
     let addressOf (accountId: AccountId) : string =
-        addressFor (User.value accountId.User, AccountName.value accountId.Account)
+        addressFor (NormalizedName.value accountId.User, NormalizedName.value accountId.Account)

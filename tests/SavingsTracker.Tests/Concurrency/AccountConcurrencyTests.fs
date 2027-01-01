@@ -71,8 +71,8 @@ type AccountConcurrencyTests(app: SharedApplication) =
     /// The fields of the form that creates the account.
     let creationOf (accountId: AccountId) (currency: Currency) =
         [
-            "user", User.value accountId.User
-            "name", AccountName.value accountId.Account
+            "user", NormalizedName.value accountId.User
+            "name", NormalizedName.value accountId.Account
             "currency", Currency.code currency
         ]
 

@@ -27,23 +27,7 @@ module NormalizedName =
 
     let value (NormalizedName text: NormalizedName) : string = text
 
-type User = User of NormalizedName
-
-module User =
-    let parse (text: string) : Result<User, string> =
-        NormalizedName.parse text |> Result.map User |> Result.mapError (fun _ -> "user is blank")
-
-    let value (User name: User) : string = NormalizedName.value name
-
-type AccountName = AccountName of NormalizedName
-
-module AccountName =
-    let parse (text: string) : Result<AccountName, string> =
-        NormalizedName.parse text |> Result.map AccountName |> Result.mapError (fun _ -> "account name is blank")
-
-    let value (AccountName name: AccountName) : string = NormalizedName.value name
-
-type AccountId = { User: User; Account: AccountName }
+type AccountId = { User: NormalizedName; Account: NormalizedName }
 
 type Isin = Isin of string
 

@@ -73,8 +73,8 @@ committed (fun database ->
 
 let accountId =
     {
-        User = User.parse "PROBE" |> Result.defaultWith failwith
-        Account = AccountName.parse "PROBE" |> Result.defaultWith failwith
+        User = NormalizedName.parse "PROBE" |> Result.defaultWith failwith
+        Account = NormalizedName.parse "PROBE" |> Result.defaultWith failwith
     }
 
 let amount = Money.parse SEK "1000.00" |> Result.defaultWith failwith

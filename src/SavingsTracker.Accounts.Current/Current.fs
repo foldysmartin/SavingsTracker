@@ -38,8 +38,8 @@ module Current =
     /// The parameters @user and @account, which together name one account.
     let private accountParameters (accountId: AccountId) : (string * obj) list =
         [
-            "@user", User.value accountId.User :> obj
-            "@account", AccountName.value accountId.Account :> obj
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
         ]
 
     /// The currency the account was created with; None when it was never created.

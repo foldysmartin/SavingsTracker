@@ -500,7 +500,7 @@ type ScenarioSteps(scenario: ScenarioDatabase) =
     [<Then("the import reports that the user's account has not been created")>]
     member _.ThenTheImportReportsTheUncreatedAccount() =
         let reason =
-            sprintf "account %s of user %s has not been created" (AccountName.value accountId.Account) (User.value accountId.User)
+            sprintf "account %s of user %s has not been created" (NormalizedName.value accountId.Account) (NormalizedName.value accountId.User)
 
         Assert.Equal(Some(Error [ ImportError.Storage reason ]), importOutcome)
 

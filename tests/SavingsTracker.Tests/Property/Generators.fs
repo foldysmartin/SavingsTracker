@@ -25,8 +25,6 @@ module Valid =
         parsed |> Result.defaultWith (fun reason -> failwith reason)
 
     let normalizedName = NormalizedName.parse >> require
-    let user = User.parse >> require
-    let accountName = AccountName.parse >> require
     let isin = Isin.parse >> require
     let quantity (count: int) = Quantity.parse (string count) |> require
     let money (currency: Currency) (amount: decimal) = Money.parse currency (Text.ofDecimal amount) |> require
@@ -57,14 +55,9 @@ type Generators =
     static member NormalizedName() : Arbitrary<NormalizedName> =
         Generators.Names |> Gen.map Valid.normalizedName |> Arb.fromGen
 
-    static member User() : Arbitrary<User> = Generators.Names |> Gen.map Valid.user |> Arb.fromGen
-
-    static member AccountName() : Arbitrary<AccountName> =
-        Generators.Names |> Gen.map Valid.accountName |> Arb.fromGen
-
     static member AccountId() : Arbitrary<AccountId> =
         Gen.map2
-            (fun user account -> { User = Valid.user user; Account = Valid.accountName account })
+            (fun user account -> { User = Valid.normalizedName user; Account = Valid.normalizedName account })
             Generators.Names
             Generators.Names
         |> Arb.fromGen

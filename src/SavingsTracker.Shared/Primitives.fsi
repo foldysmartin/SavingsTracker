@@ -33,28 +33,15 @@ module NormalizedName =
     /// Returns the normalized text.
     val value: name: NormalizedName -> string
 
-/// The person who owns an account. A label, not a login.
-type User = private User of NormalizedName
-
-module User =
-    /// Parses a user as a normalized name, so two spellings that differ only in case or whitespace are
-    /// one user. Error "user is blank" for blank text.
-    val parse: text: string -> Result<User, string>
-    /// Returns the normalized text.
-    val value: user: User -> string
-
-/// The name of an account, which is unique only among the accounts of its user.
-type AccountName = private AccountName of NormalizedName
-
-module AccountName =
-    /// Parses an account name as a normalized name. Error "account name is blank" for blank text.
-    val parse: text: string -> Result<AccountName, string>
-    /// Returns the normalized text.
-    val value: accountName: AccountName -> string
-
-/// Identifies the account whose data is stored: the user who owns it and its name among that user's
-/// accounts.
-type AccountId = { User: User; Account: AccountName }
+/// Identifies the account whose data is stored. Both fields have the same type, so name them when building
+/// one: the compiler does not notice when they are swapped.
+type AccountId =
+    {
+        /// The person who owns the account. A label, not a login.
+        User: NormalizedName
+        /// The name of the account, which is unique only among the accounts of its user.
+        Account: NormalizedName
+    }
 
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string

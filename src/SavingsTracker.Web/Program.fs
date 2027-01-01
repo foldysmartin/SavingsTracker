@@ -69,8 +69,8 @@ let private followSave (ctx: Microsoft.AspNetCore.Http.HttpContext) (accountId: 
             (loggerOf ctx)
                 .LogError(
                     "The overview of {User} – {Account} did not reach version {SavedVersion} in time; its version is {OverviewVersion}.",
-                    User.value accountId.User,
-                    AccountName.value accountId.Account,
+                    NormalizedName.value accountId.User,
+                    NormalizedName.value accountId.Account,
                     savedVersion,
                     version |> Option.map string |> Option.defaultValue "none"
                 )
@@ -126,8 +126,8 @@ let importHandler: string * string -> HttpHandler =
                                     .LogError(
                                         error,
                                         "Importing into {User} – {Account} failed.",
-                                        User.value target.User,
-                                        AccountName.value target.Account
+                                        NormalizedName.value target.User,
+                                        NormalizedName.value target.Account
                                     )
 
                                 Error [ SavingsTracker.Avanza.Import.ImportError.Storage "The import could not be saved." ]

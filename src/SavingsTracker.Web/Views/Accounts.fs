@@ -53,11 +53,11 @@ module Accounts =
         let accountId = accountIdOf account
 
         tr [ _class "border-b border-gray-200" ] [
-            td [ _class "py-2 pr-4" ] [ str (User.value accountId.User) ]
+            td [ _class "py-2 pr-4" ] [ str (NormalizedName.value accountId.User) ]
             td [ _class "py-2 pr-4" ] [
                 a [ _href (AccountAddress.path accountId)
                     _class "font-semibold underline" ] [
-                    str (AccountName.value accountId.Account)
+                    str (NormalizedName.value accountId.Account)
                 ]
             ]
             td [ _class "py-2 pr-4" ] [ str (kindText account) ]

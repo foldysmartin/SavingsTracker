@@ -236,8 +236,8 @@ module Transactions =
     /// The parameters @user and @account, which together name one account.
     let private accountParameters (accountId: AccountId) : (string * obj) list =
         [
-            "@user", User.value accountId.User :> obj
-            "@account", AccountName.value accountId.Account :> obj
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
         ]
 
     /// Boxes a value for a SQL parameter. The result is non-null because every caller passes a

@@ -53,8 +53,8 @@ module Allocations =
     /// The parameters @user and @account, which together name one account.
     let private accountParameters (accountId: AccountId) : (string * obj) list =
         [
-            "@user", User.value accountId.User :> obj
-            "@account", AccountName.value accountId.Account :> obj
+            "@user", NormalizedName.value accountId.User :> obj
+            "@account", NormalizedName.value accountId.Account :> obj
         ]
 
     module private Row =
@@ -82,8 +82,8 @@ module Allocations =
     /// The account a stored row belongs to.
     let private accountOf (row: Row) : AccountId =
         {
-            User = User.parse (Row.text "user_name" row) |> Result.defaultWith invalidOp
-            Account = AccountName.parse (Row.text "account_name" row) |> Result.defaultWith invalidOp
+            User = NormalizedName.parse (Row.text "user_name" row) |> Result.defaultWith invalidOp
+            Account = NormalizedName.parse (Row.text "account_name" row) |> Result.defaultWith invalidOp
         }
 
     /// The cash a transaction adds. Amounts are magnitudes, so the direction comes from the case.

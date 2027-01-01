@@ -864,7 +864,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             sprintf
                 "<a[^>]*href=\"%s\"[^>]*>%s</a>.*?<td[^>]*>(\\d+)</td>"
                 (Regex.Escape(AccountPages.addressOf (names.AccountOf name)))
-                (Regex.Escape(AccountName.value (names.AccountOf name).Account))
+                (Regex.Escape(NormalizedName.value (names.AccountOf name).Account))
 
         web.Value.CheckPage(fun page ->
             let matched = Regex.Match(page, pattern, RegexOptions.Singleline)
@@ -971,8 +971,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.WhenIOpenFromTheAccountsList(name: string) =
         openPage "/"
         let accountId = names.AccountOf name
-        let user = WebUtility.HtmlEncode(User.value accountId.User)
-        let account = WebUtility.HtmlEncode(AccountName.value accountId.Account)
+        let user = WebUtility.HtmlEncode(NormalizedName.value accountId.User)
+        let account = WebUtility.HtmlEncode(NormalizedName.value accountId.Account)
 
         let link =
             Regex.Match(
@@ -1458,8 +1458,8 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
         let isAboutTheAccount (entry: LogEntry) =
             entry.Level = LogLevel.Error
-            && entry.Properties.TryFind "User" = Some(User.value accountId.User)
-            && entry.Properties.TryFind "Account" = Some(AccountName.value accountId.Account)
+            && entry.Properties.TryFind "User" = Some(NormalizedName.value accountId.User)
+            && entry.Properties.TryFind "Account" = Some(NormalizedName.value accountId.Account)
 
         Assert.Contains(web.Value.Logged, isAboutTheAccount)
 
