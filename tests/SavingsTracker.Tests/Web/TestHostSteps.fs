@@ -583,7 +583,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<When("I create a savings account named \"([^\"]+)\"")>]
     member this.WhenICreateASavingsAccount(name: string) = this.CreateAccountAt("/savings", name, "SEK")
 
-    [<When("I create a (savings|current) account named \"([^\"]*)\" for the user \"([^\"]*)\"")>]
+    [<When("I create a (savings|current) account named \"([^\"]*)\" for the user \"(.*)\"")>]
     member this.WhenICreateAnAccountForTheUser(kind: string, name: string, user: string) =
         this.CreateAccountAt("/" + kind, sprintf "%s / %s" user name, "SEK")
 
@@ -1233,6 +1233,39 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             |> List.filter (fun field -> field <> "__RequestVerificationToken")
 
         Assert.Equal(expected, String.concat ", " posted)
+
+    /// The users the page suggests for the user field of the form for a new account.
+    member private _.SuggestedUsers() : string list =
+        let page = web.Value.LastPage
+        let field = Regex.Match(page, "<input[^>]*name=\"user\"[^>]*>")
+        Assert.True(field.Success, sprintf "The page has no user field: %s" page)
+        let source = Regex.Match(field.Value, "list=\"([^\"]+)\"")
+        Assert.True(source.Success, sprintf "The user field has no suggestions: %s" field.Value)
+
+        let suggestions =
+            Regex.Match(page, sprintf "<datalist[^>]*id=\"%s\"[^>]*>(.*?)</datalist>" source.Groups.[1].Value, RegexOptions.Singleline)
+
+        Assert.True(suggestions.Success, sprintf "The page has no list of suggestions: %s" page)
+
+        [
+            for suggestion in Regex.Matches(suggestions.Groups.[1].Value, "<option[^>]*value=\"([^\"]*)\"") ->
+                WebUtility.HtmlDecode suggestion.Groups.[1].Value
+        ]
+
+    [<Then("the new account form suggests the user \"(.+)\" once")>]
+    member this.ThenTheFormSuggestsTheUserOnce(user: string) =
+        let expected = NormalizedName.value (names.UserOf user)
+        Assert.Single(this.SuggestedUsers(), (fun suggested -> suggested = expected)) |> ignore
+
+    [<Then("the new account form does not suggest the user \"(.+)\"")>]
+    member this.ThenTheFormDoesNotSuggestTheUser(user: string) =
+        Assert.DoesNotContain(NormalizedName.value (names.UserOf user), this.SuggestedUsers())
+
+    [<Then("the page holds the user \"(.+)\" only encoded")>]
+    member _.ThenThePageHoldsTheUserOnlyEncoded(user: string) =
+        let name = NormalizedName.value (names.UserOf user)
+        Assert.Contains(name, WebUtility.HtmlDecode web.Value.LastPage)
+        Assert.DoesNotContain(name, web.Value.LastPage)
 
     [<Then("the last manual response is 429")>]
     member _.ThenTheLastManualResponseIs429() = Assert.Equal(429, web.Value.LastStatus)

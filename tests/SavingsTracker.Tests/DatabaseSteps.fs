@@ -10,8 +10,8 @@ open SavingsTracker.SqliteBus
 open SavingsTracker.Web
 open SavingsTracker.Tests.Property
 
-/// A database file with the tables of every module, and the bus that keeps the overview and the
-/// allocations in step with them. Disposing it stops the delivery of messages, then deletes the file.
+/// A database file with the tables of every module, and the bus that keeps the read models in
+/// step with them. Disposing it stops the delivery of messages, then deletes the file.
 type TrackerDatabase() =
     let file = new TemporaryDatabase([])
     let bus = SqliteBus.create file.Connection

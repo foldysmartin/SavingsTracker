@@ -7,6 +7,7 @@ open SavingsTracker.Persistence
 open SavingsTracker.Rates
 open SavingsTracker.Savings
 open SavingsTracker.Securities
+open SavingsTracker.Users
 
 /// The bus subscriptions between the modules the app is composed of. A new subscription is added
 /// here.
@@ -17,11 +18,14 @@ module Subscriptions =
             update database message
             Ok())
 
-    /// Registers every subscription that keeps the overview and the allocations in step with the
-    /// other modules. The handlers of one message run in the order they are registered.
+    /// Registers every subscription that keeps the read models in step with the other modules. The
+    /// handlers of one message run in the order they are registered.
     let register (bus: MessageBus) : unit =
         bus.subscribe<SavingsAccountCreated, OverviewError> Overview.registerSavingsAccount
+        subscribeUnfailing<SavingsAccountCreated> bus Users.registerSavingsAccount
+
         bus.subscribe<CurrentAccountCreated, OverviewError> Overview.registerCurrentAccount
+        subscribeUnfailing<CurrentAccountCreated> bus Users.registerCurrentAccount
 
         bus.subscribe<TransactionsWritten, OverviewError> Overview.updateSavings
         subscribeUnfailing<TransactionsWritten> bus Allocations.updateSavings

@@ -32,6 +32,7 @@
     <Compile Include="Property/QueueProperties.fs" />
     <Compile Include="Property/AccountTotalProperties.fs" />
     <Compile Include="OverviewListSteps.fs" />
+    <Compile Include="Users/UserSteps.fs" />
     <Compile Include="Overview/ValuationSteps.fs" />
     <Compile Include="Securities/CategorySteps.fs" />
     <Compile Include="Allocations/AllocationSteps.fs" />
@@ -78,6 +79,9 @@
     <EmbeddedResource Include="Overview/Features/AccountList.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.AccountList.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Users/Features/Users.feature">
+      <LogicalName>SavingsTracker.Tests.Users.Features.Users.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Savings/Features/SavingsCreation.feature">
       <LogicalName>SavingsTracker.Tests.Savings.Features.SavingsCreation.feature</LogicalName>
     </EmbeddedResource>
@@ -89,6 +93,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/Home.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.Home.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Web/Features/UserSuggestions.feature">
+      <LogicalName>SavingsTracker.Tests.Web.Features.UserSuggestions.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Web/Features/PagesAfterSave.feature">
       <LogicalName>SavingsTracker.Tests.Web.Features.PagesAfterSave.feature</LogicalName>
@@ -145,6 +152,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Current/SavingsTracker.Accounts.Current.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.Users/SavingsTracker.Users.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />

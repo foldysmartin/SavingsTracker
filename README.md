@@ -16,6 +16,7 @@ holdings — on its home page.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
 - `src/SavingsTracker.Accounts.Current` — stores the cash a current account holds.
+- `src/SavingsTracker.Users` — keeps the list of users who own accounts.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Until a complete snapshot is stored, it converts
@@ -114,7 +115,8 @@ interface, so other devices can reach the app. The traffic is plain HTTP: anyone
 read the password and the login cookie. Use it for development only.
 
 The home page lists every account that has activity
-with its cash and security count. An account's page shows its current cash, a table of holdings
+with its cash and security count. Its form for a new account suggests the users who already have
+one; any other name creates a new user. An account's page shows its current cash, a table of holdings
 per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
 transaction export. The outcome of the last import — how many transactions were stored, or the
 errors with line numbers — is shown above the table. Re-importing the same file stores nothing

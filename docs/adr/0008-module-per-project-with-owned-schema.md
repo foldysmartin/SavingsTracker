@@ -31,10 +31,11 @@ Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Curren
                     Securities, Rates
 Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                        Securities, Rates
+Users ← Shared, Persistence, Savings.Transactions, Accounts.Current
 Authentication.Credentials (references no other project)
 Authentication.AuthenticatorCode (references no other project)
 Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securities,
-       Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations,
+       Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations, Users,
        Authentication.Credentials, Authentication.AuthenticatorCode
 ```
 
@@ -57,6 +58,12 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
   with table prefix `al_`. It references the same modules as `Accounts.Overview`, does not
   reference `Messaging`, and is independent of `Accounts.Overview`: it keeps its own quantities,
   prices, categories and cash, and never reads `ov_` tables. It reads and writes only `al_`.
+- `Users` is a third read model: the users who own accounts, with table prefix `us_`. It references
+  `Savings.Transactions` and `Accounts.Current` to subscribe to `SavingsAccountCreated` and
+  `CurrentAccountCreated`, and does not reference `Messaging`. It keeps the list of users out of the
+  modules that own accounts. The bus runs all handlers of a message in one transaction
+  ([0012](0012-durable-messaging.md)), so a user is listed as soon as the overview knows their first
+  account.
 - `Authentication.Credentials` checks the username and password and limits sign-in attempts. It
   references no other SavingsTracker project and has no tables; attempts are counted in memory.
 - `Authentication.AuthenticatorCode` checks the six-digit codes of an authenticator app and accepts
@@ -82,7 +89,7 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
 - The public surface of each concern is its `.fsi` file, and its data boundary is its table
   prefix; both are readable without reading the implementations.
 - Wiring lives at the edges: the web app opens one connection string, runs the schema scripts
-  in a unit of work, subscribes the overview and allocation updates once at startup, runs the
+  in a unit of work, subscribes the read models once at startup, runs the
   delivery of messages, and hands the bus and the connection to the import. Tests do the same against one shared temp-file
   database.
 - A concern that genuinely needs another module's tables will surface as an architecture-test
