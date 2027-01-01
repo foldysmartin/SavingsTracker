@@ -536,6 +536,12 @@ type TestHostSteps(scenario: ScenarioDatabase) =
         [ for matched in Regex.Matches(table, "<tr[^>]*>(.*?)</tr>", RegexOptions.Singleline) -> matched.Groups.[1].Value ]
         |> List.map (textsOf "<td[^>]*>(.*?)</td>")
 
+    /// The page's table with this id.
+    let tableOf (id: string) (page: string) : string =
+        let table = Regex.Match(page, sprintf "<table[^>]*id=\"%s\"[^>]*>.*?</table>" id, RegexOptions.Singleline)
+        Assert.True(table.Success, sprintf "The page has no table %s: %s" id page)
+        table.Value
+
     /// Posts an export to an account, which stores the securities it names.
     let importFile (address: string) (export: string) (token: string) : int * string =
         (web.Value.PostFile(address + "/import", "file", "export.csv", export, [ "__RequestVerificationToken", token ])).Result
@@ -980,12 +986,12 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<Then("the page lists the accounts (.+)")>]
     member _.ThenThePageListsTheAccounts(accounts: string) =
-        let listed = rowsOf web.Value.LastPage |> List.filter (List.isEmpty >> not) |> List.map List.head
+        let listed = rowsOf (tableOf "accounts" web.Value.LastPage) |> List.filter (List.isEmpty >> not) |> List.map List.head
         Assert.Equal(accounts, String.concat ", " listed)
 
     [<Then("the accounts have the columns (.+)")>]
     member _.ThenTheAccountsHaveTheColumns(columns: string) =
-        Assert.Equal(columns, textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" web.Value.LastPage |> String.concat ", ")
+        Assert.Equal(columns, textsOf "<th(?:\\s[^>]*)?>(.*?)</th>" (tableOf "accounts" web.Value.LastPage) |> String.concat ", ")
 
     /// The shared database also holds the users of other scenarios, so only the named ones are compared.
     [<Then("the home page lists the users (.+)")>]
@@ -1437,9 +1443,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     /// The text of each cell in each row of the page's allocation table.
     member private _.AllocationRows(page: string) =
-        let section = Regex.Match(page, "<table[^>]*id=\"allocation\"[^>]*>.*?</table>", RegexOptions.Singleline)
-        Assert.True(section.Success, sprintf "The page has no allocation table: %s" page)
-        rowsOf section.Value |> List.filter (List.isEmpty >> not)
+        rowsOf (tableOf "allocation" page) |> List.filter (List.isEmpty >> not)
 
     [<Then("the allocation lists the rows (.+)")>]
     member this.ThenTheAllocationListsTheRows(names: string) =
@@ -1447,6 +1451,11 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
         web.Value.CheckPage(fun page ->
             Assert.Equal<string list>(expected, this.AllocationRows page |> List.map List.head))
+
+    [<Then("the allocation comes before the accounts")>]
+    member _.ThenTheAllocationComesBeforeTheAccounts() =
+        let page = web.Value.LastPage
+        Assert.True(page.IndexOf(tableOf "allocation" page) < page.IndexOf(tableOf "accounts" page))
 
     [<Then("the Cash value of the allocation is more than ([\\d.]+)")>]
     member this.ThenTheCashValueIsMoreThan(amount: string) =

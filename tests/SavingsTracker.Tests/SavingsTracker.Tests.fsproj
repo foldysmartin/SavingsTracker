@@ -70,6 +70,9 @@
     <EmbeddedResource Include="Allocations/Features/Allocations.feature">
       <LogicalName>SavingsTracker.Tests.Allocations.Features.Allocations.feature</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Allocations/Features/CashAllocations.feature">
+      <LogicalName>SavingsTracker.Tests.Allocations.Features.CashAllocations.feature</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
     </EmbeddedResource>

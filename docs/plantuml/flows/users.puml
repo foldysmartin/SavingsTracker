@@ -24,7 +24,7 @@ handler -> Users : List the users, ordered by name (GET /, list)
 Users -> SQLite : Read the users (us_*)
 Users --> handler : Return the users
 note over handler
-  Each user links to the page with their accounts: see overview-savings.
+  Each user links to the page with their allocation and accounts: see allocations-update and overview-savings.
   The user field of the New account form suggests the users and accepts any other name.
   Every answer that shows the home page lists them: also a refused or failed creation,
   and a price refresh. The read goes through Connection.readDatabase: no unit of work, no events.

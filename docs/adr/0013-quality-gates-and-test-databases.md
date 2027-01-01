@@ -42,7 +42,7 @@ change each other's results.
 - Tests share one database per test process, as [0009](0009-sqlite-shared-file-schema-prefixes.md)
   describes, and each test uses an account of its own.
 - A test gets its own database only when another test could change its result, for example when it
-  reads totals across every account, or changes exchange rates or a security's price. A comment at
+  reads the list of every user, or changes exchange rates or a security's price. A comment at
   that database says why.
 - A test that needs no database uses none.
 

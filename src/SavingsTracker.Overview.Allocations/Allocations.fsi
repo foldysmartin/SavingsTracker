@@ -16,7 +16,7 @@ type Holding =
         Share: decimal
     }
 
-/// The value of everything held, across all accounts, spread over the categories in SEK.
+/// The value of everything one user holds, across their accounts, spread over the categories in SEK.
 type Allocation =
     {
         /// One holding per category.
@@ -61,10 +61,11 @@ module Allocations =
     /// allocation is read. Does not commit.
     val updateCategory: database: Database -> categorised: SecurityCategorised -> unit
 
-    /// Reads the allocation: each position's value in its category's bucket, and a position whose
-    /// security has no stored category in Uncategorised, all cash in the Cash bucket, and the total
-    /// of everything. Every holding's share is its value divided by the total, unrounded and
-    /// signed, so negative cash gives a negative share and the shares add up to 1 whenever the
-    /// total is not zero. When the total is zero, every share is 0. Read-only: any Query handle,
-    /// including one from Connection.readDatabase, serves it.
-    val read: database: Query -> Allocation
+    /// Reads one user's allocation: each of their positions' value in its category's bucket, and a
+    /// position whose security has no stored category in Uncategorised, all their cash in the Cash
+    /// bucket, and the total of everything they hold. Every holding's share is its value divided by
+    /// that total, unrounded and signed, so negative cash gives a negative share and the shares add
+    /// up to 1 whenever the total is not zero. When the total is zero, every share is 0. A user
+    /// without accounts has zero everywhere. Read-only: any Query handle, including one from
+    /// Connection.readDatabase, serves it.
+    val read: database: Query -> user: NormalizedName -> Allocation

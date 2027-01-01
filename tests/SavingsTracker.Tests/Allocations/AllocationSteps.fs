@@ -20,13 +20,9 @@ open SavingsTracker.Tests.Property
 
 module CurrentModule = SavingsTracker.Accounts.Current
 
-/// Steps for the allocation read model. Allocations count every account, so every scenario gets a
-/// database and a bus of its own rather than the database the other scenarios share.
-type AllocationSteps() =
-    let securities = SecuritiesStub()
-
-    let sources = SecurityServices.sourcesAt securities.Url
-
+/// A database for one scenario. Only the allocations follow its messages, so the rate lookups counted are
+/// theirs.
+type private AllocationDatabase(lookups: RateLookups) =
     let file =
         new TemporaryDatabase(
             [
@@ -39,9 +35,7 @@ type AllocationSteps() =
             ]
         )
 
-    let connection = file.Connection
-    let bus = SqliteBus.create connection
-    let lookups = RateLookups()
+    let bus = SqliteBus.create file.Connection
 
     do
         /// Subscribes an update of the allocations and counts the rate lookups of each message.
@@ -61,7 +55,58 @@ type AllocationSteps() =
         bus.subscribe<CurrentAccountCreated, unit> (fun _ _ -> Ok())
 
     let delivery = new RunningBus(bus)
-    let query = Connection.readDatabase connection
+
+    member _.Connection = file.Connection
+
+    member _.Bus = bus
+
+    member _.UntilHandled() = delivery.UntilHandled file.Connection
+
+    interface IDisposable with
+        member _.Dispose() =
+            (delivery :> IDisposable).Dispose()
+            (file :> IDisposable).Dispose()
+
+/// Steps for the allocation read model. They run on the database every scenario shares, unless the scenario
+/// starts by asking for its own.
+type AllocationSteps() =
+    let securities = SecuritiesStub()
+
+    let sources = SecurityServices.sourcesAt securities.Url
+
+    let names = AccountNames()
+    let lookups = RateLookups()
+    let shared = DatabaseFixture()
+    let mutable own: AllocationDatabase option = None
+
+    /// The user whose allocation the scenario checks.
+    let mutable reader = TestAccount.defaultUser
+
+    let connection () =
+        match own with
+        | Some database -> database.Connection
+        | None -> shared.Connection
+
+    let bus () =
+        match own with
+        | Some database -> database.Bus
+        | None -> shared.Bus
+
+    /// The scenario's own database, for a step that would change the results of other tests on the shared one.
+    let isolated () =
+        own
+        |> Option.defaultWith (fun () ->
+            failwith "This step could change the result of another test. Start the scenario with 'Given an allocation database of its own'.")
+
+    /// The services securities are looked up in, for a step that changes what they answer. A security keeps
+    /// what it was stored with, so the change would reach the other tests on the shared database.
+    let changedSecurities () =
+        isolated () |> ignore
+        securities
+
+    let readAllocation () =
+        Allocations.read (Connection.readDatabase (connection ())) (names.UserOf reader)
+
     let feed = WireMockServer.Start()
 
     /// The ECB daily feed quoting the given rates against the euro.
@@ -83,8 +128,6 @@ type AllocationSteps() =
     let decimalOf (text: string) =
         Decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture)
 
-    let accountOf (name: string) = TestAccount.parts name ||> TestAccount.ownedBy
-
     let isinOf (text: string) =
         Isin.parse text |> Result.defaultWith (fun reason -> failwith reason)
 
@@ -96,7 +139,7 @@ type AllocationSteps() =
 
     /// Runs the action in a unit of work of its own, committing when it succeeds.
     let inWork (action: Database -> Result<'a, 'e>) : Result<'a, 'e> =
-        let work = connection.beginTransaction ()
+        let work = (connection ()).beginTransaction ()
         let outcome = action work.Database
 
         match outcome with
@@ -120,14 +163,14 @@ type AllocationSteps() =
         let url =
             feed.Url |> Option.ofObj |> Option.defaultWith (fun () -> failwith "The rate-feed stub has no URL.")
 
-        match Rates.refreshExchangeRates url RatesDownload.generousTimeout bus.send connection with
+        match Rates.refreshExchangeRates url RatesDownload.generousTimeout (isolated ()).Bus.send (isolated ()).Connection with
         | Ok _ -> ()
         | Error error -> failwithf "The rates could not be refreshed: %A" error
 
     /// Moves the stored rates a day back. A day's rates are downloaded only once, so a scenario needs
     /// this before a second refresh.
     let letADayPass () =
-        let work = connection.beginTransaction ()
+        let work = (isolated ()).Connection.beginTransaction ()
         work.Database.execute ("update er_snapshot set on_date = date(on_date, '-1 day')", []) |> ignore
         work.commit ()
 
@@ -137,10 +180,10 @@ type AllocationSteps() =
     let cashVersions = System.Collections.Generic.Dictionary<string, int>()
 
     let apply (name: string) (transactions: Transaction list) =
-        let target = accountOf name
+        let target = names.AccountOf name
 
         inWork (fun database ->
-            Transactions.apply bus.send database target transactions)
+            Transactions.apply (bus ()).send database target transactions)
         |> succeeded "Writing the transactions"
 
     let day = DateOnly(2025, 9, 1)
@@ -158,7 +201,7 @@ type AllocationSteps() =
         Assert.Equal(decimalOf expected, Money.value amount)
 
     let currentHoldings () : (string * Holding) list =
-        let allocation = Allocations.read query
+        let allocation = readAllocation ()
 
         [
             for category in [ Cash; Bonds; Stocks; Gold; Cta ] ->
@@ -169,15 +212,20 @@ type AllocationSteps() =
     let holdingOf (bucket: string) : Holding =
         currentHoldings () |> List.find (fun (name, _) -> name = bucket) |> snd
 
-    [<Given("an empty allocation tracker")>]
-    member _.GivenAnEmptyTracker() = ()
+    /// The scenario or its feature says why in a comment.
+    [<Given("an allocation database of its own")>]
+    member _.GivenADatabaseOfItsOwn() = own <- Some(new AllocationDatabase(lookups))
+
+    /// Makes the steps that follow check this user's allocation instead of the default user's.
+    [<When("I read the allocation of \"([^\"]+)\"")>]
+    member _.WhenIReadTheAllocationOf(user: string) = reader <- user
 
     [<Given("an allocation savings account \"([^\"]+)\" in (SEK|USD|EUR|GBP)")>]
     member _.GivenASavingsAccount(name: string, currency: string) =
         accountCurrencies.[name] <- currencyOf currency
 
         inWork (fun database ->
-            Transactions.create bus.send database (accountOf name) (currencyOf currency))
+            Transactions.create (bus ()).send database (names.AccountOf name) (currencyOf currency))
         |> succeeded "Creating the savings account"
 
     [<Given("an allocation current account \"([^\"]+)\" in (SEK|USD|EUR|GBP)")>]
@@ -186,9 +234,9 @@ type AllocationSteps() =
 
         inWork (fun database ->
             CurrentModule.create
-                bus.send
+                (bus ()).send
                 database
-                (accountOf name)
+                (names.AccountOf name)
                 (currencyOf currency))
         |> succeeded "Creating the current account"
 
@@ -196,20 +244,20 @@ type AllocationSteps() =
 
     [<Given("the allocation security (\\S+) is stored")>]
     member _.GivenTheSecurityIsStored(isin: string) =
-        Securities.resolve sources bus connection (isinOf isin) |> succeeded "Resolving the security"
+        Securities.resolve sources (bus ()) (connection ()) (isinOf isin) |> succeeded "Resolving the security"
 
     [<Given("the allocation security (\\S+) has the security type \"([^\"]*)\"")>]
     member _.GivenTheSecurityHasType(isin: string, securityType: string) =
-        securities.HasSecurityType(isin, securityType)
+        (changedSecurities ()).HasSecurityType(isin, securityType)
 
     [<Given("the allocation security (\\S+) has the long name \"([^\"]*)\"")>]
-    member _.GivenTheSecurityHasName(isin: string, longName: string) = securities.HasLongName(isin, longName)
+    member _.GivenTheSecurityHasName(isin: string, longName: string) = (changedSecurities ()).HasLongName(isin, longName)
 
     [<Given("the allocation security (\\S+) is quoted at ([\\d.]+) SEK")>]
-    member _.GivenTheSecurityIsQuoted(isin: string, price: string) = securities.Quotes(isin, price)
+    member _.GivenTheSecurityIsQuoted(isin: string, price: string) = (changedSecurities ()).Quotes(isin, price)
 
     [<Given("the allocation security (\\S+) has no quote")>]
-    member _.GivenTheSecurityHasNoQuote(isin: string) = securities.WithoutQuote isin
+    member _.GivenTheSecurityHasNoQuote(isin: string) = (changedSecurities ()).WithoutQuote isin
 
     [<Given("the allocation security (\\S+) is stored without allocations listening")>]
     member _.GivenTheSecurityIsStoredQuietly(isin: string) =
@@ -218,12 +266,12 @@ type AllocationSteps() =
                 member _.send<'a> (_: Database) (_: 'a) = Ok()
                 member _.subscribe<'a, 'error>(_: Database -> 'a -> Result<unit, 'error>) = () }
 
-        Securities.resolve sources silent connection (isinOf isin) |> succeeded "Resolving the security"
+        Securities.resolve sources silent (isolated ()).Connection (isinOf isin) |> succeeded "Resolving the security"
 
     /// Stores the security as text, as a database written earlier holds it.
     [<Given("the allocation database holds (\\S+) at ([\\d.]+) SEK with the category code \"([^\"]+)\"")>]
     member _.GivenTheDatabaseHolds(isin: string, price: string, code: string) =
-        let work = connection.beginTransaction ()
+        let work = (isolated ()).Connection.beginTransaction ()
 
         work.Database.execute (
             "insert into al_security (isin, category, price, price_currency) values (@isin, @category, @price, 'SEK')",
@@ -237,7 +285,7 @@ type AllocationSteps() =
     [<Given("the allocation security (\\S+) is categorised as (Cash|Bonds|Stocks|Gold|Cta)")>]
     member _.WhenTheSecurityIsCategorised(isin: string, category: string) =
         inWork (fun database ->
-            Securities.categorise bus.send database (isinOf isin) (categoryOf category))
+            Securities.categorise (isolated ()).Bus.send database (isinOf isin) (categoryOf category))
         |> succeeded "Categorising the security"
 
     [<When("the allocation security (\\S+) is announced at ([\\d.]+) SEK in the category (Cash|Bonds|Stocks|Gold|Cta)")>]
@@ -250,16 +298,16 @@ type AllocationSteps() =
                 PricedOn = day
             }
 
-        inWork (fun database -> bus.send database update) |> succeeded "Announcing the price"
+        inWork (fun database -> (isolated ()).Bus.send database update) |> succeeded "Announcing the price"
 
-        inWork (fun database -> bus.send database { Isin = isinOf isin; Category = categoryOf category })
+        inWork (fun database -> (isolated ()).Bus.send database { Isin = isinOf isin; Category = categoryOf category })
         |> succeeded "Announcing the category"
 
     [<When("the price of the allocation security (\\S+) is refreshed to ([\\d.]+) the next day")>]
     member _.WhenThePriceIsRefreshed(isin: string, price: string) =
-        securities.Quotes(isin, price)
+        (changedSecurities ()).Quotes(isin, price)
         let tomorrow = DateOnly.FromDateTime(DateTime.Today).AddDays 1
-        let report = Securities.refreshPrices sources bus connection tomorrow [ isinOf isin ]
+        let report = Securities.refreshPrices sources (isolated ()).Bus (isolated ()).Connection tomorrow [ isinOf isin ]
         Assert.Equal<Isin list>([ isinOf isin ], report.Updated)
 
     [<When("the allocation account \"([^\"]+)\" deposits ([\\d.]+)")>]
@@ -340,7 +388,7 @@ type AllocationSteps() =
 
     [<Then("the exchange rates were read (\\d+) times? by the last allocation update")>]
     member _.ThenTheRatesWereReadTimes(count: int) =
-        delivery.UntilHandled connection
+        (isolated ()).UntilHandled()
         Assert.Equal(count, lookups.OfLastMessage)
 
     [<When("the allocation account \"([^\"]+)\" sells (\\d+) of (\\S+) for ([\\d.]+)")>]
@@ -366,9 +414,9 @@ type AllocationSteps() =
     member _.WhenTheCashIsSet(name: string, amount: string) =
         inWork (fun database ->
             CurrentModule.updateCashAccount
-                bus.send
+                (bus ()).send
                 database
-                (accountOf name)
+                (names.AccountOf name)
                 cashVersions.[name]
                 (decimalOf amount))
         |> succeeded "Setting the cash"
@@ -386,8 +434,8 @@ type AllocationSteps() =
 
     [<Given("the allocation security (\\S+) is quoted at ([\\d.]+) (USD|EUR|GBP)")>]
     member _.GivenTheSecurityIsQuotedIn(isin: string, price: string, currency: string) =
-        securities.Quotes(isin, price)
-        securities.QuotesIn(isin, currency)
+        (changedSecurities ()).Quotes(isin, price)
+        (changedSecurities ()).QuotesIn(isin, currency)
 
     [<When("a new price of ([\\d.]+) (USD|EUR|GBP) is published for the allocation security (\\S+)")>]
     member _.WhenANewPriceIsPublished(price: string, currency: string, isin: string) =
@@ -399,16 +447,16 @@ type AllocationSteps() =
                 PricedOn = day
             }
 
-        inWork (fun database -> bus.send database update) |> succeeded "Publishing the new price"
+        inWork (fun database -> (isolated ()).Bus.send database update) |> succeeded "Publishing the new price"
 
     [<When("the allocation is given no transactions for \"([^\"]+)\"")>]
     member _.WhenGivenNoTransactions(name: string) =
-        let written: TransactionsWritten = { AccountId = accountOf name; Transactions = []; Version = 1 }
-        inWork (fun database -> bus.send database written) |> succeeded "Publishing no transactions"
+        let written: TransactionsWritten = { AccountId = names.AccountOf name; Transactions = []; Version = 1 }
+        inWork (fun database -> (bus ()).send database written) |> succeeded "Publishing no transactions"
 
     [<Then("the allocation total is (-?[\\d.]+) SEK")>]
     member _.ThenTheTotalIs(amount: string) =
-        Waiting.eventually (fun () -> assertSek amount (Allocations.read query).Total)
+        Waiting.eventually (fun () -> assertSek amount (readAllocation ()).Total)
 
     [<Then("the allocation bucket (Cash|Bonds|Stocks|Gold|Cta|Uncategorised) is (-?[\\d.]+) SEK")>]
     member _.ThenTheBucketIs(bucket: string, amount: string) =
@@ -437,5 +485,4 @@ type AllocationSteps() =
 
     interface IDisposable with
         member _.Dispose() =
-            (delivery :> IDisposable).Dispose()
-            (file :> IDisposable).Dispose()
+            own |> Option.iter (fun database -> (database :> IDisposable).Dispose())

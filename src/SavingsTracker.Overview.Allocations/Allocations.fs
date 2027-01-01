@@ -50,11 +50,14 @@ module Allocations =
         | null -> (DBNull.Value :> obj)
         | value -> value
 
+    /// The parameter @user, which names one user.
+    let private userParameter (user: NormalizedName) : string * obj = "@user", boxed (NormalizedName.value user)
+
     /// The parameters @user and @account, which together name one account.
     let private accountParameters (accountId: AccountId) : (string * obj) list =
         [
-            "@user", NormalizedName.value accountId.User :> obj
-            "@account", NormalizedName.value accountId.Account :> obj
+            userParameter accountId.User
+            "@account", boxed (NormalizedName.value accountId.Account)
         ]
 
     module private Row =
@@ -328,9 +331,11 @@ module Allocations =
         )
         |> ignore
 
-    let read (database: Query) : Allocation =
+    let read (database: Query) (user: NormalizedName) : Allocation =
+        let owner = [ userParameter user ]
+
         let cash =
-            database.querySingle ("select coalesce(sum(value_sek), 0) as worth from al_cash", [])
+            database.querySingle ("select coalesce(sum(value_sek), 0) as worth from al_cash where user_name = @user", owner)
             |> Option.get
             |> Row.long "worth"
 
@@ -339,8 +344,9 @@ module Allocations =
             database.query (
                 """select s.category as category, sum(p.value_sek) as worth
                    from al_position p left join al_security s on s.isin = p.isin
+                   where p.user_name = @user
                    group by s.category""",
-                []
+                owner
             )
             |> List.map (fun row ->
                 Row.optionalText "category" row |> Option.bind categoryOfCode, Row.long "worth" row)

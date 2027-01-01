@@ -1,5 +1,5 @@
 Feature: User page
-  Each user has a page that lists their accounts and no one else's.
+  Each user has a page with their allocation and their accounts, and no one else's.
 
   Scenario: The page is named after the user and lists only that user's accounts
     Given a savings account named "Anna / Pension"
@@ -81,3 +81,92 @@ Feature: User page
     Given a current account named "Everyday"
     When I open the page of the user "Saver"
     Then the row "Everyday" shows "—" under "Total value"
+
+  Scenario: Each page shows only its own user's allocation, above the accounts
+    Given a savings account named "Anna / Avanza"
+    And the web account has a deposit of 400.00 on 2025-09-01
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 100.00
+    And a savings account named "Erik / Avanza"
+    And the web account has a deposit of 150.00 on 2025-09-01
+    And the web account has a buy of ISIN IE00B77D4428 on 2025-09-02 for cost 125.00
+    When I open the page of the user "Anna"
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Uncategorised, Total
+    And the row "Cash" shows "300.00" under "Value"
+    And the row "Cash" shows "75.0 %" under "Share"
+    And the row "Uncategorised" shows "100.00" under "Value"
+    And the row "Uncategorised" shows "25.0 %" under "Share"
+    And the row "Total" shows "400.00" under "Value"
+    And the allocation comes before the accounts
+    When I open the page of the user "Erik"
+    Then the row "Cash" shows "25.00" under "Value"
+    And the row "Cash" shows "20.0 %" under "Share"
+    And the row "Uncategorised" shows "100.00" under "Value"
+    And the row "Uncategorised" shows "80.0 %" under "Share"
+    And the row "Total" shows "125.00" under "Value"
+
+  Scenario: A user without money sees the five categories at zero and the total
+    Given a savings account named "Unfunded"
+    When I open the page of the user "Saver"
+    Then the page reports "Allocation (SEK)"
+    And the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Stocks" shows "0.00" under "Value"
+    And the row "Stocks" shows "0.0 %" under "Share"
+    And the row "Cash" shows "0.00" under "Value"
+    And the row "Total" shows "0.00" under "Value"
+    And the row "Total" shows "0.0 %" under "Share"
+
+  Scenario: Values and shares show in category order
+    # Own database: the security gets another price than other tests expect.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
+    And a web account named "Allocated"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    And the web security US0378331005 is categorised as Stocks
+    When I open the page of the user "Saver"
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Stocks" shows "250.00" under "Value"
+    And the row "Stocks" shows "78.1 %" under "Share"
+    And the row "Bonds" shows "0.00" under "Value"
+    And the row "Cash" shows "70.00" under "Value"
+    And the row "Cash" shows "21.9 %" under "Share"
+    And the row "Total" shows "320.00" under "Value"
+    And the row "Total" shows "100.0 %" under "Share"
+
+  Scenario: An uncategorised holding shows its row before the total
+    # Own database: the security gets another price than other tests expect.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
+    And a web account named "Allocation Uncategorised"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    When I open the page of the user "Saver"
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Uncategorised, Total
+    And the row "Uncategorised" shows "250.00" under "Value"
+    And the row "Uncategorised" shows "78.1 %" under "Share"
+    And the row "Stocks" shows "0.00" under "Value"
+
+  Scenario: Categorising a security on the securities page moves its value on the user page
+    # Own database: the security gets another price than other tests expect.
+    Given a database of its own
+    And the quote for US0378331005 changes to 250.00
+    And a web account named "Allocation Moves"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 30.00
+    When I save the category Gold for the security US0378331005
+    And I open the page of the user "Saver"
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the row "Gold" shows "250.00" under "Value"
+    And the row "Gold" shows "78.1 %" under "Share"
+
+  Scenario: Accounts in several currencies still show the allocation in SEK
+    # Own database: exchange rates revalue the accounts of every test.
+    Given a database of its own
+    And the web rates have been refreshed
+    And a web account named "Krona Cash"
+    And the web account has a deposit of 100.00 on 2025-09-01
+    When I create a current account in the currency "USD" named "Dollar Cash"
+    And I set the cash of "Dollar Cash" to 10.00
+    And I open the page of the user "Saver"
+    Then the allocation lists the rows Stocks, Bonds, Gold, CTA, Cash, Total
+    And the Cash value of the allocation is more than 100.00
