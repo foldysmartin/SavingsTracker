@@ -15,6 +15,7 @@ type OverviewListSteps() =
     let database = new DatabaseFixture()
     let bus = database.Bus
     let names = AccountNames()
+    let mutable listedUser = names.UserOf TestAccount.defaultUser
 
     let money (text: string) =
         Money.parse SEK text |> Result.defaultWith (fun reason -> failwith reason)
@@ -22,7 +23,7 @@ type OverviewListSteps() =
     let dateOf (text: string) =
         DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture)
 
-    let accountList () = Overview.list database.ReadDatabase
+    let accountList () = Overview.list database.ReadDatabase listedUser
 
     let accountIdOf account =
         match account with
@@ -49,6 +50,7 @@ type OverviewListSteps() =
         | Account.Current _ -> []
         | Account.Savings savings -> savings.Securities
 
+    /// Creates an account and waits until the overview has it.
     let createAccount (accountId: AccountId) =
         let work = database.BeginWork ()
 
@@ -57,6 +59,8 @@ type OverviewListSteps() =
         | Error error ->
             database.Rollback ()
             failwithf "The account could not be created: %A" error
+
+        OverviewReading.waitFor database.ReadDatabase accountId
 
     /// Writes one deposit for the named account and commits it, so the account has activity.
     let applyDeposit (name: string) (amount: string) (date: string) =
@@ -96,18 +100,23 @@ type OverviewListSteps() =
         names.AccountOf name |> createAccount
 
     [<When("I list the accounts")>]
-    member _.WhenIListTheAccounts() = ()
+    member _.WhenIListTheAccounts() = listedUser <- names.UserOf TestAccount.defaultUser
+
+    [<When("I list the accounts of \"([^\"]+)\"")>]
+    member _.WhenIListTheAccountsOf(user: string) = listedUser <- names.UserOf user
 
     [<Then("the account list holds \"([^\"]+)\"")>]
     member _.ThenTheAccountListHolds(name: string) =
         Waiting.eventually (fun () -> Assert.Contains(names.AccountOf name, listedIds ()))
 
-    [<Then("the account list holds \"([^\"]+)\" before \"([^\"]+)\"")>]
-    member _.ThenTheAccountListHoldsBefore(first: string, second: string) =
-        Waiting.eventually (fun () ->
-            let expected = [ names.AccountOf first; names.AccountOf second ]
-            let ofScenario = listedIds () |> List.filter (fun accountId -> List.contains accountId expected)
-            Assert.Equal<AccountId list>(expected, ofScenario))
+    [<Then("the listed accounts are (.+)")>]
+    member _.ThenTheListedAccountsAre(expected: string) =
+        let listed = listedIds ()
+        Assert.All(listed, (fun accountId -> Assert.Equal(listedUser, accountId.User)))
+        Assert.Equal(expected, listed |> List.map (fun accountId -> AccountName.value accountId.Account) |> String.concat ", ")
+
+    [<Then("no accounts are listed")>]
+    member _.ThenNoAccountsAreListed() = Assert.Empty(accountList ())
 
     [<Then("the account \"([^\"]+)\" is a Savings account")>]
     member _.ThenTheAccountIsSavings(name: string) =

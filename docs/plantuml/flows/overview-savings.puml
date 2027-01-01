@@ -41,14 +41,13 @@ note right: Only for the account currencies of those positions.
 overview -> SQLite : Save each position's value (ov_*)
 
 == Home page: GET / ==
-handler -> overview : List the accounts, ordered by user and name (list)
-overview -> SQLite : Read the accounts and their positions (ov_*)
+handler -> overview : List the accounts of each user, ordered by name (list)
+overview -> SQLite : Read the user's accounts and their positions (ov_*)
 overview --> handler : Return the accounts
-note right: The home page also shows the allocation table, read by Overview.Allocations: see allocations-update.\nIts New account form suggests the users listed by Users: see users.
+note right: The users come from Users: see users.\nThe home page also shows the allocation table, read by Overview.Allocations: see allocations-update.
 
 == Account page: GET /accounts/{user}/{account} ==
-handler -> overview : List the accounts to check this one was created (list)
-handler -> overview : Read the account's overview (read)
+handler -> overview : Check that the account was created, then read its overview (read)
 overview -> SQLite : Read the account, its cash and its positions (ov_*)
 overview --> handler : Return the account
 note right

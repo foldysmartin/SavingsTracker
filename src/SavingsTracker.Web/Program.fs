@@ -31,14 +31,11 @@ let private notFound: HttpHandler =
 
 /// Whether the account has ever been created, which every write path requires.
 let private accountExists (database: AppDatabase) (accountId: AccountId) =
-    Overview.list (Connection.readDatabase database.Connection)
-    |> List.exists (fun account ->
-        let name =
-            match account with
-            | Account.Current current -> current.AccountId
-            | Account.Savings savings -> savings.AccountId
+    Overview.read (Connection.readDatabase database.Connection) accountId |> Option.isSome
 
-        name = accountId)
+/// The accounts of every user, ordered by user and then by account name.
+let private accountsOfEveryUser (query: Query) : Account list =
+    Users.list query |> List.collect (Overview.list query)
 
 /// Renders an account's overview, with an optional banner above it. A failed POST passes what it
 /// posted, so the form keeps the input and the fields that kind uses stay visible.
@@ -166,7 +163,7 @@ let accountPageHandler: string * string -> HttpHandler =
 let private renderAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
     let database = ctx.GetService<AppDatabase>()
     let query = Connection.readDatabase database.Connection
-    Views.Accounts.accountsPage (csrfToken ctx) (Users.list query) (Overview.list query) (Allocations.read query) banner error
+    Views.Accounts.accountsPage (csrfToken ctx) (Users.list query) (accountsOfEveryUser query) (Allocations.read query) banner error
 
 /// The version every account has when it is created.
 let private createdVersion = 1
@@ -227,11 +224,11 @@ let private createAccountHandler (kind: AccountKind) : HttpHandler =
 let accountsHandler: HttpHandler =
     fun next ctx -> htmlView (renderAccounts ctx None None) next ctx
 
-/// Refreshes the price of every security some savings account still holds shares of, as of the
-/// clock's local date.
+/// Refreshes the price of every security some user's savings account still holds shares of, as of
+/// the clock's local date.
 let private refreshHeldPrices (sources: SecuritySources) (clock: TimeProvider) (database: AppDatabase) : RefreshReport =
     let held =
-        Overview.list (Connection.readDatabase database.Connection)
+        accountsOfEveryUser (Connection.readDatabase database.Connection)
         |> List.collect (function
             | Account.Savings savings -> savings.Securities
             | Account.Current _ -> [])

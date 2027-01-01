@@ -3,6 +3,7 @@ title Refresh security prices
 autonumber
 participant "pricesRefreshHandler\n(button)" as handler
 participant "PricesRefreshService\n(daily)" as service
+participant Users
 participant "Accounts.Overview" as overview
 participant Securities
 database SQLite
@@ -10,11 +11,16 @@ participant Yahoo <<external>>
 participant SqliteBus
 
 alt every 24 hours
-  service -> overview : List the accounts to find the held ISINs
+  service -> Users : List the users (list)
+  service -> overview : List each user's accounts to find the held ISINs (list)
 else the refresh button is pressed
-  handler -> overview : List the accounts to find the held ISINs (POST /prices/refresh)
+  handler -> Users : List the users (POST /prices/refresh, list)
+  handler -> overview : List each user's accounts to find the held ISINs (list)
 end
-note right: Held means owned in some savings account.
+note right
+  Held means owned in some savings account of any user.
+  An ISIN that several accounts hold is refreshed once.
+end note
 alt every 24 hours
   service -> Securities : Refresh the prices of the held ISINs (refreshPrices)
 else the refresh button is pressed

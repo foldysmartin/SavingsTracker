@@ -1451,6 +1451,13 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     member _.ThenThePriceServicesReceived(count: int) =
         Assert.Equal(count, web.Value.Securities.RequestCount)
 
+    /// Each security was also quoted once when it was first stored.
+    [<Then("the refresh requested the prices of (.+)")>]
+    member _.ThenTheRefreshRequestedThePricesOf(isins: string) =
+        let expected = isins.Split ", " |> List.ofArray
+        let requested = web.Value.Securities.QuotedIsins |> List.skip expected.Length
+        Assert.Equal<string list>(expected, List.sort requested)
+
     [<Given("the web security (\\S+) is stored")>]
     member _.GivenTheWebSecurityIsStored(isin: string) =
         web.Value.Resolve(Isin.parse isin |> Result.defaultWith (fun reason -> failwith reason))

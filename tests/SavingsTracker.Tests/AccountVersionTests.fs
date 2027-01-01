@@ -67,7 +67,7 @@ module AccountVersionTests =
     /// The account's version as the overview reads it alone and as it lists it.
     let private overviewVersions (connection: Connection) (accountId: AccountId) : int * int =
         let listed =
-            Overview.list (Connection.readDatabase connection)
+            Overview.list (Connection.readDatabase connection) accountId.User
             |> List.filter (fun account -> accountIdOf account = accountId)
             |> List.exactlyOne
 

@@ -122,6 +122,7 @@ module Overview =
     /// handle, including one from Connection.readDatabase, serves it. None when the account was
     /// never created.
     val read: database: Query -> accountId: AccountId -> Account option
-    /// Lists every created account, ordered by user and then by account name. An account is
-    /// created once it owns a cash row, so an account absent from the result was never created.
-    val list: database: Query -> Account list
+    /// Lists the user's accounts, ordered by account name. An account is listed from its creation, before
+    /// it has any transaction. Empty for a user without accounts. Read-only: any Query handle,
+    /// including one from Connection.readDatabase, serves it.
+    val list: database: Query -> user: User -> Account list
