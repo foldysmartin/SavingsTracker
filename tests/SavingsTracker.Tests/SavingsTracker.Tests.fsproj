@@ -25,6 +25,7 @@
     <Compile Include="ConnectionTests.fs" />
     <Compile Include="SqliteBusTests.fs" />
     <Compile Include="SendContractTests.fs" />
+    <Compile Include="AccountColumnTests.fs" />
     <Compile Include="AccountVersionTests.fs" />
     <Compile Include="Property/ValueTypeProperties.fs" />
     <Compile Include="Property/HistoryGenerators.fs" />
