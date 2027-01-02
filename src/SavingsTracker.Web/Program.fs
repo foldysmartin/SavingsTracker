@@ -20,6 +20,7 @@ open SavingsTracker.SqliteBus
 open SavingsTracker.Persistence
 open SavingsTracker.Shared
 open SavingsTracker.Users
+open SavingsTracker.EmergencyCash
 open SavingsTracker.Web.RequestContext
 
 /// A plain 404 that writes no body. Giraffe's RequestErrors.NOT_FOUND negotiates a response,
@@ -155,18 +156,93 @@ let accountPageHandler: string * string -> HttpHandler =
             else
                 notFound next ctx
 
-/// Shows one user's allocation and accounts. A blank user, or one without accounts, is a missing page.
+/// The user that a route names together with their accounts. None for a blank user or one without
+/// accounts, who has no page.
+let private userWithAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (rawUser: string) : (NormalizedName * Account list) option =
+    let query = Connection.readDatabase (ctx.GetService<AppDatabase>()).Connection
+
+    match NormalizedName.parse rawUser with
+    | Error _ -> None
+    | Ok user ->
+        match Overview.list query user with
+        | [] -> None
+        | accounts -> Some(user, accounts)
+
+/// Renders a user's page with their allocation without the emergency cash, and an optional banner. The
+/// form shows the stored amount, or the text a refused form posted.
+let private renderUserPage
+    (ctx: Microsoft.AspNetCore.Http.HttpContext)
+    (user: NormalizedName, accounts: Account list)
+    (banner: XmlNode option)
+    (postedAmount: string option)
+    : XmlNode =
+    let query = Connection.readDatabase (ctx.GetService<AppDatabase>()).Connection
+    let allocation = Allocations.read query user |> EmergencyCash.adjust query user
+
+    let amountText =
+        postedAmount
+        |> Option.defaultWith (fun () -> EmergencyCash.read query user |> Views.UserAccounts.amountFieldText)
+
+    Views.UserAccounts.userPage (csrfToken ctx) user banner amountText allocation accounts
+
+/// Shows one user's emergency cash, allocation and accounts. A blank user, or one without accounts, is a
+/// missing page.
 let userPageHandler (rawUser: string) : HttpHandler =
     fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
-        match NormalizedName.parse rawUser with
-        | Error _ -> notFound next ctx
-        | Ok user ->
-            let database = ctx.GetService<AppDatabase>()
-            let query = Connection.readDatabase database.Connection
+        match userWithAccounts ctx rawUser with
+        | None -> notFound next ctx
+        | Some shown -> htmlView (renderUserPage ctx shown None None) next ctx
 
-            match Overview.list query user with
-            | [] -> notFound next ctx
-            | accounts -> htmlView (Views.UserAccounts.userPage user (Allocations.read query user) accounts) next ctx
+/// The route that sets one user's emergency cash.
+let private emergencyCashRoute: PrintfFormat<string -> HttpHandler, unit, string, HttpHandler, string> = "/accounts/%s/emergency-cash"
+
+/// The posted emergency cash, or the reason it cannot be read.
+let private parseEmergencyCash (posted: string) : Result<Money, string> =
+    if String.IsNullOrWhiteSpace posted then
+        Error "Enter an amount."
+    else
+        Money.parse SEK posted |> Result.mapError (sprintf "The amount is not valid: %s")
+
+/// Sets one user's emergency cash in one unit of work and re-renders their page with the outcome. A
+/// failed save keeps the posted text in the form.
+let emergencyCashHandler (rawUser: string) : HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            match userWithAccounts ctx rawUser with
+            | None -> return! notFound next ctx
+            | Some((user, _) as shown) ->
+                let! form = ctx.Request.ReadFormAsync()
+
+                let posted =
+                    match form.TryGetValue "amount" with
+                    | true, values when values.Count > 0 -> string values.[0]
+                    | _ -> ""
+
+                let failed (failure: FailureClass) (message: string) =
+                    ctx.Response.StatusCode <- FailureClass.status failure
+                    htmlView (renderUserPage ctx shown (Some(Views.Banner.failure message)) (Some posted)) next ctx
+
+                match parseEmergencyCash posted with
+                | Error reason -> return! failed InvalidInput reason
+                | Ok amount ->
+                    let database = ctx.GetService<AppDatabase>()
+
+                    let outcome =
+                        UnitOfWorkGuard.run
+                            (loggerOf ctx)
+                            (sprintf "Setting the emergency cash of %s" (NormalizedName.value user))
+                            database.Connection
+                            (fun work -> EmergencyCash.save work.Database user amount)
+
+                    match outcome with
+                    | Committed() ->
+                        let banner = Views.Banner.success "Emergency cash updated."
+                        return! htmlView (renderUserPage ctx shown (Some banner) None) next ctx
+                    | Refused(NegativeAmount _) -> return! failed InvalidInput "Emergency cash cannot be less than zero."
+                    | Refused(EmergencyCashError.UnsupportedCurrency _) ->
+                        return! failed InvalidInput "Emergency cash must be in SEK."
+                    | Threw -> return! failed Failed "The emergency cash could not be saved."
+        }
 
 /// Renders the home page, with an optional banner and the reason a form on it was refused, if any.
 let private renderHome (ctx: Microsoft.AspNetCore.Http.HttpContext) (banner: XmlNode option) (error: string option) : XmlNode =
@@ -513,7 +589,8 @@ let webApp: HttpHandler =
             GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
             POST >=> route "/rates/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
             GET >=> routef transactionsRoute transactionsHandler
-            GET >=> routef userRoute userPageHandler
+            GET >=> routef userRoute (fun (rawUser: string) -> Csrf.generateCsrfToken >=> userPageHandler rawUser)
+            POST >=> routef emergencyCashRoute (fun (rawUser: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> emergencyCashHandler rawUser)
             GET >=> routef accountRoute (fun account -> Csrf.generateCsrfToken >=> accountPageHandler account)
             POST >=> routef transactionsRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> manualEntryHandler account)
             POST >=> routef importRoute (fun account -> validateCsrfToken >=> Csrf.generateCsrfToken >=> importHandler account)

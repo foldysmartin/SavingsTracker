@@ -78,4 +78,5 @@ All user-facing text is English. Swedish survives only as incoming CSV vocabular
 headers. Nothing Swedish is stored or rendered.
 
 Amounts are printed with the invariant `N2` format — `1,234.56` — so a number reads the same on
-every machine regardless of its culture.
+every machine regardless of its culture. A form field filled with a stored amount leaves out the
+thousands separator — `1234.56` — because a posted comma is read as the decimal point.

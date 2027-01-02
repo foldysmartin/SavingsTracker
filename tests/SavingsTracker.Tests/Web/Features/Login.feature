@@ -35,6 +35,7 @@ Feature: Login
       | security category | /securities               |
       | price refresh     | /                         |
       | rates refresh     | /rates                    |
+      | emergency cash    | /accounts/Anna            |
 
   Scenario Outline: The same form posted while signed in is stored
     # Own database: it checks everything that is stored, and it moves the clock.
@@ -54,6 +55,7 @@ Feature: Login
       | security category |
       | price refresh     |
       | rates refresh     |
+      | emergency cash    |
 
   Scenario: The login page is open and asks for a username and a password
     When the visitor opens "/login"
@@ -90,6 +92,12 @@ Feature: Login
       | /accounts/Anna/Sp%C3%B6ket |
       | /accounts/Anna/50%25       |
       | /login-help                |
+
+  Scenario: Signing in after posting a form returns to the page that shows it
+    When the visitor submits the emergency cash form with a valid token
+    And the visitor follows the redirect
+    And the visitor fills in the open login page correctly
+    Then the visitor is redirected to "/accounts/Anna"
 
   Scenario: A refused sign-in keeps the page to return to
     When the visitor opens "/rates?page=2"

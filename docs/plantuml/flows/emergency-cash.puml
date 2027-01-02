@@ -1,0 +1,39 @@
+@startuml emergency-cash
+title Keep emergency cash out of a user's allocation
+autonumber
+participant "Giraffe handlers" as handler
+participant EmergencyCash
+database SQLite
+
+== Set the amount: POST /accounts/{user}/emergency-cash ==
+handler -> handler : Check that the user has accounts, then read the posted amount in SEK
+handler -> EmergencyCash : Save the user's emergency cash (save)
+EmergencyCash -> SQLite : Save the amount, replacing any earlier one (ec_*)
+note right
+  An amount below zero is refused before anything is saved.
+  No message is sent: the allocation is worked out again on every page load.
+end note
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  The user page below is the response, with a banner and a status: saved (200) ·
+  no amount, one that cannot be read, or one below zero (400) ·
+  the amount could not be stored, rolled back (500).
+  On a failure the field keeps the posted text, and the allocation uses the stored amount.
+  For a blank user, or one without accounts, the handler responds with 404 and saves nothing.
+end note
+
+== User page: GET /accounts/{user} ==
+handler -> EmergencyCash : Leave the emergency cash out of the user's allocation (adjust)
+note right: The handler reads the full allocation first: see allocations-update.
+EmergencyCash -> SQLite : Read the user's stored amount (ec_*)
+EmergencyCash -> EmergencyCash : Take the amount from Cash and the total, and work out each share again
+note right: Never more than the Cash value, and nothing when that is zero or negative.
+EmergencyCash --> handler : Return the adjusted allocation
+handler -> EmergencyCash : Read the amount for the form (read)
+EmergencyCash -> SQLite : Read the user's stored amount (ec_*)
+EmergencyCash --> handler : Return the amount, or zero when none is stored
+note over handler
+  The page shows the form with the amount, then the adjusted allocation, then the accounts.
+  Both reads go through Connection.readDatabase: no unit of work and no events.
+end note
+@enduml

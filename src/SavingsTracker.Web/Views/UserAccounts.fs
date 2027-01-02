@@ -7,7 +7,7 @@ open SavingsTracker.Securities
 open SavingsTracker.Shared
 open SavingsTracker.Web
 
-/// One user's page: their allocation and the accounts they own.
+/// One user's page: their emergency cash, their allocation without it, and the accounts they own.
 module UserAccounts =
     /// The user and name that identify the account.
     let private accountIdOf account =
@@ -143,10 +143,44 @@ module UserAccounts =
             ]
         ]
 
-    /// Renders the user's page: their name, their allocation, then one row per account.
-    let userPage (user: NormalizedName) (allocation: Allocation) (accounts: Account list) : XmlNode =
-        Layout.layout (NormalizedName.value user) [
-            h1 [ _class "mb-6 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (NormalizedName.value user) ]
-            allocationSection allocation
-            accountsSection accounts
+    /// An amount as the emergency cash field holds it: two decimals and no thousands separator, because
+    /// a posted comma is read as the decimal point.
+    let amountFieldText (amount: Money) : string =
+        (Money.value amount).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+
+    /// The form that sets the user's emergency cash, filled with the given text.
+    let private emergencyCashForm (token: string) (user: NormalizedName) (amountText: string) : XmlNode =
+        form [ _method "post"
+               _action (AccountAddress.emergencyCashPath user)
+               _class "mb-8 flex flex-col gap-3 rounded border border-gray-300 bg-white p-4 sm:flex-row sm:items-end" ] [
+            Views.Account.csrfField token
+            label [ _class "flex flex-col gap-1 text-sm text-gray-700" ] [
+                span [] [ str "Emergency cash (SEK)" ]
+                input [ _type "text"; _name "amount"; _placeholder "0.00"; _value amountText
+                        _class "rounded border border-gray-300 px-2 py-1" ]
+            ]
+            button [ _type "submit"
+                     _class "rounded bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700" ] [
+                str "Save"
+            ]
         ]
+
+    /// Renders the user's page: their name, any banner, the emergency cash form with the given text,
+    /// their allocation, then one row per account.
+    let userPage
+        (token: string)
+        (user: NormalizedName)
+        (banner: XmlNode option)
+        (emergencyCashText: string)
+        (allocation: Allocation)
+        (accounts: Account list)
+        : XmlNode =
+        Layout.layout (NormalizedName.value user) (
+            [ h1 [ _class "mb-6 text-4xl font-extrabold tracking-tight text-gray-900" ] [ str (NormalizedName.value user) ] ]
+            @ (banner |> Option.toList)
+            @ [
+                emergencyCashForm token user emergencyCashText
+                allocationSection allocation
+                accountsSection accounts
+            ]
+        )

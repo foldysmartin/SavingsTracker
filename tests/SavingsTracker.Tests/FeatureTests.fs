@@ -218,6 +218,14 @@ module FeatureTests =
         member _.``Pages after a save scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
             source.RunScenario scenario
 
+    type EmergencyCashPageFeature() =
+        static member Scenarios: seq<obj[]> =
+            theories "SavingsTracker.Tests.Web.Features.EmergencyCash.feature"
+
+        [<Theory; MemberData(nameof EmergencyCashPageFeature.Scenarios)>]
+        member _.``Emergency cash page scenarios``(scenario: TickSpec.Xunit.XunitSerializableScenario) =
+            source.RunScenario scenario
+
     type ExchangeRatesFeature() =
         static member Scenarios: seq<obj[]> =
             theories "SavingsTracker.Tests.Rates.Features.ExchangeRates.feature"
