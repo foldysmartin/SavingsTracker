@@ -50,6 +50,7 @@
     <ProjectReference Include="../SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <ProjectReference Include="../SavingsTracker.Savings.Transactions/SavingsTracker.Savings.Transactions.fsproj" />
     <ProjectReference Include="../SavingsTracker.EmergencyCash/SavingsTracker.EmergencyCash.fsproj" />
+    <ProjectReference Include="../SavingsTracker.TargetAllocation/SavingsTracker.TargetAllocation.fsproj" />
     <ProjectReference Include="../SavingsTracker.Users/SavingsTracker.Users.fsproj" />
   </ItemGroup>
 

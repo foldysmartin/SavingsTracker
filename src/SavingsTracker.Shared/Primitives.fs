@@ -2,6 +2,7 @@ namespace SavingsTracker.Shared
 
 open System
 open System.Globalization
+open System.Numerics
 open System.Text.RegularExpressions
 
 type Currency =
@@ -29,13 +30,32 @@ module NormalizedName =
 
 type AccountId = { User: NormalizedName; Account: NormalizedName }
 
-type Percentage = Percentage of fraction: decimal
+type Percentage =
+    | Percentage of fraction: decimal
+
+    interface IAdditiveIdentity<Percentage, Percentage> with
+        static member AdditiveIdentity = Percentage 0m
 
 module Percentage =
     let ofRatio (part: decimal) (whole: decimal) : Percentage =
         Percentage(if whole = 0m then 0m else part / whole)
 
     let fraction (Percentage fraction: Percentage) : decimal = fraction
+
+[<Struct>]
+type NonNegative<'T when 'T: comparison and 'T :> IAdditiveIdentity<'T, 'T>> = NonNegative of 'T
+
+type NonNegativeError<'T> = Negative of actual: 'T
+
+module NonNegative =
+    let tryCreate (value: 'T) : Result<NonNegative<'T>, NonNegativeError<'T>> =
+        // The opposite test, value < zero, would accept NaN.
+        if value >= 'T.AdditiveIdentity then
+            Ok(NonNegative value)
+        else
+            Error(Negative value)
+
+    let value (NonNegative number: NonNegative<'T>) : 'T = number
 
 type Isin = Isin of string
 

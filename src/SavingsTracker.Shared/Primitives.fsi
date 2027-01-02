@@ -1,5 +1,7 @@
 namespace SavingsTracker.Shared
 
+open System.Numerics
+
 /// The currencies the tracker understands. Amounts are never converted between them.
 type Currency =
     | SEK
@@ -44,13 +46,35 @@ type AccountId =
     }
 
 /// A signed part of a whole, held unrounded.
-type Percentage = private Percentage of fraction: decimal
+type Percentage =
+    private
+    | Percentage of fraction: decimal
+
+    interface IAdditiveIdentity<Percentage, Percentage>
 
 module Percentage =
     /// The part divided by the whole, unrounded and signed; zero when the whole is zero.
     val ofRatio: part: decimal -> whole: decimal -> Percentage
     /// The percentage as a fraction of 1: 0.625 for 62.5 percent.
     val fraction: percentage: Percentage -> decimal
+
+/// A number that is zero or more.
+[<Struct>]
+type NonNegative<'T when 'T: comparison and 'T :> IAdditiveIdentity<'T, 'T>> = private NonNegative of 'T
+
+/// Why a value is not a NonNegative.
+type NonNegativeError<'T> =
+    /// The value is less than zero or not a number.
+    | Negative of actual: 'T
+
+module NonNegative =
+    /// Accepts the value only when it is zero or more.
+    val tryCreate:
+        value: 'T -> Result<NonNegative<'T>, NonNegativeError<'T>>
+            when 'T: comparison and 'T :> IAdditiveIdentity<'T, 'T>
+
+    /// Returns the underlying number.
+    val value: nonNegative: NonNegative<'T> -> 'T when 'T: comparison and 'T :> IAdditiveIdentity<'T, 'T>
 
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string
