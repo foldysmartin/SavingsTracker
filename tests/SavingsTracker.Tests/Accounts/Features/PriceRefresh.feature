@@ -71,6 +71,16 @@ Feature: Price refresh
     And the page reports "Prices refreshed: 2 updated, 1 unchanged."
     And the refresh requested the prices of IE00B77D4428, US0378331005, US5949181045
 
+  Scenario: The daily close is the price, also when the quoted market price is old
+    Given a web account named "Stale Market Price"
+    And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
+    And the quote for US0378331005 changes to 240.00
+    And the quoted market price of US0378331005 is still 45.93
+    And a day has passed
+    When I refresh the prices
+    And I open the account page for "Stale Market Price"
+    Then the row "US0378331005" shows "240.00" under "Value"
+
   Scenario: An unchanged price is counted as unchanged
     Given a web account named "Price Unchanged"
     And the web account has a buy of ISIN US0378331005 on 2025-09-02 for cost 100.00
