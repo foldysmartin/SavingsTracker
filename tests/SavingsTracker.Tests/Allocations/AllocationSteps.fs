@@ -464,12 +464,12 @@ type AllocationSteps() =
 
     [<Then("the allocation share of (Cash|Bonds|Stocks|Gold|Cta|Uncategorised) is (-?[\\d.]+)")>]
     member _.ThenTheShareIs(bucket: string, share: string) =
-        Waiting.eventually (fun () -> Assert.Equal(decimalOf share, (holdingOf bucket).Share))
+        Waiting.eventually (fun () -> Assert.Equal(decimalOf share, Percentage.fraction (holdingOf bucket).Share))
 
     [<Then("the allocation shares add up to 1")>]
     member _.ThenTheSharesAddUpToOne() =
         Waiting.eventually (fun () ->
-            Assert.Equal(1m, currentHoldings () |> List.sumBy (fun (_, holding) -> holding.Share)))
+            Assert.Equal(1m, currentHoldings () |> List.sumBy (fun (_, holding) -> Percentage.fraction holding.Share)))
 
     [<Then("every allocation bucket is (-?[\\d.]+) SEK")>]
     member _.ThenEveryBucketIs(amount: string) =
@@ -481,7 +481,7 @@ type AllocationSteps() =
     member _.ThenEveryShareIs(share: string) =
         Waiting.eventually (fun () ->
             for _, holding in currentHoldings () do
-                Assert.Equal(decimalOf share, holding.Share))
+                Assert.Equal(decimalOf share, Percentage.fraction holding.Share))
 
     interface IDisposable with
         member _.Dispose() =

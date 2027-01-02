@@ -67,8 +67,8 @@ module UserAccounts =
 
     /// A share as a percentage with one decimal and a percent sign, rounded half away from zero,
     /// independent of the machine's culture.
-    let private shareText (share: decimal) : string =
-        let percentage = System.Math.Round(share * 100m, 1, System.MidpointRounding.AwayFromZero)
+    let private shareText (share: Percentage) : string =
+        let percentage = System.Math.Round(Percentage.fraction share * 100m, 1, System.MidpointRounding.AwayFromZero)
         percentage.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " %"
 
     /// One row of the allocation table: the bucket's name, its value in SEK and its share.
@@ -97,7 +97,7 @@ module UserAccounts =
             else
                 [ allocationRow "Uncategorised" allocation.Uncategorised "border-b border-gray-200" ]
 
-        let totalShare = if Money.value allocation.Total = 0m then 0m else 1m
+        let total = Money.value allocation.Total
 
         section [ _class "mb-8" ] [
             h2 [ _class "mb-3 text-xl font-bold text-gray-900" ] [ str "Allocation (SEK)" ]
@@ -118,7 +118,7 @@ module UserAccounts =
                     @ [
                         allocationRow
                             "Total"
-                            { Value = allocation.Total; Share = totalShare }
+                            { Value = allocation.Total; Share = Percentage.ofRatio total total }
                             "border-t border-gray-300 font-semibold"
                     ]
                 )

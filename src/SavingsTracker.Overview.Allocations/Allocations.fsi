@@ -13,7 +13,7 @@ type Holding =
         /// The bucket's value in SEK, signed.
         Value: Money
         /// The bucket's value divided by the total, unrounded and signed; 0 when the total is zero.
-        Share: decimal
+        Share: Percentage
     }
 
 /// The value of everything one user holds, across their accounts, spread over the categories in SEK.

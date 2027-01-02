@@ -130,6 +130,23 @@ module ValueTypeProperties =
         Money.currency left <> Money.currency right
         ==> lazy (Money.add left right = mismatch && Money.subtract left right = mismatch)
 
+    // Amounts of money, so that the division never overflows a decimal.
+
+    [<Property>]
+    let ``a percentage of a whole that is not zero is the part divided by the whole`` (part: Money) (whole: Money) =
+        let part, whole = Money.value part, Money.value whole
+
+        whole <> 0m ==> lazy (Percentage.fraction (Percentage.ofRatio part whole) = part / whole)
+
+    [<Property>]
+    let ``a percentage of zero is zero`` (part: Money) =
+        Percentage.fraction (Percentage.ofRatio (Money.value part) 0m) = 0m
+
+    [<Fact>]
+    let ``a percentage is signed and not rounded`` () =
+        Assert.Equal(0.3333333333333333333333333333m, Percentage.fraction (Percentage.ofRatio 1m 3m))
+        Assert.Equal(-0.625m, Percentage.fraction (Percentage.ofRatio -62.5m 100m))
+
     let private storeRates (connection: Connection) (rates: CurrencyTable<decimal>) =
         let work = connection.beginTransaction ()
 
