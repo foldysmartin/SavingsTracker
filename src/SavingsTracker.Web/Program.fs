@@ -239,8 +239,7 @@ let emergencyCashHandler (rawUser: string) : HttpHandler =
                         let banner = Views.Banner.success "Emergency cash updated."
                         return! htmlView (renderUserPage ctx shown (Some banner) None) next ctx
                     | Refused(NegativeAmount _) -> return! failed InvalidInput "Emergency cash cannot be less than zero."
-                    | Refused(EmergencyCashError.UnsupportedCurrency _) ->
-                        return! failed InvalidInput "Emergency cash must be in SEK."
+                    | Refused(EmergencyCashError.UnsupportedCurrency _)
                     | Threw -> return! failed Failed "The emergency cash could not be saved."
         }
 

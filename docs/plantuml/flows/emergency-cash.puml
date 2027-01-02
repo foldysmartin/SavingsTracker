@@ -23,8 +23,9 @@ note over handler
 end note
 
 == User page: GET /accounts/{user} ==
-handler -> EmergencyCash : Leave the emergency cash out of the user's allocation (adjust)
-note right: The handler reads the full allocation first: see allocations-update.
+handler -> handler : Load the user's allocation, with the emergency cash still in it (Allocations.read)
+note right: How the allocation is read: see allocations-update.
+handler -> EmergencyCash : Pass that allocation on, to have the emergency cash left out (adjust)
 EmergencyCash -> SQLite : Read the user's stored amount (ec_*)
 EmergencyCash -> EmergencyCash : Take the amount from Cash and the total, and work out each share again
 note right: Never more than the Cash value, and nothing when that is zero or negative.
