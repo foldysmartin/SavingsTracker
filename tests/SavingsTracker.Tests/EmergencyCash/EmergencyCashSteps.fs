@@ -55,7 +55,7 @@ type EmergencyCashSteps() =
 
             {
                 Value = money currency (value.ToString CultureInfo.InvariantCulture)
-                Share = if total = 0m then 0m else value / total
+                Share = Percentage.ofRatio value total
             }
 
         {
@@ -138,4 +138,4 @@ type EmergencyCashSteps() =
 
     [<Then("the allocation without emergency cash has the shares (.+)")>]
     member _.ThenTheSharesAre(shares: string) =
-        assertBuckets (bucketsOf share shares) _.Share
+        assertBuckets (bucketsOf share shares) (fun holding -> Percentage.fraction holding.Share)

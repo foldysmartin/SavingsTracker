@@ -43,6 +43,15 @@ type AccountId =
         Account: NormalizedName
     }
 
+/// A signed part of a whole, held unrounded.
+type Percentage = private Percentage of fraction: decimal
+
+module Percentage =
+    /// The part divided by the whole, unrounded and signed; zero when the whole is zero.
+    val ofRatio: part: decimal -> whole: decimal -> Percentage
+    /// The percentage as a fraction of 1: 0.625 for 62.5 percent.
+    val fraction: percentage: Percentage -> decimal
+
 /// A 12-character security identifier: two letters, nine alphanumeric characters and a check digit.
 type Isin = private Isin of string
 

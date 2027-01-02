@@ -13,7 +13,7 @@ open SavingsTracker.Rates
 type Holding =
     {
         Value: Money
-        Share: decimal
+        Share: Percentage
     }
 
 type Allocation =
@@ -355,11 +355,11 @@ module Allocations =
             valued |> List.filter (fun (found, _) -> found = category) |> List.sumBy snd
 
         let total = cash + (valued |> List.sumBy snd)
-        // Every share is zero when nothing is held in total, so a zero total never divides.
+
         let holding minor =
             {
                 Value = sekOfMinor minor
-                Share = if total = 0L then 0m else decimal minor / decimal total
+                Share = Percentage.ofRatio (decimal minor) (decimal total)
             }
 
         {

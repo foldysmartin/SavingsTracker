@@ -29,6 +29,14 @@ module NormalizedName =
 
 type AccountId = { User: NormalizedName; Account: NormalizedName }
 
+type Percentage = Percentage of fraction: decimal
+
+module Percentage =
+    let ofRatio (part: decimal) (whole: decimal) : Percentage =
+        Percentage(if whole = 0m then 0m else part / whole)
+
+    let fraction (Percentage fraction: Percentage) : decimal = fraction
+
 type Isin = Isin of string
 
 module Isin =

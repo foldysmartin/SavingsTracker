@@ -69,7 +69,7 @@ module EmergencyCash =
         let holding (value: Money) : Holding =
             {
                 Value = value
-                Share = if Money.value total = 0m then 0m else Money.value value / Money.value total
+                Share = Percentage.ofRatio (Money.value value) (Money.value total)
             }
 
         {
