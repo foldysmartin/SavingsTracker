@@ -7,7 +7,8 @@ holdings — on a page per account.
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
   styled with Tailwind CSS v4. Serves the list of users on `/`, each user's emergency cash, allocation and
   accounts on `/accounts/{user}`, and each account's overview and import form on
-  `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`.
+  `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`. The target
+  allocation that all users share is on `/target-allocation`.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
 - `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
@@ -129,6 +130,11 @@ its current cash, a table of holdings per ISIN (fully exited positions stay list
 form that imports a broker transaction export. The outcome of the last import — how many transactions were stored, or the
 errors with line numbers — is shown above the table. Re-importing the same file stores nothing
 new.
+
+The target allocation page, linked from the navigation, sets the share each security category is meant
+to have, in percent. There is one target for all users, and anyone who signs in can change it. The
+shares must add up to exactly 100 %; a blank field counts as zero. Until a target is saved it is 100 %
+cash.
 
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.

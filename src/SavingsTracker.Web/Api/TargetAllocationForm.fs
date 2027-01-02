@@ -28,18 +28,20 @@ module TargetAllocationForm =
             | true, percent -> Some percent
             | false, _ -> None
 
-    let private parseShare (text: string) : Result<NonNegative<Percentage>, string> =
+    let private parseShare (category: Category) (text: string) : Result<NonNegative<Percentage>, string> =
+        let label = Views.Securities.categoryLabel category
+
         match parsePercent text with
-        | None -> Error "A target is not a number."
+        | None -> Error(sprintf "The target for %s is not a number: %s" label text)
         | Some percent ->
             NonNegative.tryCreate (Percentage.ofRatio percent 100m)
-            |> Result.mapError (fun _ -> "A target cannot be less than zero.")
+            |> Result.mapError (fun _ -> sprintf "The target for %s cannot be less than zero." label)
 
     /// The target the texts describe, or why the first bad field in the order of the form cannot be used.
     let parse (texts: CategoryTable<string>) : Result<CategoryTable<NonNegative<Percentage>>, string> =
         let addShare shares category =
             CategoryTable.get category texts
-            |> parseShare
+            |> parseShare category
             |> Result.map (fun share -> Map.add category share shares)
 
         Views.TargetAllocation.categories

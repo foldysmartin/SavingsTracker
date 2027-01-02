@@ -1,0 +1,35 @@
+@startuml target-allocation
+title Show and save the target allocation that all users share
+autonumber
+participant "Giraffe handlers" as handler
+participant TargetAllocation
+database SQLite
+
+== Save a target: POST /target-allocation ==
+handler -> handler : Read the posted share of each category, in percent
+note right: A blank field is zero. The first field that cannot be used is reported, and nothing is saved.
+handler -> TargetAllocation : Save the target for all users (save)
+TargetAllocation -> TargetAllocation : Check that the shares add up to exactly 100 %
+TargetAllocation -> SQLite : Save the share of every category, replacing the earlier target (ta_*)
+note right
+  A target with another sum is refused before anything is saved.
+  No message is sent.
+end note
+handler -> SQLite : Commit, or roll back on failure
+note over handler
+  The page below is the response, with a banner and a status: saved (200) ·
+  a share that is not a number or is below zero, or another sum than 100 % (400) ·
+  the target could not be stored, rolled back (500).
+  On a failure the form keeps the posted texts instead of showing the stored target.
+end note
+
+== Target allocation page: GET /target-allocation ==
+handler -> TargetAllocation : Read the target for the form (read)
+TargetAllocation -> SQLite : Read the share of every category (ta_*)
+TargetAllocation --> handler : Return the target
+note right of TargetAllocation: Until one is saved, the database holds a target of 100 % Cash.
+note over handler
+  The page shows each share exactly as it is stored, so that the form can be posted again unchanged.
+  The read goes through Connection.readDatabase: no unit of work and no events.
+end note
+@enduml

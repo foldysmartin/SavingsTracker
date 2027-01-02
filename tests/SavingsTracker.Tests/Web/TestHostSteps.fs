@@ -656,6 +656,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             | "current accounts" -> "insert on ca_cash"
             | "cash" -> "update on ca_cash"
             | "emergency cash" -> "insert on ec_emergency_cash"
+            | "target allocation" -> "insert on ta_target"
             | "savings accounts"
             | "transactions" -> "insert on tx_transaction"
             | "prices" -> "insert on se_price"
@@ -1567,6 +1568,9 @@ type TestHostSteps(scenario: ScenarioDatabase) =
 
     [<When("I save the target \"(.*)\"")>]
     member this.WhenISaveTheTarget(target: string) = this.PostTargetWithToken(targetFields target)
+
+    [<When("I save the target \"([^\"]*)\" without a token")>]
+    member this.WhenISaveTheTargetWithoutAToken(target: string) = this.PostTarget(targetFields target)
 
     [<When("I save a target with only (\\S+) for \"(\\w+)\"")>]
     member this.WhenISaveATargetWithOnly(share: string, field: string) = this.PostTargetWithToken [ field, share ]

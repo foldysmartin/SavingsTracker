@@ -497,7 +497,9 @@ let saveTargetAllocationHandler: HttpHandler =
                 | Committed() ->
                     let banner = Views.Banner.success "Target allocation updated."
                     return! htmlView (renderTargetAllocation ctx (Some banner) None) next ctx
-                | Refused(SumNotWhole _) -> return! failed InvalidInput "The targets do not add up to 100 %."
+                | Refused(SumNotWhole sum) ->
+                    let sumText = Views.TargetAllocation.percentText sum
+                    return! failed InvalidInput (sprintf "The targets add up to %s %%, not 100 %%." sumText)
                 | Threw -> return! failed Failed "The target allocation could not be saved."
         }
 
