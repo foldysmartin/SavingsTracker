@@ -90,10 +90,11 @@ One diagram per focus module, with its entry points as sections.
 | `get-security` | `Securities` | `Securities.resolve`, `Securities.resolveMany` |
 | `refresh-security-prices` | `Securities` | `pricesRefreshHandler`, `PricesRefreshService`, `refreshHeldPrices`, `Users.list`, `Overview.list`, `Securities.refreshPrices` |
 | `refresh-exchange-rates` | `Rates` | `ratesRefreshHandler`, `ratesHandler`, `RatesRefreshService`, `Rates.refreshExchangeRates`, `Rates.exchangeRates` |
-| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `userPageHandler`, `accountPageHandler`, `accountExists`, `Overview.list`, `Overview.read` |
+| `overview-savings` | `Accounts.Overview` | `Subscriptions.register`, `Overview.registerSavingsAccount`, `Overview.updateSavings`, `Overview.updatePrice`, `Overview.updateRates`, `userPageHandler`, `userWithAccounts`, `accountPageHandler`, `accountExists`, `Overview.list`, `Overview.read` |
 | `users` | `Users` | `Subscriptions.register`, `Users.registerSavingsAccount`, `Users.registerCurrentAccount`, `renderHome`, `Views.Home.homePage`, `refreshHeldPrices`, `Users.list` |
 | `read-securities` | `Securities` | `securitiesHandler`, `Views.Securities.securitiesPage`, `Securities.list` |
 | `categorise-security` | `Securities` | `categoryHandler`, `Securities.categorise` |
 | `sign-in` | `Web` (`Api.Login`) | `requireSignIn`, `rejectOtherFingerprint`, `loginPageHandler`, `signInHandler`, `verifyCode`, `refusal`, `logoutPageHandler`, `signOutHandler`, `Credentials.verify`, `AuthenticatorCode.verify` |
 | `deliver-messages` | `SqliteBus` | `SqliteBus.send`, `SqliteBus.run`, `MessageDeliveryService`, `Subscriptions.register` |
-| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `userPageHandler`, `Views.UserAccounts.userPage`, `Allocations.read` |
+| `allocations-update` | `Overview.Allocations` | `Subscriptions.register`, `Allocations.updateSavings`, `Allocations.updateCurrent`, `Allocations.updatePrice`, `Allocations.updateCategory`, `Allocations.updateRates`, `userPageHandler`, `renderUserPage`, `Views.UserAccounts.userPage`, `Allocations.read` |
+| `emergency-cash` | `EmergencyCash` | `emergencyCashHandler`, `parseEmergencyCash`, `userPageHandler`, `userWithAccounts`, `renderUserPage`, `Views.UserAccounts.userPage`, `EmergencyCash.save`, `EmergencyCash.adjust`, `EmergencyCash.read` |

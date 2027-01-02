@@ -3,7 +3,7 @@ namespace SavingsTracker.Web
 open System
 open SavingsTracker.Shared
 
-/// The addresses of a user's page and of an account's pages and forms, and the title people read an
+/// The addresses of the pages and forms of a user and of an account, and the title people read an
 /// account by.
 module AccountAddress =
     /// The account that the given user and account name, from a route or a form, stand for. Error with
@@ -17,6 +17,9 @@ module AccountAddress =
     /// The path of the page with a user's accounts.
     let userPath (user: NormalizedName) : string =
         "/accounts/" + Uri.EscapeDataString(NormalizedName.value user)
+
+    /// The path a user's emergency cash is posted to.
+    let emergencyCashPath (user: NormalizedName) : string = userPath user + "/emergency-cash"
 
     /// The path of an account's page.
     let path (accountId: AccountId) : string =

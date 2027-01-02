@@ -5,8 +5,8 @@ stores the transactions in SQLite, and shows the resulting position — cash and
 holdings — on a page per account.
 
 - `src/SavingsTracker.Web` — F# web app on Giraffe with compiled `Giraffe.ViewEngine` views,
-  styled with Tailwind CSS v4. Serves the list of users on `/`, each user's allocation and accounts on
-  `/accounts/{user}`, and each account's overview and import form on
+  styled with Tailwind CSS v4. Serves the list of users on `/`, each user's emergency cash, allocation and
+  accounts on `/accounts/{user}`, and each account's overview and import form on
   `/accounts/{user}/{account}` with uploads on `POST /accounts/{user}/{account}/import`.
 - `src/SavingsTracker.Authentication.Credentials` — checks the username and password and limits
   sign-in attempts.
@@ -118,11 +118,12 @@ interface, so other devices can reach the app. The traffic is plain HTTP: anyone
 read the password and the login cookie. Use it for development only.
 
 The home page lists the users who have an account. Its form for a new account suggests them; any
-other name creates a new user. A user's page shows their allocation, which is the value in SEK and
-the share of each security category across their accounts. Below it, the page lists their accounts
-with the cash, the number of securities and the total value of each. An account's page shows its current cash, a table of holdings
-per ISIN (fully exited positions stay listed, greyed out), and a form that imports a broker
-transaction export. The outcome of the last import — how many transactions were stored, or the
+other name creates a new user. A user's page has a form for their emergency cash, the amount in
+SEK they keep aside. Below it, the page shows their allocation, which is the value in SEK and the
+share of each security category across their accounts, without the emergency cash. Then it lists their
+accounts with the cash, the number of securities and the total value of each. An account's page shows
+its current cash, a table of holdings per ISIN (fully exited positions stay listed, greyed out), and a
+form that imports a broker transaction export. The outcome of the last import — how many transactions were stored, or the
 errors with line numbers — is shown above the table. Re-importing the same file stores nothing
 new.
 

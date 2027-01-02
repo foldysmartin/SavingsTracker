@@ -206,6 +206,7 @@ type LoginSteps(scenario: ScenarioDatabase) =
         | "security category" -> submit (sprintf "/securities/%s/category" heldSecurity) [ "category", "Stocks" ]
         | "price refresh" -> submit "/prices/refresh" []
         | "rates refresh" -> submit "/rates/refresh" []
+        | "emergency cash" -> submit (AccountPages.addressForUser "Anna" + "/emergency-cash") [ "amount", "50.00" ]
         | other -> failwithf "Unknown form %s" other
 
     /// Runs the app in a process of its own, because it reports through its exit

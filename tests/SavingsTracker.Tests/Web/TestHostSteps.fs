@@ -648,6 +648,7 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             match records with
             | "current accounts" -> "insert on ca_cash"
             | "cash" -> "update on ca_cash"
+            | "emergency cash" -> "insert on ec_emergency_cash"
             | "savings accounts"
             | "transactions" -> "insert on tx_transaction"
             | "prices" -> "insert on se_price"
@@ -1467,6 +1468,68 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             let cash = this.AllocationRows page |> List.find (fun row -> List.head row = "Cash")
             let value = Decimal.Parse(cash.[1], NumberStyles.Number, CultureInfo.InvariantCulture)
             Assert.True(value > Decimal.Parse(amount, CultureInfo.InvariantCulture), sprintf "The Cash value was %s." cash.[1]))
+
+    /// The page's emergency cash form, from its opening tag to its closing one.
+    member private _.EmergencyCashForm() : string =
+        let form = Regex.Match(web.Value.LastPage, "<form[^>]*action=\"[^\"]*/emergency-cash\".*?</form>", RegexOptions.Singleline)
+        Assert.True(form.Success, sprintf "The page has no emergency cash form: %s" web.Value.LastPage)
+        form.Value
+
+    /// The text the emergency cash field shows, as the browser reads it.
+    member private this.EmergencyCashAmount() : string =
+        let amount = Regex.Match(this.EmergencyCashForm(), "<input[^>]*name=\"amount\"[^>]*value=\"([^\"]*)\"")
+        Assert.True(amount.Success, "The emergency cash form has no filled-in amount.")
+        WebUtility.HtmlDecode amount.Groups.[1].Value
+
+    member private _.PostEmergencyCash(address: string, fields: (string * string) list) =
+        let status, html = web.Value.PostForm(address, fields).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
+
+    /// Posts the form's fields for a user, who may have no page to take the form from.
+    member private this.SaveEmergencyCash(user: string, fields: (string * string) list) =
+        let _, page = (web.Value.Get "/").Result
+        let address = AccountPages.addressForUser (names.TypedUser user) + "/emergency-cash"
+        this.PostEmergencyCash(address, ("__RequestVerificationToken", web.Value.TokenOf page) :: fields)
+
+    [<When("I save \"(.*)\" as the emergency cash of \"([^\"]*)\"")>]
+    member this.WhenISaveEmergencyCash(amount: string, user: string) = this.SaveEmergencyCash(user, [ "amount", amount ])
+
+    [<When("I save no emergency cash for \"([^\"]+)\"")>]
+    member this.WhenISaveNoEmergencyCash(user: string) = this.SaveEmergencyCash(user, [])
+
+    [<When("I save \"([^\"]+)\" as the emergency cash of \"([^\"]+)\" without a token")>]
+    member this.WhenISaveEmergencyCashWithoutAToken(amount: string, user: string) =
+        this.PostEmergencyCash(AccountPages.addressForUser (names.TypedUser user) + "/emergency-cash", [ "amount", amount ])
+
+    /// Posts the form the last page shows to its own address, as pressing its button does.
+    [<When("I submit the emergency cash form as it came back")>]
+    member this.WhenISubmitTheEmergencyCashForm() =
+        let form = this.EmergencyCashForm()
+        let address = WebUtility.HtmlDecode(Regex.Match(form, "action=\"([^\"]*)\"").Groups.[1].Value)
+
+        this.PostEmergencyCash(
+            address,
+            [ "__RequestVerificationToken", web.Value.TokenOf form; "amount", this.EmergencyCashAmount() ]
+        )
+
+    [<Then("the emergency cash field shows \"(.*)\"")>]
+    member this.ThenTheEmergencyCashFieldShows(amount: string) = Assert.Equal(amount, this.EmergencyCashAmount())
+
+    [<Then("the page holds the text \"(.+)\" only encoded")>]
+    member _.ThenThePageHoldsTheTextOnlyEncoded(text: string) =
+        Assert.Contains(text, WebUtility.HtmlDecode web.Value.LastPage)
+        Assert.DoesNotContain(text, web.Value.LastPage)
+
+    [<Then("the page shows the emergency cash form, the allocation and the accounts in that order")>]
+    member this.ThenThePageShowsItsSectionsInOrder() =
+        let page = web.Value.LastPage
+
+        let positions =
+            [ this.EmergencyCashForm(); tableOf "allocation" page; tableOf "accounts" page ]
+            |> List.map (fun part -> page.IndexOf(part, StringComparison.Ordinal))
+
+        Assert.Equal<int list>(List.sort positions, positions)
 
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
