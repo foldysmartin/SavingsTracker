@@ -12,7 +12,8 @@ holdings — on a page per account.
   sign-in attempts.
 - `src/SavingsTracker.Authentication.AuthenticatorCode` — checks the six-digit codes of an
   authenticator app and accepts each one once.
-- `src/SavingsTracker.Shared` — domain primitives: normalized name, account id, ISIN, quantity, money, price, currency.
+- `src/SavingsTracker.Shared` — domain primitives: normalized name, account id, ISIN, quantity, money, price, currency,
+  percentage, non-negative number.
 - `src/SavingsTracker.Persistence` — the SQLite connection handle.
 - `src/SavingsTracker.Savings.Transactions` — stores transactions and stamps account versions.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
@@ -20,6 +21,7 @@ holdings — on a page per account.
 - `src/SavingsTracker.Users` — keeps the list of users who own accounts.
 - `src/SavingsTracker.EmergencyCash` — stores the cash each user keeps aside for emergencies and
   leaves it out of their allocation.
+- `src/SavingsTracker.TargetAllocation` — stores the target allocation shared by all users.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Until a complete snapshot is stored, it converts

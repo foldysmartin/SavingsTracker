@@ -15,6 +15,7 @@
     "src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj",
     "src/SavingsTracker.Shared/SavingsTracker.Shared.fsproj",
     "src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj",
+    "src/SavingsTracker.TargetAllocation/SavingsTracker.TargetAllocation.fsproj",
     "src/SavingsTracker.Users/SavingsTracker.Users.fsproj"
   ],
   "test-projects": [

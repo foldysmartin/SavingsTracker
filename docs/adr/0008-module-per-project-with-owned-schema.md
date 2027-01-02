@@ -32,12 +32,14 @@ Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Curren
 Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                        Securities, Rates
 EmergencyCash ← Shared, Persistence, Securities, Overview.Allocations
+TargetAllocation ← Shared, Persistence, Securities, Overview.Allocations
 Users ← Shared, Persistence, Savings.Transactions, Accounts.Current
 Authentication.Credentials (references no other project)
 Authentication.AuthenticatorCode (references no other project)
 Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securities,
        Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations,
-       EmergencyCash, Users, Authentication.Credentials, Authentication.AuthenticatorCode
+       EmergencyCash, TargetAllocation, Users, Authentication.Credentials,
+       Authentication.AuthenticatorCode
 ```
 
 - `Messaging` is the bus contract and nothing else: `MessageBus`. It references
@@ -65,6 +67,10 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
   `Holding` types and `Securities` for the categories. It does not read `al_` tables: the caller passes
   the allocation in. It sends and receives no messages, because the adjustment is calculated on every
   read and always uses the stored amount.
+- `TargetAllocation` stores the one target allocation that all users share, with table prefix `ta_`. Its
+  schema script fills in 100 % Cash, so there is always a target to read. It references `Securities` for
+  the categories and `Overview.Allocations` for the `Allocation` type, does not read `al_` tables, and
+  sends and receives no messages.
 - `Users` is a third read model: the users who own accounts, with table prefix `us_`. It references
   `Savings.Transactions` and `Accounts.Current` to subscribe to `SavingsAccountCreated` and
   `CurrentAccountCreated`, and does not reference `Messaging`. It keeps the list of users out of the
