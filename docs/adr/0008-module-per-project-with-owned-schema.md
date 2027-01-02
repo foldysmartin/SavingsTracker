@@ -31,12 +31,13 @@ Accounts.Overview ← Shared, Persistence, Savings.Transactions, Accounts.Curren
                     Securities, Rates
 Overview.Allocations ← Shared, Persistence, Savings.Transactions, Accounts.Current,
                        Securities, Rates
+EmergencyCash ← Shared, Persistence, Securities, Overview.Allocations
 Users ← Shared, Persistence, Savings.Transactions, Accounts.Current
 Authentication.Credentials (references no other project)
 Authentication.AuthenticatorCode (references no other project)
 Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securities,
-       Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations, Users,
-       Authentication.Credentials, Authentication.AuthenticatorCode
+       Savings.Transactions, Accounts.Overview, Accounts.Current, Overview.Allocations,
+       EmergencyCash, Users, Authentication.Credentials, Authentication.AuthenticatorCode
 ```
 
 - `Messaging` is the bus contract and nothing else: `MessageBus`. It references
@@ -59,6 +60,11 @@ Web  → SqliteBus, Messaging, Persistence, Shared, Avanza.Import, Rates, Securi
   It references the same modules as `Accounts.Overview`, does not reference `Messaging`, and is
   independent of `Accounts.Overview`: it keeps its own quantities, prices, categories and cash, and
   never reads `ov_` tables. It reads and writes only `al_`.
+- `EmergencyCash` stores the cash each user keeps aside for emergencies, with table prefix `ec_`, and
+  calculates an allocation without it. It references `Overview.Allocations` for the `Allocation` and
+  `Holding` types and `Securities` for the categories. It does not read `al_` tables: the caller passes
+  the allocation in. It sends and receives no messages, because the adjustment is calculated on every
+  read and always uses the stored amount.
 - `Users` is a third read model: the users who own accounts, with table prefix `us_`. It references
   `Savings.Transactions` and `Accounts.Current` to subscribe to `SavingsAccountCreated` and
   `CurrentAccountCreated`, and does not reference `Messaging`. It keeps the list of users out of the

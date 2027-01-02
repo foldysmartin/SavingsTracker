@@ -1,6 +1,7 @@
 namespace SavingsTracker.Web
 
 open SavingsTracker.Accounts
+open SavingsTracker.EmergencyCash
 open SavingsTracker.Overview
 open SavingsTracker.Persistence
 open SavingsTracker.Rates
@@ -25,6 +26,7 @@ module DatabaseSetup =
                 Current.schemaScript
                 Allocations.schemaScript
                 Users.schemaScript
+                EmergencyCash.schemaScript
                 SqliteBus.schemaScript
             ] do
             work.Database.execute (script, []) |> ignore

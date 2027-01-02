@@ -35,6 +35,7 @@ module internal SchemaOwnership =
             "SavingsTracker.Securities", set [ "se_" ]
             "SavingsTracker.Overview.Allocations", set [ "al_" ]
             "SavingsTracker.Users", set [ "us_" ]
+            "SavingsTracker.EmergencyCash", set [ "ec_" ]
             "SavingsTracker.SqliteBus", set [ "mq_" ]
             "SavingsTracker.Shared", Set.empty
             "SavingsTracker.Persistence", Set.empty
