@@ -2,6 +2,7 @@ namespace SavingsTracker.Tests.Property
 
 open System
 open global.Xunit
+open FsCheck
 open FsCheck.FSharp
 open FsCheck.Xunit
 open SavingsTracker.Shared
@@ -146,6 +147,41 @@ module ValueTypeProperties =
     let ``a percentage is signed and not rounded`` () =
         Assert.Equal(0.3333333333333333333333333333m, Percentage.fraction (Percentage.ofRatio 1m 3m))
         Assert.Equal(-0.625m, Percentage.fraction (Percentage.ofRatio -62.5m 100m))
+
+    // One property per number type, because the type decides what zero is. Amounts of money give percentages
+    // without overflow.
+
+    /// A number is accepted unchanged from zero up, and a lower one comes back in the error.
+    let private isAcceptedFromZero (zero: 'T) (actual: 'T) : bool =
+        NonNegative.tryCreate actual |> Result.map NonNegative.value = if actual >= zero then Ok actual else Error(Negative actual)
+
+    [<Property>]
+    let ``a whole number is non-negative from zero up`` (actual: int) = isAcceptedFromZero 0 actual
+
+    [<Property>]
+    let ``a decimal is non-negative from zero up`` (actual: decimal) = isAcceptedFromZero 0m actual
+
+    [<Property>]
+    let ``a floating-point number is non-negative from zero up`` (NormalFloat actual) = isAcceptedFromZero 0.0 actual
+
+    [<Property>]
+    let ``a percentage is non-negative from zero up`` (part: Money) =
+        isAcceptedFromZero (Percentage.ofRatio 0m 1m) (Percentage.ofRatio (Money.value part) 100m)
+
+    [<Fact>]
+    let ``zero is non-negative`` () =
+        let zero = Percentage.ofRatio 0m 1m
+
+        Assert.Equal(Ok 0, NonNegative.tryCreate 0 |> Result.map NonNegative.value)
+        Assert.Equal(Ok 0m, NonNegative.tryCreate 0m |> Result.map NonNegative.value)
+        Assert.Equal(Ok 0.0, NonNegative.tryCreate 0.0 |> Result.map NonNegative.value)
+        Assert.Equal(Ok zero, NonNegative.tryCreate zero |> Result.map NonNegative.value)
+
+    [<Fact>]
+    let ``a value that is not a number is refused as non-negative`` () =
+        match NonNegative.tryCreate nan with
+        | Error(Negative actual) -> Assert.True(Double.IsNaN actual)
+        | Ok accepted -> failwithf "Accepted as non-negative: %A" accepted
 
     let private storeRates (connection: Connection) (rates: CurrencyTable<decimal>) =
         let work = connection.beginTransaction ()
