@@ -18,6 +18,8 @@ holdings — on a page per account.
 - `src/SavingsTracker.Accounts.Overview` — maintains and reads the position.
 - `src/SavingsTracker.Accounts.Current` — stores the cash a current account holds.
 - `src/SavingsTracker.Users` — keeps the list of users who own accounts.
+- `src/SavingsTracker.EmergencyCash` — stores the cash each user keeps aside for emergencies and
+  leaves it out of their allocation.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Until a complete snapshot is stored, it converts

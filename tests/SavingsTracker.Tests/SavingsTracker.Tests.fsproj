@@ -36,6 +36,7 @@
     <Compile Include="Overview/ValuationSteps.fs" />
     <Compile Include="Securities/CategorySteps.fs" />
     <Compile Include="Allocations/AllocationSteps.fs" />
+    <Compile Include="EmergencyCash/EmergencyCashSteps.fs" />
     <Compile Include="Authentication/CredentialsSteps.fs" />
     <Compile Include="Authentication/AuthenticatorCodeSteps.fs" />
     <Compile Include="Web/AccountPages.fs" />
@@ -72,6 +73,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Allocations/Features/CashAllocations.feature">
       <LogicalName>SavingsTracker.Tests.Allocations.Features.CashAllocations.feature</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="EmergencyCash/Features/EmergencyCash.feature">
+      <LogicalName>SavingsTracker.Tests.EmergencyCash.Features.EmergencyCash.feature</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Overview/Features/Overview.feature">
       <LogicalName>SavingsTracker.Tests.Overview.Features.Overview.feature</LogicalName>
@@ -156,6 +160,7 @@
     <ProjectReference Include="../../src/SavingsTracker.Accounts.Overview/SavingsTracker.Accounts.Overview.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Overview.Allocations/SavingsTracker.Overview.Allocations.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Users/SavingsTracker.Users.fsproj" />
+    <ProjectReference Include="../../src/SavingsTracker.EmergencyCash/SavingsTracker.EmergencyCash.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.SqliteBus/SavingsTracker.SqliteBus.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Messaging/SavingsTracker.Messaging.fsproj" />
     <ProjectReference Include="../../src/SavingsTracker.Securities/SavingsTracker.Securities.fsproj" />
