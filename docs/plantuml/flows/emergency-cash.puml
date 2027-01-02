@@ -34,7 +34,8 @@ handler -> EmergencyCash : Read the amount for the form (read)
 EmergencyCash -> SQLite : Read the user's stored amount (ec_*)
 EmergencyCash --> handler : Return the amount, or zero when none is stored
 note over handler
-  The page shows the form with the amount, then the adjusted allocation, then the accounts.
+  The page shows the form with the amount, then the adjusted allocation next to the target, then the accounts.
+  How the adjusted allocation is compared with the target: see target-allocation.
   Both reads go through Connection.readDatabase: no unit of work and no events.
 end note
 @enduml

@@ -54,11 +54,15 @@ allocations -> SQLite : Read the worth of the user's cash and positions, and the
 allocations -> allocations : Place each value in its category's bucket and work out each share of the user's total
 allocations --> handler : Return the value and share of each category, Uncategorised and the total
 handler -> handler : Leave out the user's emergency cash, then format each value as an amount and each share as a percentage with one decimal
-note right: How emergency cash is left out: see emergency-cash.
+note right
+  How emergency cash is left out: see emergency-cash.
+  How the rest is compared with the target: see target-allocation.
+end note
 note over handler
   The read goes through Connection.readDatabase: no unit of work and no events.
   The response to the emergency cash form is the same page and reads the allocation in the same way.
   The allocation lists Stocks, Bonds, Gold, CTA and Cash, then Uncategorised only when its value is not zero, then the total.
+  Each row also shows the target and the distance from it.
   The accounts on the same page are listed by Accounts.Overview: see overview-savings.
   For a blank user, or one without accounts, the handler responds with 404 and does not read the allocation.
 end note

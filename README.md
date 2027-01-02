@@ -122,19 +122,23 @@ interface, so other devices can reach the app. The traffic is plain HTTP: anyone
 read the password and the login cookie. Use it for development only.
 
 The home page lists the users who have an account. Its form for a new account suggests them; any
-other name creates a new user. A user's page has a form for their emergency cash, the amount in
-SEK they keep aside. Below it, the page shows their allocation, which is the value in SEK and the
-share of each security category across their accounts, without the emergency cash. Then it lists their
-accounts with the cash, the number of securities and the total value of each. An account's page shows
-its current cash, a table of holdings per ISIN (fully exited positions stay listed, greyed out), and a
-form that imports a broker transaction export. The outcome of the last import — how many transactions were stored, or the
-errors with line numbers — is shown above the table. Re-importing the same file stores nothing
+other name creates a new user. A user's page has a form for their emergency cash, the amount in SEK
+they keep aside. Below it, the page shows their allocation, which is the value in SEK and the share
+of each security category across their accounts, without the emergency cash. Next to each share it
+shows the target and how far the category is from it: in percentage points, in SEK, and as drift,
+which is the distance relative to the target. A distance above the target has a plus sign, one below
+it a minus sign. A dash means that there is nothing to compare: the row is the total, the target is
+zero, or the user's total is below zero. Then the page lists their accounts with the cash, the
+number of securities and the total value of each. An account's page shows its current cash, a table
+of holdings per ISIN (fully exited positions stay listed, greyed out), and a form that imports a
+broker transaction export. The outcome of the last import — how many transactions were stored, or
+the errors with line numbers — is shown above the table. Re-importing the same file stores nothing
 new.
 
-The target allocation page, linked from the navigation, sets the share each security category is meant
-to have, in percent. There is one target for all users, and anyone who signs in can change it. The
-shares must add up to exactly 100 %; a blank field counts as zero. Until a target is saved it is 100 %
-cash.
+The target allocation page, linked from the navigation and from each user's allocation, sets the
+share each security category is meant to have, in percent. There is one target for all users, and
+anyone who signs in can change it. The shares must add up to exactly 100 %; a blank field counts as
+zero. Until a target is saved it is 100 % cash.
 
 The database lives at the path named by `Storage:DatabasePath`, by default
 `data/savingstracker.db` under the content root; the directory is created if absent.
