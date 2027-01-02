@@ -169,8 +169,8 @@ let private userWithAccounts (ctx: Microsoft.AspNetCore.Http.HttpContext) (rawUs
         | [] -> None
         | accounts -> Some(user, accounts)
 
-/// Renders a user's page with their allocation without the emergency cash, and an optional banner. The
-/// form shows the stored amount, or the text a refused form posted.
+/// Renders a user's page with their allocation without the emergency cash, its distance from the target,
+/// and an optional banner. The form shows the stored amount, or the text a refused form posted.
 let private renderUserPage
     (ctx: Microsoft.AspNetCore.Http.HttpContext)
     (user: NormalizedName, accounts: Account list)
@@ -179,12 +179,20 @@ let private renderUserPage
     : XmlNode =
     let query = Connection.readDatabase (ctx.GetService<AppDatabase>()).Connection
     let allocation = Allocations.read query user |> EmergencyCash.adjust query user
+    let target = TargetAllocation.read query
+
+    let compared: Views.UserAccounts.ComparedAllocation =
+        {
+            Allocation = allocation
+            Target = target
+            Distance = TargetAllocation.distance target allocation
+        }
 
     let amountText =
         postedAmount
         |> Option.defaultWith (fun () -> EmergencyCash.read query user |> Views.UserAccounts.amountFieldText)
 
-    Views.UserAccounts.userPage (csrfToken ctx) user banner amountText allocation accounts
+    Views.UserAccounts.userPage (csrfToken ctx) user banner amountText compared accounts
 
 /// Shows one user's emergency cash, allocation and accounts. A blank user, or one without accounts, is a
 /// missing page.

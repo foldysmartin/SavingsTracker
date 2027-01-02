@@ -1,5 +1,5 @@
 @startuml target-allocation
-title Show and save the target allocation that all users share
+title Save the target allocation that all users share, and compare each user with it
 autonumber
 participant "Giraffe handlers" as handler
 participant TargetAllocation
@@ -31,5 +31,24 @@ note right of TargetAllocation: Until one is saved, the database holds a target 
 note over handler
   The page shows each share exactly as it is stored, so that the form can be posted again unchanged.
   The read goes through Connection.readDatabase: no unit of work and no events.
+end note
+
+== User page: GET /accounts/{user} ==
+handler -> handler : Load the user's allocation, without their emergency cash
+note right: How it is loaded: see allocations-update and emergency-cash.
+handler -> TargetAllocation : Read the target once, for its column and for the distances (read)
+TargetAllocation -> SQLite : Read the share of every category (ta_*)
+TargetAllocation --> handler : Return the target
+handler -> TargetAllocation : Pass on the target and the allocation, to have them compared (distance)
+TargetAllocation -> TargetAllocation : Work out how far each category and Uncategorised are from their target
+note right
+  Nothing is read or saved. The target of Uncategorised is zero.
+  When the total is zero, every category is short by its whole target.
+end note
+TargetAllocation --> handler : Return the distances, or that the total is below zero
+note over handler
+  Each row shows its target and its distance in percentage points, in SEK and relative to the target.
+  A target of zero has no relative distance. With a total below zero the targets stay, without distances.
+  The response to the emergency cash form is the same page, with the distances from the new allocation.
 end note
 @enduml
