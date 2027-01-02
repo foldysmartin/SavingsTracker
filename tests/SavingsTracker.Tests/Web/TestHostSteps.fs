@@ -550,6 +550,13 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     let assertPageContains (text: string) =
         web.Value.CheckPage(fun page -> Assert.Contains(names.InText text, WebUtility.HtmlDecode page))
 
+    /// The target allocation form's fields for a target such as "60 / 20 / 10 / 0 / blank".
+    let targetFields (target: string) : (string * string) list =
+        target.Split " / "
+        |> List.ofArray
+        |> List.map (fun text -> if text = "blank" then "" else text)
+        |> List.zip [ "stocks"; "bonds"; "gold"; "cta"; "cash" ]
+
     /// An account page opened earlier in the scenario, which later changes do not reach.
     let mutable pageLeftOpen = ""
 
@@ -1530,6 +1537,48 @@ type TestHostSteps(scenario: ScenarioDatabase) =
             |> List.map (fun part -> page.IndexOf(part, StringComparison.Ordinal))
 
         Assert.Equal<int list>(List.sort positions, positions)
+
+    [<When("I open the target allocation page")>]
+    member _.WhenIOpenTheTargetAllocationPage() =
+        isolatedWeb () |> ignore
+        openPage "/target-allocation"
+
+    /// The page's target allocation form, from its opening tag to its closing one.
+    member private _.TargetAllocationForm() : string =
+        let form = Regex.Match(web.Value.LastPage, "<form[^>]*action=\"/target-allocation\".*?</form>", RegexOptions.Singleline)
+        Assert.True(form.Success, sprintf "The page has no target allocation form: %s" web.Value.LastPage)
+        form.Value
+
+    /// The name of each text field of the form with the text it shows, as the browser reads it.
+    member private this.TargetFields() : (string * string) list =
+        [
+            for field in Regex.Matches(this.TargetAllocationForm(), "<input type=\"text\" name=\"([^\"]*)\"[^>]*value=\"([^\"]*)\"") ->
+                field.Groups.[1].Value, WebUtility.HtmlDecode field.Groups.[2].Value
+        ]
+
+    member private _.PostTarget(fields: (string * string) list) =
+        let status, html = isolatedWeb().PostForm("/target-allocation", fields).Result
+        web.Value.LastStatus <- status
+        web.Value.LastPage <- html
+
+    member private this.PostTargetWithToken(fields: (string * string) list) =
+        let _, page = (web.Value.Get "/target-allocation").Result
+        this.PostTarget(("__RequestVerificationToken", web.Value.TokenOf page) :: fields)
+
+    [<When("I save the target \"(.*)\"")>]
+    member this.WhenISaveTheTarget(target: string) = this.PostTargetWithToken(targetFields target)
+
+    [<When("I save a target with only (\\S+) for \"(\\w+)\"")>]
+    member this.WhenISaveATargetWithOnly(share: string, field: string) = this.PostTargetWithToken [ field, share ]
+
+    [<When("I submit the target allocation form as it came back")>]
+    member this.WhenISubmitTheTargetAllocationForm() =
+        let token = web.Value.TokenOf(this.TargetAllocationForm())
+        this.PostTarget(("__RequestVerificationToken", token) :: this.TargetFields())
+
+    [<Then("the target fields show \"(.*)\"")>]
+    member this.ThenTheTargetFieldsShow(target: string) =
+        Assert.Equal<(string * string) list>(targetFields target, this.TargetFields())
 
     [<Then("the price services received (\\d+) requests")>]
     member _.ThenThePriceServicesReceived(count: int) =
