@@ -21,7 +21,8 @@ holdings — on a page per account.
 - `src/SavingsTracker.Users` — keeps the list of users who own accounts.
 - `src/SavingsTracker.EmergencyCash` — stores the cash each user keeps aside for emergencies and
   leaves it out of their allocation.
-- `src/SavingsTracker.TargetAllocation` — stores the target allocation shared by all users.
+- `src/SavingsTracker.TargetAllocation` — stores the target allocation shared by all users and
+  measures how far an allocation is from it.
 - `src/SavingsTracker.Rates` — fetches, stores and converts exchange rates.
 - `src/SavingsTracker.Rates` — fetches the ECB daily reference feed, stores each day's snapshot,
   and converts between SEK, USD, EUR and GBP. Until a complete snapshot is stored, it converts

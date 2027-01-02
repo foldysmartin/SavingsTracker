@@ -14,9 +14,9 @@ Feature: Target allocation
     Then the target allocation is <target>
 
     Examples:
-      | target                                            |
-      | Stocks 60, Bonds 20, Gold 10, Cta 7, Cash 3       |
-      | Stocks 33.33, Bonds 33.33, Gold 33.34             |
+      | target                                              |
+      | Stocks 60, Bonds 20, Gold 10, Cta 7, Cash 3         |
+      | Stocks 33.33, Bonds 33.33, Gold 33.34               |
       | Stocks 99.9999999999999999, Cash 0.0000000000000001 |
 
   Scenario: A later target replaces the earlier one
@@ -60,3 +60,79 @@ Feature: Target allocation
       | removed      |
       | set to "ten" |
       | set to "-1"  |
+
+  Scenario: Each bucket is measured from its target
+    When an allocation with Stocks 45000, Bonds 20000, Gold 10000, Cash 20000, Uncategorised 5000 is compared with the target Stocks 60, Bonds 20, Gold 10, Cash 10
+    Then the distances are
+      | bucket        | share | value  | drift |
+      | Stocks        | -15   | -15000 | -25   |
+      | Bonds         | 0     | 0      | 0     |
+      | Gold          | 0     | 0      | 0     |
+      | Cta           | 0     | 0      | none  |
+      | Cash          | 10    | 10000  | 100   |
+      | Uncategorised | 5     | 5000   | none  |
+
+  Scenario: A category that is held without a target has no drift
+    When an allocation with Stocks 750, Cta 250 is compared with the target Stocks 100
+    Then the distances are
+      | bucket        | share | value | drift |
+      | Stocks        | -25   | -250  | -25   |
+      | Bonds         | 0     | 0     | none  |
+      | Gold          | 0     | 0     | none  |
+      | Cta           | 25    | 250   | none  |
+      | Cash          | 0     | 0     | none  |
+      | Uncategorised | 0     | 0     | none  |
+
+  Scenario: Half an öre is rounded away from zero in both directions
+    # Half of the total, 100.01, is 50.005.
+    When an allocation with Stocks 50.00, Bonds 50.01 is compared with the target Stocks 50, Bonds 50
+    Then the distances in SEK are Stocks -0.01, Bonds 0.01
+
+  Scenario: Shares and drift are not rounded
+    When an allocation with Stocks 1, Bonds 2 is compared with the target Stocks 30, Bonds 70
+    Then the share of Stocks is off by exactly 0.0333333333333333333333333333, a drift of 0.111111111111111111111111111
+
+  Scenario: Without holdings, every category is short by its whole target
+    When an allocation with Cash 0 is compared with the target Stocks 60, Cash 40
+    Then the distances are
+      | bucket        | share | value | drift |
+      | Stocks        | -60   | 0     | -100  |
+      | Bonds         | 0     | 0     | none  |
+      | Gold          | 0     | 0     | none  |
+      | Cta           | 0     | 0     | none  |
+      | Cash          | -40   | 0     | -100  |
+      | Uncategorised | 0     | 0     | none  |
+
+  Scenario: With a loan as large as the holdings, each bucket is off by its value
+    When an allocation with Stocks 1000, Cash -1000 is compared with the target Stocks 60, Cash 40
+    Then the distances are
+      | bucket        | share | value | drift |
+      | Stocks        | -60   | 1000  | -100  |
+      | Bonds         | 0     | 0     | none  |
+      | Gold          | 0     | 0     | none  |
+      | Cta           | 0     | 0     | none  |
+      | Cash          | -40   | -1000 | -100  |
+      | Uncategorised | 0     | 0     | none  |
+
+  Scenario: Negative cash is measured like any other value while the total is positive
+    When an allocation with Stocks 1250, Cash -250 is compared with the target Stocks 80, Cash 20
+    Then the distances are
+      | bucket        | share | value | drift |
+      | Stocks        | 45    | 450   | 56.25 |
+      | Bonds         | 0     | 0     | none  |
+      | Gold          | 0     | 0     | none  |
+      | Cta           | 0     | 0     | none  |
+      | Cash          | -45   | -450  | -225  |
+      | Uncategorised | 0     | 0     | none  |
+
+  Scenario: There is no distance when the total is negative
+    When an allocation with Stocks 1000, Cash -1000.01 is compared with the target Stocks 60, Cash 40
+    Then there is no distance because the total -0.01 is negative
+
+  Scenario Outline: An allocation in another currency cannot be compared
+    Then comparing an allocation in USD with <values> fails
+
+    Examples:
+      | values     |
+      | Cash 1000  |
+      | Cash -1000 |

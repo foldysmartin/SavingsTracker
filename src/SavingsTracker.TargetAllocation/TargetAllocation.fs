@@ -5,9 +5,25 @@ open System.Globalization
 open System.Reflection
 open SavingsTracker.Shared
 open SavingsTracker.Persistence
+open SavingsTracker.Overview
 open SavingsTracker.Securities
 
 type TargetAllocationError = SumNotWhole of sum: Percentage
+
+type Distance =
+    {
+        Share: Percentage
+        Value: Money
+        Drift: Percentage option
+    }
+
+type AllocationDistance =
+    {
+        Categories: CategoryTable<Distance>
+        Uncategorised: Distance
+    }
+
+type DistanceError = NegativeTotal of total: Money
 
 module TargetAllocation =
     let schemaScript: string =
@@ -89,3 +105,43 @@ module TargetAllocation =
             match Map.tryFind code stored with
             | Some share -> shareOf code share
             | None -> invalidOp (sprintf "No target is stored for %s." code))
+
+    /// The amount of an allocation, whose amounts are all in SEK.
+    let private sekValue (amount: Money) : decimal =
+        match Money.currency amount with
+        | SEK -> Money.value amount
+        | other -> invalidOp (sprintf "The allocation is not in SEK but in %s." (Currency.code other))
+
+    /// An amount in SEK, rounded half away from zero to two decimals.
+    let private roundedSek (amount: decimal) : Money =
+        Math.Round(amount, 2, MidpointRounding.AwayFromZero).ToString CultureInfo.InvariantCulture
+        |> Money.parse SEK
+        |> Result.defaultWith invalidOp
+
+    /// How far one bucket is from its target, which is a fraction of the total.
+    let private distanceOf (total: decimal) (target: decimal) (holding: Holding) : Distance =
+        let share = Percentage.fraction holding.Share - target
+
+        {
+            Share = percentageOf share
+            Value = roundedSek (sekValue holding.Value - target * total)
+            Drift = if target = 0m then None else Some(Percentage.ofRatio share target)
+        }
+
+    let distance
+        (target: CategoryTable<NonNegative<Percentage>>)
+        (allocation: Allocation)
+        : Result<AllocationDistance, DistanceError> =
+        let total = sekValue allocation.Total
+
+        if total < 0m then
+            Error(NegativeTotal allocation.Total)
+        else
+            Ok
+                {
+                    Categories =
+                        CategoryTable.init (fun category ->
+                            CategoryTable.get category allocation.Categories
+                            |> distanceOf total (targetFraction category target))
+                    Uncategorised = distanceOf total 0m allocation.Uncategorised
+                }
