@@ -16,6 +16,14 @@ module SecurityServices =
     let sourcesAt (url: string) : SecuritySources =
         { OpenFigiUrl = url; YahooUrl = url; Timeout = TimeSpan.FromSeconds 30.0 }
 
+    /// A chart answer with the meta object and the daily close. An earlier close comes before it and
+    /// a day without a trade after it.
+    let chartAnswer (meta: string) (close: string) : string =
+        sprintf
+            """{ "chart": { "result": [ { "meta": %s, "indicators": { "quote": [ { "close": [ 1, %s, null ] } ] } } ], "error": null } }"""
+            meta
+            close
+
 /// A stand-in for the listing service (OpenFIGI) and the quote service (Yahoo). Every ISIN has a
 /// listing on every exchange a primary listing is taken from and a price of 100 SEK, unless a
 /// scenario says otherwise, so no scenario reaches the real network.
@@ -25,6 +33,7 @@ type SecuritiesStub() =
     let unpriced = ConcurrentDictionary<string, bool>()
     let prices = ConcurrentDictionary<string, string>()
     let currencies = ConcurrentDictionary<string, string>()
+    let marketPrices = ConcurrentDictionary<string, string>()
     let securityTypes = ConcurrentDictionary<string, string>()
     let longNames = ConcurrentDictionary<string, string>()
 
@@ -69,23 +78,26 @@ type SecuritiesStub() =
             | true, name -> sprintf """, "longName": "%s" """ name
             | false, _ -> ""
 
-        let meta =
-            if unpriced.ContainsKey isin then
-                sprintf """{ "currency": null, "regularMarketPrice": null%s }""" longName
-            else
-                let price =
-                    match prices.TryGetValue isin with
-                    | true, changed -> changed
-                    | false, _ -> "100"
+        if unpriced.ContainsKey isin then
+            sprintf """{ "chart": { "result": [ { "meta": { "currency": null%s } } ], "error": null } }""" longName
+        else
+            let close =
+                match prices.TryGetValue isin with
+                | true, changed -> changed
+                | false, _ -> "100"
 
-                let currency =
-                    match currencies.TryGetValue isin with
-                    | true, quoted -> quoted
-                    | false, _ -> "SEK"
+            let marketPrice =
+                match marketPrices.TryGetValue isin with
+                | true, stale -> stale
+                | false, _ -> close
 
-                sprintf """{ "currency": "%s", "regularMarketPrice": %s%s }""" currency price longName
+            let currency =
+                match currencies.TryGetValue isin with
+                | true, quoted -> quoted
+                | false, _ -> "SEK"
 
-        sprintf """{ "chart": { "result": [ { "meta": %s } ], "error": null } }""" meta
+            let meta = sprintf """{ "currency": "%s", "regularMarketPrice": %s%s }""" currency marketPrice longName
+            SecurityServices.chartAnswer meta close
 
     /// Every request received, oldest first.
     let requests () : IRequestMessage list =
@@ -124,6 +136,9 @@ type SecuritiesStub() =
 
     /// Makes the quote service answer the ISIN with another price.
     member _.Quotes(isin: string, price: string) = prices.[isin] <- price
+
+    /// Makes the quote service report a market price for the ISIN that differs from its daily close.
+    member _.ReportsMarketPrice(isin: string, price: string) = marketPrices.[isin] <- price
 
     /// Makes the quote service answer the ISIN's price in the currency.
     member _.QuotesIn(isin: string, currency: string) = currencies.[isin] <- currency

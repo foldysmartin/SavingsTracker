@@ -1370,6 +1370,10 @@ type TestHostSteps(scenario: ScenarioDatabase) =
     [<Given("the quote for (\\S+) changes to ([\\d.]+)")>]
     member _.GivenTheQuoteChanges(isin: string, price: string) = isolatedWeb().Securities.Quotes(isin, price)
 
+    [<Given("the quoted market price of (\\w+) is still (\\S+)")>]
+    member _.GivenTheMarketPriceIsStill(isin: string, price: string) =
+        isolatedWeb().Securities.ReportsMarketPrice(isin, price)
+
     /// A security is fetched at most once a day, and resolving it counted as that day's fetch.
     [<Given("a day has passed")>]
     member _.GivenADayHasPassed() = isolatedWeb().AdvanceDays 1

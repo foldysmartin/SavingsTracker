@@ -110,7 +110,7 @@ module SecuritiesTests =
     /// Serves a Yahoo chart answer for one symbol.
     let private stubQuote (stub: WireMockServer) (symbol: string) (currency: string) (price: string) =
         let body =
-            sprintf """{ "chart": { "result": [ { "meta": { "currency": "%s", "symbol": "%s", "regularMarketPrice": %s } } ], "error": null } }""" currency symbol price
+            SecurityServices.chartAnswer (sprintf """{ "currency": "%s", "symbol": "%s" }""" currency symbol) price
 
         stub
             .Given(Request.Create().WithPath(sprintf "/v8/finance/chart/%s" symbol).UsingGet())
@@ -394,7 +394,7 @@ module SecuritiesTests =
     let ``a security type and long name that are not text are left out`` () =
         withServices (fun stub bus _ connection ->
             stubListingsRaw stub apple 200 """[{ "data": [ { "name": "APPLE INC", "ticker": "AAPL", "exchCode": "US", "securityType": 7 } ] }]"""
-            stubQuoteRaw stub "AAPL" 200 """{ "chart": { "result": [ { "meta": { "currency": "USD", "regularMarketPrice": 231.45, "longName": 7 } } ] } }"""
+            stubQuoteRaw stub "AAPL" 200 (SecurityServices.chartAnswer """{ "currency": "USD", "longName": 7 }""" "231.45")
 
             let security = Securities.resolve (sourcesOf stub) bus connection (isin apple) |> resolved
 
@@ -884,8 +884,16 @@ module SecuritiesTests =
 
     [<Theory>]
     [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" } } ] } }""")>]
-    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": null, "regularMarketPrice": 12.5 } } ] } }""")>]
-    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD", "regularMarketPrice": "12.5" } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD", "regularMarketPrice": 12.5 } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": null }, "indicators": { "quote": [ { "close": [ 12.5 ] } ] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": [ { "close": [ "12.5" ] } ] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": [ { "close": [ null ] } ] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": [ {} ] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": [] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": {} } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": [ { "close": null } ] } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": "USD" }, "indicators": { "quote": null } } ] } }""")>]
+    [<InlineData("""{ "chart": { "result": [ { "meta": { "currency": 7 }, "indicators": { "quote": [ { "close": [ null ] } ] } } ] } }""")>]
     [<InlineData("""{ "chart": { "result": [ { "meta": null } ] } }""")>]
     [<InlineData("""{ "chart": { "result": [ {} ] } }""")>]
     [<InlineData("""{ "chart": { "result": [] } }""")>]
@@ -984,9 +992,7 @@ module SecuritiesTests =
     /// Serves Volvo's quotes once they are released, each in SEK at the price for the request's number.
     let private stubHeldVolvoQuote (stub: WireMockServer) (requests: HeldRequests) (priceFor: int -> int) =
         let answer () =
-            sprintf
-                """{ "chart": { "result": [ { "meta": { "currency": "SEK", "regularMarketPrice": %d } } ], "error": null } }"""
-                (requests.Hold() |> priceFor)
+            SecurityServices.chartAnswer """{ "currency": "SEK" }""" (string (requests.Hold() |> priceFor))
 
         stub
             .Given(Request.Create().WithPath("/v8/finance/chart/VOLV-B.ST").UsingGet())

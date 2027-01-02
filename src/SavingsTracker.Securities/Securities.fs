@@ -272,6 +272,22 @@ module private Services =
             | Ok parsed -> Ok(parsed, currency)
             | Error reason -> Error(ParseFailed(isin, reason)))
 
+    /// The last daily close in the chart result. Days without a trade have a null close.
+    let private latestClose (result: JsonElement) : decimal option =
+        match result.TryGetProperty "indicators" with
+        | true, indicators ->
+            match indicators.TryGetProperty "quote" with
+            | true, quotes when quotes.ValueKind = JsonValueKind.Array && quotes.GetArrayLength() > 0 ->
+                match quotes[0].TryGetProperty "close" with
+                | true, closes when closes.ValueKind = JsonValueKind.Array ->
+                    closes.EnumerateArray()
+                    |> Seq.filter (fun close -> close.ValueKind = JsonValueKind.Number)
+                    |> Seq.map (fun close -> close.GetDecimal())
+                    |> Seq.tryLast
+                | _ -> None
+            | _ -> None
+        | _ -> None
+
     /// Asks the quote service for a symbol's price. Returns the price and its supported currency,
     /// or None when the service knows the symbol but has neither a price nor a currency for it,
     /// together with the long name the service reports, when it reports one.
@@ -283,7 +299,7 @@ module private Services =
         use request =
             new HttpRequestMessage(
                 HttpMethod.Get,
-                sprintf "%s/v8/finance/chart/%s?range=1d&interval=1d" (sources.YahooUrl.TrimEnd('/')) (Uri.EscapeDataString symbol)
+                sprintf "%s/v8/finance/chart/%s?range=1mo&interval=1d" (sources.YahooUrl.TrimEnd('/')) (Uri.EscapeDataString symbol)
             )
 
         send sources.Timeout request
@@ -292,31 +308,29 @@ module private Services =
             try
                 use document = JsonDocument.Parse payload
 
-                let meta =
+                let quoted =
                     match document.RootElement.TryGetProperty "chart" with
                     | true, chart ->
                         match chart.TryGetProperty "result" with
                         | true, result when result.ValueKind = JsonValueKind.Array && result.GetArrayLength() > 0 ->
                             match result[0].TryGetProperty "meta" with
-                            | true, meta -> Some meta
+                            | true, meta when meta.ValueKind = JsonValueKind.Object -> Some(meta, latestClose result[0])
                             | _ -> None
                         | _ -> None
                     | _ -> None
 
                 let incomplete = Error(ParseFailed(isin, "the quote has no currency or price"))
 
-                match meta with
-                | Some meta when meta.ValueKind = JsonValueKind.Object ->
+                match quoted with
+                | Some(meta, close) ->
                     let longName = tryText "longName" meta
 
-                    if isBlank "currency" meta && isBlank "regularMarketPrice" meta then
-                        Ok(None, longName)
-                    else
-                        match tryText "currency" meta, meta.TryGetProperty "regularMarketPrice" with
-                        | Some currency, (true, price) when price.ValueKind = JsonValueKind.Number ->
-                            priceOf isin currency (price.GetDecimal()) |> Result.map (fun quoted -> Some quoted, longName)
-                        | _ -> incomplete
-                | _ -> incomplete
+                    match tryText "currency" meta, close with
+                    | Some currency, Some price ->
+                        priceOf isin currency price |> Result.map (fun quoted -> Some quoted, longName)
+                    | None, None when isBlank "currency" meta -> Ok(None, longName)
+                    | _ -> incomplete
+                | None -> incomplete
             with error ->
                 Error(ParseFailed(isin, error.Message)))
 
