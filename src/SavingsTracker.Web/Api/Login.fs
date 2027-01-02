@@ -146,6 +146,7 @@ module Login =
         | [ ""; "accounts"; user; "emergency-cash" ] -> sprintf "/accounts/%s" user
         | [ ""; "securities"; _; "category" ] -> "/securities"
         | [ ""; "rates"; "refresh" ] -> "/rates"
+        | [ ""; "target-allocation" ] -> "/target-allocation"
         | _ -> accountsList
 
     /// Where a visitor who has to sign in first goes afterwards. A posted form is not repeated, so its

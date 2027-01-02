@@ -10,6 +10,7 @@ module Layout =
         nav [ _class "mb-6 flex gap-4 text-sm" ] [
             a [ _href "/"; _class "underline" ] [ str "Accounts" ]
             a [ _href "/securities"; _class "underline" ] [ str "Securities" ]
+            a [ _href "/target-allocation"; _class "underline" ] [ str "Target allocation" ]
             a [ _href "/rates"; _class "underline" ] [ str "Exchange rates" ]
             a [ _href "/logout"; _class "underline" ] [ str "Sign out" ]
         ]

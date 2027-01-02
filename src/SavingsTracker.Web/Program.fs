@@ -21,6 +21,7 @@ open SavingsTracker.Persistence
 open SavingsTracker.Shared
 open SavingsTracker.Users
 open SavingsTracker.EmergencyCash
+open SavingsTracker.TargetAllocation
 open SavingsTracker.Web.RequestContext
 
 /// A plain 404 that writes no body. Giraffe's RequestErrors.NOT_FOUND negotiates a response,
@@ -449,6 +450,59 @@ let categoryHandler (rawIsin: string) : HttpHandler =
                     return! page 500 (Views.Banner.failure (sprintf "The category of %s could not be saved." (Isin.value isin)))
         }
 
+/// Renders the target allocation page, with an optional banner. The form shows the stored target, or the
+/// texts a refused form posted.
+let private renderTargetAllocation
+    (ctx: Microsoft.AspNetCore.Http.HttpContext)
+    (banner: XmlNode option)
+    (postedTexts: CategoryTable<string> option)
+    : XmlNode =
+    let storedTexts () =
+        let target = TargetAllocation.read (Connection.readDatabase (ctx.GetService<AppDatabase>()).Connection)
+
+        CategoryTable.init (fun category ->
+            CategoryTable.get category target |> NonNegative.value |> Views.TargetAllocation.percentText)
+
+    postedTexts
+    |> Option.defaultWith storedTexts
+    |> Views.TargetAllocation.targetAllocationPage (csrfToken ctx) banner
+
+/// Shows the target allocation that all users share.
+let targetAllocationHandler: HttpHandler =
+    fun next ctx -> htmlView (renderTargetAllocation ctx None None) next ctx
+
+/// Saves the posted target allocation in one unit of work and re-renders its page with the outcome. A
+/// failed save keeps the posted texts in the form.
+let saveTargetAllocationHandler: HttpHandler =
+    fun (next: HttpFunc) (ctx: Microsoft.AspNetCore.Http.HttpContext) ->
+        task {
+            let! form = ctx.Request.ReadFormAsync()
+            let posted = Api.TargetAllocationForm.postedTexts form
+
+            let failed (failure: FailureClass) (message: string) =
+                ctx.Response.StatusCode <- FailureClass.status failure
+                htmlView (renderTargetAllocation ctx (Some(Views.Banner.failure message)) (Some posted)) next ctx
+
+            match Api.TargetAllocationForm.parse posted with
+            | Error reason -> return! failed InvalidInput reason
+            | Ok target ->
+                let outcome =
+                    UnitOfWorkGuard.run
+                        (loggerOf ctx)
+                        "Saving the target allocation"
+                        (ctx.GetService<AppDatabase>()).Connection
+                        (fun work -> TargetAllocation.save work.Database target)
+
+                match outcome with
+                | Committed() ->
+                    let banner = Views.Banner.success "Target allocation updated."
+                    return! htmlView (renderTargetAllocation ctx (Some banner) None) next ctx
+                | Refused(SumNotWhole sum) ->
+                    let sumText = Views.TargetAllocation.percentText sum
+                    return! failed InvalidInput (sprintf "The targets add up to %s %%, not 100 %%." sumText)
+                | Threw -> return! failed Failed "The target allocation could not be saved."
+        }
+
 /// A route that addresses one account by its user and its name, in a path segment each.
 type private AccountRoute = PrintfFormat<string -> string -> HttpHandler, unit, string, HttpHandler, string * string>
 
@@ -585,6 +639,8 @@ let webApp: HttpHandler =
 
             GET >=> route "/securities" >=> Csrf.generateCsrfToken >=> securitiesHandler
             POST >=> routef categoryRoute (fun (rawIsin: string) -> validateCsrfToken >=> Csrf.generateCsrfToken >=> categoryHandler rawIsin)
+            GET >=> route "/target-allocation" >=> Csrf.generateCsrfToken >=> targetAllocationHandler
+            POST >=> route "/target-allocation" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> saveTargetAllocationHandler
             GET >=> route "/rates" >=> Csrf.generateCsrfToken >=> ratesHandler
             POST >=> route "/rates/refresh" >=> validateCsrfToken >=> Csrf.generateCsrfToken >=> ratesRefreshHandler
             GET >=> routef transactionsRoute transactionsHandler

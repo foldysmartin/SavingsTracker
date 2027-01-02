@@ -207,6 +207,7 @@ type LoginSteps(scenario: ScenarioDatabase) =
         | "price refresh" -> submit "/prices/refresh" []
         | "rates refresh" -> submit "/rates/refresh" []
         | "emergency cash" -> submit (AccountPages.addressForUser "Anna" + "/emergency-cash") [ "amount", "50.00" ]
+        | "target allocation" -> submit "/target-allocation" [ "stocks", "60"; "cash", "40" ]
         | other -> failwithf "Unknown form %s" other
 
     /// Runs the app in a process of its own, because it reports through its exit

@@ -17,6 +17,7 @@
     <Compile Include="Views/Transactions.fs" />
     <Compile Include="Views/Rates.fs" />
     <Compile Include="Views/Securities.fs" />
+    <Compile Include="Views/TargetAllocation.fs" />
     <Compile Include="Views/Login.fs" />
     <Compile Include="AppDatabase.fs" />
     <Compile Include="DatabaseSetup.fs" />
@@ -27,6 +28,7 @@
     <Compile Include="Api/Import.fs" />
     <Compile Include="Api/TransactionForm.fs" />
     <Compile Include="Api/ManualEntry.fs" />
+    <Compile Include="Api/TargetAllocationForm.fs" />
     <Compile Include="Api/Login.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

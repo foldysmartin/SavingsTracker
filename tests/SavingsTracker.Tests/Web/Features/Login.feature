@@ -10,6 +10,7 @@ Feature: Login
       | /                                      |
       | /securities                            |
       | /rates                                 |
+      | /target-allocation                     |
       | /accounts/Anna                         |
       | /accounts/Anna/Nest%20Egg              |
       | /accounts/Anna/Nest%20Egg/transactions |
@@ -36,6 +37,7 @@ Feature: Login
       | price refresh     | /                         |
       | rates refresh     | /rates                    |
       | emergency cash    | /accounts/Anna            |
+      | target allocation | /target-allocation        |
 
   Scenario Outline: The same form posted while signed in is stored
     # Own database: it checks everything that is stored, and it moves the clock.
@@ -56,6 +58,7 @@ Feature: Login
       | price refresh     |
       | rates refresh     |
       | emergency cash    |
+      | target allocation |
 
   Scenario: The login page is open and asks for a username and a password
     When the visitor opens "/login"
